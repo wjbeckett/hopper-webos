@@ -37,6 +37,25 @@ export function applySubtitleDelay(track: TextTrack, delayMs: number) {
   }
 }
 
+/**
+ * Seconds to add to a sidecar cue to put it on the video element's clock (#225). A sidecar is
+ * timed from the start of the file (protocol v3: "absolute source timestamps", with
+ * `timing_origin_seconds` 0), while the video's clock starts where the stream does: a copy remux
+ * started mid-title, by a resume or a seek the server re-anchored, begins at that position, and
+ * `timeline_offset_seconds` is the gap. Android TV subtracts it the same way
+ * (`SubtitleOffsetHolder`).
+ */
+export function sidecarCueShift(plan: Pick<PlaybackPlan, "subtitle" | "timeline">) {
+  const origin = plan.subtitle.artifact?.timing_origin_seconds ?? 0;
+  const offset = plan.timeline.timeline_offset_seconds ?? 0;
+  return (Number.isFinite(origin) ? origin : 0) - (Number.isFinite(offset) ? offset : 0);
+}
+
+/** Cues on the video's clock: shifted, with cues that end before the stream starts left out. */
+export function placeSidecarCues(cues: Array<{ start: number; end: number; text: string }>, shift: number) {
+  return cues.filter(cue => cue.end + shift > 0).map(cue => ({ ...cue, start: Math.max(0, cue.start + shift), end: cue.end + shift }));
+}
+
 export function sidecarSubtitleArtifact(plan: PlaybackPlan) {
   return plan.selected_tracks.subtitle && plan.subtitle.artifact?.url ? plan.subtitle.artifact : null;
 }
@@ -51,14 +70,11 @@ export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: Playb
   if (!/webvtt/i.test(artifact.format ?? "") && (artifact.format ?? "").toLowerCase() !== "vtt" && !text.trimStart().startsWith("WEBVTT")) {
     text = srtToVtt(text);
   }
-  const origin = artifact.timing_origin_seconds ?? 0;
   const track = video.addTextTrack("subtitles", "Sidecar", "");
   track.mode = "showing";
-  for (const cue of parseSubtitleCues(text)) {
-    const start = Math.max(0, cue.start + origin);
-    const end = Math.max(0, cue.end + origin);
-    const vtt = new VTTCue(start, end, cue.text);
-    cueBase.set(vtt, [start, end]);
+  for (const cue of placeSidecarCues(parseSubtitleCues(text), sidecarCueShift(plan))) {
+    const vtt = new VTTCue(cue.start, cue.end, cue.text);
+    cueBase.set(vtt, [cue.start, cue.end]);
     track.addCue(vtt);
   }
   if (delayMs) applySubtitleDelay(track, delayMs);
