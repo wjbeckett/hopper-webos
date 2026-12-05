@@ -7,6 +7,7 @@ import { ArtworkImage, defaultArtworkKindForType } from "./ArtworkImage";
 import { RecommendationsContext } from "./RecommendationsContext";
 import { CardBadges } from "./CardBadges";
 import type { Session, SiloItem } from "../types";
+import { episodeLabel } from "../core/episodeLabel";
 
 function WatchlistCardRow({ session, item, inWatchlist, onDone }: { session: Session; item: SiloItem; inWatchlist: boolean; onDone: () => void }) {
   return (
@@ -38,7 +39,7 @@ function subtitle(item: SiloItem) {
   if (item.Type === "Episode") {
     const season = item.ParentIndexNumber != null ? `S${String(item.ParentIndexNumber).padStart(2, "0")}` : "";
     const episode = item.IndexNumber != null ? `E${String(item.IndexNumber).padStart(2, "0")}` : "";
-    return [item.SeriesName, [season, episode].filter(Boolean).join("")].filter(Boolean).join(" · ") || "Episode";
+    return [item.SeriesName, episodeLabel(item.EpisodeLabels, item.AirDate, [season, episode].filter(Boolean).join(""))].filter(Boolean).join(" · ") || "Episode";
   }
   return [item.Type, item.ProductionYear].filter(Boolean).join(" · ") || "Media";
 }
