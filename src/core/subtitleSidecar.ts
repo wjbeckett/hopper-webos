@@ -27,14 +27,44 @@ export function parseSubtitleCues(input: string): Array<{ start: number; end: nu
 
 const cueBase = new WeakMap<TextTrackCue, [number, number]>();
 
-export function applySubtitleDelay(track: TextTrack, delayMs: number) {
+/**
+ * A cue's times with the viewer's delay, clipped to the stream's start. `base` is the cue on the
+ * video's clock before clipping, so a delay can bring back a cue that starts or ends before 0.
+ */
+export function delayedCueTimes(base: [number, number], delayMs: number): [number, number] {
   const offset = delayMs / 1000;
+  const start = Math.max(0, base[0] + offset);
+  return [start, Math.max(start, base[1] + offset)];
+}
+
+export function applySubtitleDelay(track: TextTrack, delayMs: number) {
   for (const cue of Array.from(track.cues ?? [])) {
     const base = cueBase.get(cue);
     if (!base) continue;
-    cue.startTime = Math.max(0, base[0] + offset);
-    cue.endTime = Math.max(cue.startTime, base[1] + offset);
+    [cue.startTime, cue.endTime] = delayedCueTimes(base, delayMs);
   }
+}
+
+/**
+ * Seconds to add to a sidecar cue to put it on the video element's clock (#225). A sidecar is
+ * timed from the start of the file (protocol v3: "absolute source timestamps", with
+ * `timing_origin_seconds` 0), while the video's clock starts where the stream does: a copy remux
+ * started mid-title, by a resume or a seek the server re-anchored, begins at that position, and
+ * `timeline_offset_seconds` is the gap. Android TV subtracts it the same way
+ * (`SubtitleOffsetHolder`).
+ */
+export function sidecarCueShift(plan: Pick<PlaybackPlan, "subtitle" | "timeline">) {
+  const origin = plan.subtitle.artifact?.timing_origin_seconds ?? 0;
+  const offset = plan.timeline.timeline_offset_seconds ?? 0;
+  return (Number.isFinite(origin) ? origin : 0) - (Number.isFinite(offset) ? offset : 0);
+}
+
+/**
+ * Cues on the video's clock, not yet clipped: one that starts or ends before the stream's start
+ * keeps its real times, so the viewer's delay is applied to them before clipping (delayedCueTimes).
+ */
+export function placeSidecarCues(cues: Array<{ start: number; end: number; text: string }>, shift: number) {
+  return cues.map(cue => ({ ...cue, start: cue.start + shift, end: cue.end + shift }));
 }
 
 export function sidecarSubtitleArtifact(plan: PlaybackPlan) {
@@ -51,16 +81,14 @@ export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: Playb
   if (!/webvtt/i.test(artifact.format ?? "") && (artifact.format ?? "").toLowerCase() !== "vtt" && !text.trimStart().startsWith("WEBVTT")) {
     text = srtToVtt(text);
   }
-  const origin = artifact.timing_origin_seconds ?? 0;
   const track = video.addTextTrack("subtitles", "Sidecar", "");
   track.mode = "showing";
-  for (const cue of parseSubtitleCues(text)) {
-    const start = Math.max(0, cue.start + origin);
-    const end = Math.max(0, cue.end + origin);
+  for (const cue of placeSidecarCues(parseSubtitleCues(text), sidecarCueShift(plan))) {
+    const base: [number, number] = [cue.start, cue.end];
+    const [start, end] = delayedCueTimes(base, delayMs);
     const vtt = new VTTCue(start, end, cue.text);
-    cueBase.set(vtt, [start, end]);
+    cueBase.set(vtt, base);
     track.addCue(vtt);
   }
-  if (delayMs) applySubtitleDelay(track, delayMs);
   return track;
 }
