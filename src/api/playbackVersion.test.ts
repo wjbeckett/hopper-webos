@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { editionAutoVersion, playbackEditions, preferredResolutionHeight, selectPlaybackVersion, setPreferredResolution, type FileVersion, type WatchDetail } from "./playback";
+import { editionAutoVersion, pickedAudioIndex, playbackEditions, preferredResolutionHeight, selectPlaybackVersion, setPreferredResolution, type FileVersion, type WatchDetail } from "./playback";
 
 const file = (file_id: number, resolution: string, extra: Partial<FileVersion> = {}): FileVersion => ({ file_id, resolution, ...extra });
 const detail = (versions: FileVersion[], user_data?: WatchDetail["user_data"]) => ({ versions, user_data });
@@ -123,5 +123,19 @@ describe("Version Auto capped at the profile's Resolution (#199)", () => {
     expect(pick(detail([extended, imax, imaxHd]))).toBe(5);
     expect(editionAutoVersion(playbackEditions([imax, imaxHd])[0])?.file_id).toBe(5);
     expect(pick(detail([uhd, fullHd]), { fileId: 1 })).toBe(1);
+  });
+});
+
+describe("the audio track a start sends (#229)", () => {
+  const version = { audio_tracks: [{ index: 0 }, { index: 2 }] } as unknown as Parameters<typeof pickedAudioIndex>[1];
+
+  it("sends a track only when the viewer picked it and the file has it", () => {
+    expect(pickedAudioIndex(true, version, 2)).toBe(2);
+    expect(pickedAudioIndex(true, version, 1)).toBeUndefined();
+    expect(pickedAudioIndex(true, version, undefined)).toBeUndefined();
+  });
+
+  it("leaves the choice to the server when the viewer didn't pick one", () => {
+    expect(pickedAudioIndex(false, version, 2)).toBeUndefined();
   });
 });
