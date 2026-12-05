@@ -27,7 +27,7 @@ import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOU
 import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
 import { markerRanges, rangeAt, rangeKey, upNextStart } from "../core/markerTimeline";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
-import { delayLabel, localAudioSyncMs, localDolbyVisionEnabled, localHdrEnabled, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalDolbyVisionEnabled, setLocalHdrEnabled, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpPromptSeconds, localDolbyVisionEnabled, localHdrEnabled, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalDolbyVisionEnabled, setLocalHdrEnabled, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[] };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -346,6 +346,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [introSkipMode, setIntroSkipMode] = useState<"never" | "ask" | "always">("ask");
   const [autoSkipCredits, setAutoSkipCredits] = useState(false);
   const [autoPlayNext, setAutoPlayNext] = useState(true);
+  const [nextUpSeconds, setNextUpSeconds] = useState(DEFAULT_NEXT_UP_PROMPT_SECONDS);
   const [upNext, setUpNext] = useState<SiloItem | null>(null);
   /**
    * Episodes auto-played in a row, for the still-watching prompt. The viewer's play/pause, skips
@@ -797,9 +798,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     const before = previousPosition.current;
     previousPosition.current = position;
+    // Playing on, not a seek or a scrub: a jump past either point doesn't count.
+    if (scrubPreview != null || position - before >= 5) return;
+    // Up Next opens at the profile's Show Next Up point before the end of the file (#233), as on
+    // Android TV, Apple TV and the web. Credits markers drive Skip Credits only.
+    if (crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
+    // Playing into the closing credits still counts as finishing the episode, so leaving then
+    // returns the series page to the next one (Android TV's reachedCreditsOrEnd).
     const creditsStart = upNextStart(markerRanges(markers));
-    if (creditsStart == null || scrubPreview != null) return;
-    if (before < creditsStart && position >= creditsStart && position - before < 5) onApproachingEnd(false);
+    if (creditsStart != null && before < creditsStart && position >= creditsStart) reachedEnd.current = true;
   }, [position]);
 
   useEffect(() => {
@@ -859,9 +866,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setIntroSkipMode("ask");
     setAutoSkipCredits(false);
     setAutoPlayNext(true);
+    setNextUpSeconds(DEFAULT_NEXT_UP_PROMPT_SECONDS);
     // Settings never block the stream: they apply whenever they land, while /playback/start
     // goes out as soon as /watch resolves (usually instantly, cached from Details).
-    getEffectiveSettings(session, ["playback.buffering_quality_mode", "playback.intro_skip_mode", "playback.auto_skip_credits", "playback.auto_play_next", "playback.subtitle_appearance", "catalog.hide_unwatched_episode_overviews", "catalog.hide_unwatched_episode_images", "player.video_skip_back_seconds", "player.video_skip_forward_seconds"]).catch(() => new Map()).then((settings) => {
+    getEffectiveSettings(session, ["playback.buffering_quality_mode", "playback.intro_skip_mode", "playback.auto_skip_credits", "playback.auto_play_next", "playback.next_up_prompt_seconds", "playback.subtitle_appearance", "catalog.hide_unwatched_episode_overviews", "catalog.hide_unwatched_episode_images", "player.video_skip_back_seconds", "player.video_skip_forward_seconds"]).catch(() => new Map()).then((settings) => {
       if (!alive) return;
       const configuredMode = settings.get("playback.intro_skip_mode")?.value;
       if (configuredMode === "never" || configuredMode === "ask" || configuredMode === "always") setIntroSkipMode(configuredMode);
@@ -870,6 +878,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       bufferQuality.setMode(bufferingMode);
       setBufferingQualityMode(bufferingMode);
       setAutoPlayNext(settings.get("playback.auto_play_next")?.value !== false);
+      setNextUpSeconds(nextUpPromptSeconds(settings.get("playback.next_up_prompt_seconds")?.value));
       const loadedAppearance = parseSubtitleAppearance(settings.get("playback.subtitle_appearance")?.value);
       const appearanceSource = settings.get("playback.subtitle_appearance")?.source;
       setAppearance(loadedAppearance);

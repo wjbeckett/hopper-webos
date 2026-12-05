@@ -83,3 +83,24 @@ export const setLocalSubtitleSyncMs = (value: number) => writeLocal(SUBTITLE_SYN
 export function delayLabel(valueMs: number) {
   return valueMs > 0 ? `+${valueMs} ms` : valueMs < 0 ? `\u2212${-valueMs} ms` : "0 ms";
 }
+
+/** `playback.next_up_prompt_seconds` when the server sends none: the server's and Android's default. */
+export const DEFAULT_NEXT_UP_PROMPT_SECONDS = 30;
+
+/** The Show Next Up setting as seconds before the end; 0 is "At end". */
+export function nextUpPromptSeconds(value: unknown) {
+  const seconds = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : DEFAULT_NEXT_UP_PROMPT_SECONDS;
+}
+
+/**
+ * Whether playback moving from `previous` to `position` crosses the point `promptSeconds` before
+ * the end of the file, where Up Next opens (#233, Android's NextUpPrompt.crossesPromptPoint). Only
+ * the crossing counts, so a resume or seek past it waits for the end. "At end" (0) or an unknown
+ * duration never opens it early. Credits markers don't move this point.
+ */
+export function crossesNextUpPoint(previous: number, position: number, duration: number, promptSeconds: number) {
+  if (promptSeconds <= 0 || duration <= 0) return false;
+  const start = duration - promptSeconds;
+  return previous < start && position >= start;
+}
