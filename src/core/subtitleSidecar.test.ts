@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeSidecarCues, sidecarCueShift } from "./subtitleSidecar";
+import { delayedCueTimes, placeSidecarCues, sidecarCueShift } from "./subtitleSidecar";
 
 const plan = (offset: number, origin?: number) => ({
   timeline: { source_start_seconds: offset, player_start_seconds: 0, timeline_offset_seconds: offset, can_seek_anywhere: false },
@@ -19,9 +19,16 @@ describe("sidecar cue timing (#225)", () => {
     expect(placeSidecarCues([{ start: 5, end: 6, text: "A" }], 0)).toEqual([{ start: 5, end: 6, text: "A" }]);
   });
 
-  it("drops cues that ended before the stream starts, and clips one that straddles it", () => {
-    const cues = [{ start: 100, end: 102, text: "before" }, { start: 2699, end: 2701, text: "across" }, { start: 2705, end: 2706, text: "after" }];
-    expect(placeSidecarCues(cues, -2700)).toEqual([{ start: 0, end: 1, text: "across" }, { start: 5, end: 6, text: "after" }]);
+  it("keeps cues before the stream's start unclipped, so a delay is applied before clipping", () => {
+    const [before, across] = placeSidecarCues([{ start: 2697, end: 2699, text: "before" }, { start: 2699, end: 2701, text: "across" }], -2700);
+    expect([before.start, before.end]).toEqual([-3, -1]);
+    // No delay: the earlier cue never shows, the straddling one is clipped to the start.
+    expect(delayedCueTimes([before.start, before.end], 0)).toEqual([0, 0]);
+    expect(delayedCueTimes([across.start, across.end], 0)).toEqual([0, 1]);
+    // A 2 s delay brings the earlier cue on screen and keeps the straddling one's real start.
+    expect(delayedCueTimes([before.start, before.end], 2000)).toEqual([0, 1]);
+    expect(delayedCueTimes([across.start, across.end], 2000)).toEqual([1, 3]);
+    expect(delayedCueTimes([across.start, across.end], -500)).toEqual([0, 0.5]);
   });
 
   it("still honours a timing origin if the server ever sends one", () => {

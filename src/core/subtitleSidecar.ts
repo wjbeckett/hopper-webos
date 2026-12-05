@@ -27,13 +27,21 @@ export function parseSubtitleCues(input: string): Array<{ start: number; end: nu
 
 const cueBase = new WeakMap<TextTrackCue, [number, number]>();
 
-export function applySubtitleDelay(track: TextTrack, delayMs: number) {
+/**
+ * A cue's times with the viewer's delay, clipped to the stream's start. `base` is the cue on the
+ * video's clock before clipping, so a delay can bring back a cue that starts or ends before 0.
+ */
+export function delayedCueTimes(base: [number, number], delayMs: number): [number, number] {
   const offset = delayMs / 1000;
+  const start = Math.max(0, base[0] + offset);
+  return [start, Math.max(start, base[1] + offset)];
+}
+
+export function applySubtitleDelay(track: TextTrack, delayMs: number) {
   for (const cue of Array.from(track.cues ?? [])) {
     const base = cueBase.get(cue);
     if (!base) continue;
-    cue.startTime = Math.max(0, base[0] + offset);
-    cue.endTime = Math.max(cue.startTime, base[1] + offset);
+    [cue.startTime, cue.endTime] = delayedCueTimes(base, delayMs);
   }
 }
 
@@ -51,9 +59,12 @@ export function sidecarCueShift(plan: Pick<PlaybackPlan, "subtitle" | "timeline"
   return (Number.isFinite(origin) ? origin : 0) - (Number.isFinite(offset) ? offset : 0);
 }
 
-/** Cues on the video's clock: shifted, with cues that end before the stream starts left out. */
+/**
+ * Cues on the video's clock, not yet clipped: one that starts or ends before the stream's start
+ * keeps its real times, so the viewer's delay is applied to them before clipping (delayedCueTimes).
+ */
 export function placeSidecarCues(cues: Array<{ start: number; end: number; text: string }>, shift: number) {
-  return cues.filter(cue => cue.end + shift > 0).map(cue => ({ ...cue, start: Math.max(0, cue.start + shift), end: cue.end + shift }));
+  return cues.map(cue => ({ ...cue, start: cue.start + shift, end: cue.end + shift }));
 }
 
 export function sidecarSubtitleArtifact(plan: PlaybackPlan) {
@@ -73,10 +84,11 @@ export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: Playb
   const track = video.addTextTrack("subtitles", "Sidecar", "");
   track.mode = "showing";
   for (const cue of placeSidecarCues(parseSubtitleCues(text), sidecarCueShift(plan))) {
-    const vtt = new VTTCue(cue.start, cue.end, cue.text);
-    cueBase.set(vtt, [cue.start, cue.end]);
+    const base: [number, number] = [cue.start, cue.end];
+    const [start, end] = delayedCueTimes(base, delayMs);
+    const vtt = new VTTCue(start, end, cue.text);
+    cueBase.set(vtt, base);
     track.addCue(vtt);
   }
-  if (delayMs) applySubtitleDelay(track, delayMs);
   return track;
 }
