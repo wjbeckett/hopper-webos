@@ -3,6 +3,7 @@ import { backdropUrl, mediaLogoUrl } from "../api/silo";
 import { isResumable, ResumeProgress } from "./ResumeProgress";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { cornerGradient, renderCornerWash, thumbhashCorners, type Corners } from "../core/cornerWash";
+import { episodeLabel } from "../core/episodeLabel";
 
 const warmBackdrops = new Map<string, HTMLImageElement>();
 
@@ -483,7 +484,7 @@ function FeaturedCopy({
         {isEpisode ? (
           <>
             {item.ParentIndexNumber != null && item.IndexNumber != null
-              ? <span>S{String(item.ParentIndexNumber).padStart(2, "0")} · E{String(item.IndexNumber).padStart(2, "0")}</span>
+              ? <span>{episodeLabel(item.EpisodeLabels, item.AirDate, `S${String(item.ParentIndexNumber).padStart(2, "0")} · E${String(item.IndexNumber).padStart(2, "0")}`)}</span>
               : null}
             {item.Name !== item.SeriesName ? <span>{item.Name}</span> : null}
           </>

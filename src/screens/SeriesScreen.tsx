@@ -21,6 +21,7 @@ import { RatingStars } from "../components/RatingStars";
 import { LoadingState } from "../components/LoadingState";
 import { ResumeProgress } from "../components/ResumeProgress";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
+import { airDateLabel, episodeLabel, labelsByAirDate } from "../core/episodeLabel";
 
 type Props = {
   session: Session;
@@ -49,12 +50,19 @@ function seasonLabel(season: SiloItem) {
 }
 
 function code(episode: SiloItem) {
-  return `S${episode.ParentIndexNumber ?? 0}:E${episode.IndexNumber ?? 0}`;
+  return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${episode.ParentIndexNumber ?? 0}:E${episode.IndexNumber ?? 0}`);
 }
 
 function captionTitle(episode: SiloItem) {
+  // A date-labelled series (#231) leads with the title alone: the air date is on the line below.
+  // An untitled episode shows its air date, or its code when undated.
+  if (labelsByAirDate(episode.EpisodeLabels)) {
+    const title = episode.Name && episode.Name !== "Untitled" ? episode.Name.trim() : "";
+    if (title) return title;
+  }
   const season = String(episode.ParentIndexNumber ?? 0).padStart(2, "0");
   const number = String(episode.IndexNumber ?? 0).padStart(2, "0");
+  if (labelsByAirDate(episode.EpisodeLabels)) return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${season}E${number}`);
   return `S${season}E${number} · ${episode.Name}`;
 }
 
@@ -349,7 +357,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const metaTokens = [
     focusedEpisode
-      ? [focusedEpisode.ParentIndexNumber === 0 ? "Specials" : `Season ${focusedEpisode.ParentIndexNumber}`, `Episode ${focusedEpisode.IndexNumber ?? ""}`].filter(Boolean).join(" · ")
+      ? [focusedEpisode.ParentIndexNumber === 0 ? "Specials" : `Season ${focusedEpisode.ParentIndexNumber}`, airDateLabel(focusedEpisode.EpisodeLabels, focusedEpisode.AirDate) ? "" : `Episode ${focusedEpisode.IndexNumber ?? ""}`].filter(Boolean).join(" · ")
       : ["TV Show", ...(show.Genres ?? []).slice(0, 2)].filter(Boolean).join(" · "),
     focusedEpisode ? [airDate(focusedEpisode), runtime(focusedEpisode.RuntimeMinutes)].filter(Boolean).join(" · ")
       : [show.ProductionYear ? String(show.ProductionYear) : "", seasonCount ? `${seasonCount} ${seasonCount === 1 ? "Season" : "Seasons"}` : ""].filter(Boolean).join(" · ")
