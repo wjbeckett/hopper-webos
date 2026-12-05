@@ -14,7 +14,12 @@ export type AudioTrack = { index?: number; codec?: string; channels?: number; la
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
 export type Chapter = { index: number; title?: string; start_seconds: number; end_seconds?: number; source?: string; thumbnail_url?: string; thumbnail_thumbhash?: string };
 export type FileVersion = { file_id: number; resolution?: string; codec_video?: string; codec_audio?: string; container?: string; edition_raw?: string; edition_key?: string; bitrate?: number; hdr?: boolean; file_size?: number; duration?: number; duration_seconds?: number; audio_tracks?: AudioTrack[]; subtitle_tracks?: SubtitleTrack[]; chapters?: Chapter[]; effective_audio_track_index?: number };
-export type WatchDetail = { content_id: string; title: string; overview?: string; series_id?: string; series_title?: string; season_number?: number; episode_number?: number; versions: FileVersion[]; user_data?: { position_seconds?: number; last_file_id?: number; last_edition_key?: string } };
+export type WatchDetail = { content_id: string; title: string; overview?: string; series_id?: string; series_title?: string; season_number?: number; episode_number?: number; versions: FileVersion[]; playback_variants?: PlaybackVariant[]; user_data?: { position_seconds?: number; last_file_id?: number; last_edition_key?: string } };
+/**
+ * One edition of a title as the server orders them (#228): `playback_variants[0]` is the edition the
+ * server recommends for this viewer, and each part's `versions` are in its preference order.
+ */
+export type PlaybackVariant = { variant_id: string; edition_key?: string; edition_raw?: string; default_file_id?: string; parts: Array<{ part_index: number; default_file_id?: string; versions: Array<{ file_id: number | string }> }> };
 /**
  * Why a plan failed, for a `failure_recovery` replan (FailureV3). Classifications follow Android
  * TV's: decoder_failure, http_failure, source_unavailable, transport_stall, player_failure.
@@ -212,7 +217,8 @@ function autoCap() {
   return preferredHeight ? Math.min(device, preferredHeight) : device;
 }
 
-export type PlaybackEdition = { id: string; label: string; versions: FileVersion[]; fileIds: number[] };
+/** `serverOrdered`: `versions` are in the server's preference order (from `playback_variants`), so Auto keeps it. */
+export type PlaybackEdition = { id: string; label: string; versions: FileVersion[]; fileIds: number[]; serverOrdered?: boolean };
 
 export function editionLabel(raw?: string, key?: string) {
   const clean = raw?.trim();
@@ -226,8 +232,40 @@ export function editionLabel(raw?: string, key?: string) {
   return undefined;
 }
 
-/** The files grouped by edition, in the server's order. An unnamed edition has the id "". */
-export function playbackEditions(versions: FileVersion[]): PlaybackEdition[] {
+/**
+ * The files grouped by edition, in the server's order (#228, Android's playbackEditions): the order of
+ * `variants` when the server sends them, each edition holding its first part's files in the part's
+ * own order (the server's preference); else in order of first appearance in `versions`. An unnamed edition has the id "".
+ */
+export function playbackEditions(versions: FileVersion[], variants?: PlaybackVariant[]): PlaybackEdition[] {
+  if (variants?.length) {
+    const byId = new Map(versions.map(version => [version.file_id, { version }]));
+    const cuts = new Map<string, PlaybackVariant[]>();
+    for (const variant of variants) {
+      // The same id as for files below: the key, else the label, so saved edition picks still match.
+      const key = variant.edition_key?.trim() || editionLabel(variant.edition_raw, variant.edition_key) || "";
+      cuts.set(key, [...(cuts.get(key) ?? []), variant]);
+    }
+    const editions: PlaybackEdition[] = [];
+    for (const [id, cut] of cuts) {
+      const ids = (lists: Array<{ file_id: number | string }>) => lists.map(entry => Number(entry.file_id)).filter(fileId => byId.has(fileId));
+      const firstParts = cut.flatMap(variant => {
+        const parts = [...variant.parts].sort((left, right) => left.part_index - right.part_index);
+        return parts.length ? ids(parts[0].versions) : [];
+      });
+      const files = [...new Set(firstParts)].map(fileId => byId.get(fileId)!.version);
+      if (!files.length) continue;
+      const raw = cut.map(variant => variant.edition_raw?.trim()).find(Boolean);
+      editions.push({
+        id,
+        label: editionLabel(raw, id) ?? "Standard",
+        versions: files,
+        fileIds: [...new Set(cut.flatMap(variant => variant.parts.flatMap(part => ids(part.versions))))],
+        serverOrdered: true
+      });
+    }
+    if (editions.length) return editions;
+  }
   const groups = new Map<string, FileVersion[]>();
   for (const version of versions) {
     const label = editionLabel(version.edition_raw, version.edition_key);
@@ -260,11 +298,13 @@ function editionPreference(edition: PlaybackEdition) {
 
 /**
  * Version Auto within one edition: the best file at or below `cap`, else the closest above it. A
- * file of unknown resolution is picked only when no file's resolution is known. Files are ranked
- * by resolution, then HDR, then size (the server's version order).
+ * file of unknown resolution is picked only when no file's resolution is known. With `serverOrdered`
+ * (#228) the server's order is kept and only the cap applies, as on Android: the first file that
+ * fits, else the first at the lowest resolution. Without it (a server that sends no
+ * `playback_variants`) files are ranked by resolution, then HDR, then size.
  */
-function autoFile(candidates: FileVersion[], cap: number): FileVersion | undefined {
-  const ordered = [...candidates].sort((left, right) =>
+function autoFile(candidates: FileVersion[], cap: number, serverOrdered = false): FileVersion | undefined {
+  const ordered = serverOrdered ? candidates : [...candidates].sort((left, right) =>
     resolutionHeight(right.resolution) - resolutionHeight(left.resolution)
     || Number(right.hdr === true) - Number(left.hdr === true)
     || (right.file_size ?? 0) - (left.file_size ?? 0));
@@ -272,12 +312,14 @@ function autoFile(candidates: FileVersion[], cap: number): FileVersion | undefin
   if (!known.length) return ordered[0];
   const fits = known.find(version => resolutionHeight(version.resolution) <= cap);
   if (fits) return fits;
-  return known[known.length - 1];
+  if (!serverOrdered) return known[known.length - 1];
+  const lowest = Math.min(...known.map(version => resolutionHeight(version.resolution)));
+  return known.find(version => resolutionHeight(version.resolution) === lowest);
 }
 
 /** The file Auto picks in `edition` on this device, for this profile. */
 export function editionAutoVersion(edition: PlaybackEdition) {
-  return autoFile(edition.versions, autoCap());
+  return autoFile(edition.versions, autoCap(), edition.serverOrdered);
 }
 
 /**
@@ -310,20 +352,21 @@ function openingEdition(editions: PlaybackEdition[], cap: number): PlaybackEditi
  *   (`last_edition_key`, where "" is the unnamed edition, then the edition of `last_file_id`),
  *   else the opening edition. History picks only the edition; Auto picks the file within it.
  */
-export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "user_data">, choices: PlaybackChoices = {}): FileVersion | undefined {
+export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "user_data" | "playback_variants">, choices: PlaybackChoices = {}): FileVersion | undefined {
   const versions = detail.versions ?? [];
   if (!versions.length) return undefined;
   const pinned = choices.fileId == null ? undefined : versions.find(version => version.file_id === choices.fileId);
   if (pinned) return pinned;
   const cap = autoCap();
-  const editions = playbackEditions(versions);
+  const editions = playbackEditions(versions, detail.playback_variants);
   const lastFileId = detail.user_data?.last_file_id;
   const lastKey = detail.user_data?.last_edition_key?.trim();
   const edition = (choices.editionId != null ? editions.find(entry => entry.id === choices.editionId) : undefined)
     ?? (lastKey != null ? editions.find(entry => entry.id === lastKey) : undefined)
     ?? (lastFileId != null ? editions.find(entry => entry.fileIds.includes(lastFileId)) : undefined)
-    ?? openingEdition(editions, cap);
-  return autoFile(edition.versions, cap);
+    // The server's recommendation (#228); a server without playback_variants gets Hopper's own.
+    ?? (editions[0]?.serverOrdered ? editions[0] : openingEdition(editions, cap));
+  return autoFile(edition.versions, cap, edition.serverOrdered);
 }
 
 function requirePlan(decision: Decision): PlaybackPlan {
