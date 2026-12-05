@@ -36,6 +36,10 @@ export type SiloItem = {
   DateAdded?: string;
   ReleaseDate?: string;
   AirDate?: string;
+  /** The library the title is being viewed in (#230): set by library pages and by Home rows the
+   *  server ties to one library, and sent with the title's reads so the server can list only that
+   *  library's versions (`catalog.scope_versions_to_library`). */
+  LibraryId?: string;
   SeasonCount?: number;
   EpisodeCount?: number;
   Resolution?: string;
@@ -99,6 +103,8 @@ export type HomeRail = {
   sectionId?: string;
   /** Owning library for library rows; null for Home rows. */
   libraryId?: number | null;
+  /** The one library a Home row's filter names (#230): its cards open as viewed in that library. */
+  cardLibraryId?: string;
   items: SiloItem[];
 };
 
