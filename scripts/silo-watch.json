@@ -1,8 +1,8 @@
 {
-  "reviewed": "2026-11-22",
+  "reviewed": "2026-12-05",
   "repos": {
-    "silo-server": "3fd01aa6674134784ccee747617c885cf6a671a6",
-    "silo-android": "9f5de310783ad1b542c9984b82449c46158942a4",
-    "silo-apple": "449ba476c4ae410b3c45ad2bd16ef51100d75df0"
+    "silo-server": "cdf344f9d238ee5e11e04a581538ab14f85b96c8",
+    "silo-android": "ecd342310d9a00334b6c642649294fdcb2b24cb3",
+    "silo-apple": "d06d51e58b2ac1616a19f704de9b0baf11119030"
   }
 }
