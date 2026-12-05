@@ -1,4 +1,5 @@
 import { getEffectiveSettings } from "./api/settings";
+import { showAppNotice } from "./core/appNotice";
 import { hydrateTitleArt } from "./core/titleArt";
 import { setThemeMusicPreferences, setThemeMusicSession } from "./core/themeMusic";
 import { Screensaver } from "./components/Screensaver";
@@ -1056,6 +1057,7 @@ export default function App() {
           publishOwn(shown);
           settleAfterPlayer(route, exit.stopped);
           leavePlayer(route, shown, exit.landOn);
+          if (exit.notice) showAppNotice(exit.notice);
         }}
         onEnded={route.shuffleId ? () => void advanceShuffleRoute(route.shuffleId!, route.item) : (exit) => {
           const shown = applyWatchedState(route.item, true);
