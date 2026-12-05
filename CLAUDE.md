@@ -107,6 +107,7 @@ Keep each concern in its own layer:
   - A row of controls marked `data-nav-row="true"` (Calendar's filters and week) keeps Left and Right inside it, and Up and Down from it go to the next marked row, onto its selected control (`aria-pressed`). Content below stops at the row on the way up, sideways moves never enter it, and a screen that has one is entered at its first row. Left or Right from content never moves into the top menu on any screen.
   - The handler steps aside entirely while `.player-shell` exists. `PlayerScreen` owns its own key map, mirroring Android's player.
   - Screens use `focusFirstContentCard`, `attemptFirstContentFocus` and `focusTopNavigation` for focus on entry.
+  - The hero buttons on Details and Series remember the one used last (#235): focus coming back into `.details-actions` from anywhere else goes to `heroEntry` (that button, else Play), keyed by the row's `data-hero-key`. Use `heroEntry` rather than focusing Play when adding a way back to the hero.
 - **`src/navigation/pointer.ts`** is the Magic Remote pointer. Pointing at a control focuses it, which is its selection effect; text fields are the exception (focus opens the TV's keyboard) and get a hover style.
   - While the pointer is over a row of cards (`RAIL_SELECTOR`), arrows at the row's edges page it by focusing a card further along.
   - `focusFromPointer()` is true while the pointer is moving focus. Code that brings the focused item into view must skip that then, or the page moves under the pointer.

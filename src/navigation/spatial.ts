@@ -716,6 +716,30 @@ function navigateLibrary(current: HTMLElement, direction: Direction) {
 /** Columns of a CSS grid, cached so a key press does not force a style pass (gridWindow). */
 const gridColumnCount = gridColumns;
 
+/**
+ * The hero buttons on Details and Series remember the one the viewer used last (#235, Android TV's
+ * TvHeroActionFocus, tvOS #988): focus coming back into the row from anywhere else lands there, or
+ * on Play before the viewer has moved. Keyed by the row's data-hero-key (the title), so another
+ * title starts again at Play.
+ */
+const heroMemory = new WeakMap<HTMLElement, { key: string; button: HTMLElement }>();
+
+export function rememberHeroButton(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement) || !target.matches("[data-tv-focusable='true']")) return;
+  const row = target.closest<HTMLElement>(".details-actions");
+  if (row) heroMemory.set(row, { key: row.dataset.heroKey ?? "", button: target });
+}
+
+/** Where focus enters the hero buttons in `scope` (a Details or Series screen): the last used, else Play. */
+export function heroEntry(scope: ParentNode | null | undefined) {
+  const row = scope?.querySelector<HTMLElement>(".details-actions");
+  if (!row) return null;
+  const memory = heroMemory.get(row);
+  const usable = (button: HTMLElement) => row.contains(button) && !(button as HTMLButtonElement).disabled && button.offsetParent !== null;
+  if (memory && memory.key === (row.dataset.heroKey ?? "") && usable(memory.button)) return memory.button;
+  return row.querySelector<HTMLElement>(".tv-button:not([disabled])");
+}
+
 export function installSpatialNavigation() {
   const pendingPress: { current: { element: HTMLElement; timer: number } | null } = { current: null };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -948,7 +972,7 @@ export function installSpatialNavigation() {
     if (current.matches(".overview-button, .details-translate, .rating-stars")) {
       const at = heroStops.indexOf(current);
       const target = direction === "down"
-        ? heroStops[at + 1] ?? hero?.querySelector<HTMLElement>(".details-actions .tv-button:not([disabled])")
+        ? heroStops[at + 1] ?? heroEntry(hero)
         : direction === "up" && at > 0 ? heroStops[at - 1] : null;
       // Left and Right stay put, as before.
       if (target) focusElement(target);
@@ -985,7 +1009,7 @@ export function installSpatialNavigation() {
     }
 
     if (current.matches(".season-tab") && direction === "up") {
-      const play = document.querySelector<HTMLElement>(".series-screen .details-actions .tv-button.series-play");
+      const play = heroEntry(current.closest(".series-screen"));
       if (play) {
         focusElement(play);
         event.preventDefault();
@@ -1005,8 +1029,8 @@ export function installSpatialNavigation() {
       }
     }
 
-    // Up from the first row under the buttons goes back to Play (Android returnToHero, which
-    // only the first body rail has). From a lower row it goes to the row above, below.
+    // Up from the first row under the buttons goes back to the hero button used last, else Play
+    // (Android returnToHero, which only the first body rail has). From a lower row it goes to the row above, below.
     const castRow = current.closest<HTMLElement>(".detail-cast-track, .detail-trailer-track, .rail-track");
     const detailScreen = current.closest<HTMLElement>(".details-shell, .series-screen");
     const bodyRows = detailScreen
@@ -1022,8 +1046,7 @@ export function installSpatialNavigation() {
       }
     }
     if (castRow && direction === "up" && !current.closest(".series-body")) {
-      const play = document.querySelector<HTMLElement>(".details-shell .details-actions .tv-button")
-        ?? current.closest<HTMLElement>(".details-shell, .series-screen")?.querySelector<HTMLElement>(".details-actions .tv-button");
+      const play = heroEntry(current.closest(".details-shell, .series-screen"));
       if (play) {
         focusElement(play);
         event.preventDefault();
@@ -1151,6 +1174,15 @@ export function installSpatialNavigation() {
           return;
         }
       }
+      // Into the hero buttons from outside them: the one used last (#235).
+      if (target.candidate.closest(".details-actions") && !current.closest(".details-actions")) {
+        const entry = heroEntry(target.candidate.closest(".details-shell, .series-screen"));
+        if (entry) {
+          focusElement(entry);
+          event.preventDefault();
+          return;
+        }
+      }
       const activeNav = direction === "up" && target.candidate.closest(".tv-nav")
         ? focusables(".tv-nav [data-nav-primary][aria-current='page']")[0]
         : undefined;
@@ -1176,8 +1208,10 @@ export function installSpatialNavigation() {
     }
   };
 
+  const onFocusIn = (event: FocusEvent) => rememberHeroButton(event.target);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  document.addEventListener("focusin", onFocusIn);
   queueMicrotask(() => {
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== document.body && active.isConnected) return;
@@ -1189,5 +1223,6 @@ export function installSpatialNavigation() {
   return () => {
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
+    document.removeEventListener("focusin", onFocusIn);
   };
 }
