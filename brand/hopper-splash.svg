@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
-  <!-- Hopper splash (1920x1080): the resting frame of the startup animation. Minimal text. -->
+  <!-- Hopper splash (1920x1080). Minimal text. -->
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="70%">
       <stop offset="0" stop-color="#1A1C22"/>
@@ -10,8 +10,9 @@
 
   <rect width="1920" height="1080" fill="url(#bg)"/>
 
-  <!-- Mark (icon artwork scaled to 0.62, centred above the wordmark). -->
-  <g transform="translate(642.56 112) scale(0.62)">
+  <!-- The resting frame of the startup animation: the mark (icon artwork at 0.372, its visible
+       centre at 725.5,540) with the word to its right, the pair centred on the screen. -->
+  <g transform="translate(535.04 353.26) scale(0.372)">
     <rect x="300" y="196" width="150" height="214" rx="22" fill="#2F54FF" transform="rotate(-16 375 303)"/>
     <rect x="575" y="176" width="150" height="214" rx="22" fill="#FB7F14" transform="rotate(14 650 283)"/>
     <rect x="437" y="128" width="150" height="214" rx="22" fill="#F5245E" transform="rotate(-3 512 235)"/>
@@ -19,5 +20,5 @@
     <path d="M470 500c0-16 17-26 31-18l122 72c14 8 14 28 0 36l-122 72c-14 8-31-2-31-18Z" fill="#0B0C10"/>
   </g>
 
-  <text x="960" y="872" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="2" fill="#F2F3F5">Hopper</text>
+  <text x="885" y="583.6" font-family="Inter, -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="120" font-weight="700" letter-spacing="1" fill="#F2F3F5">Hopper</text>
 </svg>

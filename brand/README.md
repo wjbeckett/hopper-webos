@@ -19,7 +19,7 @@ The mark shows three poster tiles dropping into a white hopper that carries a ne
 |---|---|---|
 | Mark | `src/components/HopperMark.tsx` | Same geometry as `hopper-icon.svg` with no background (viewBox `180 110 664 840`). Flat fills; the play button is painted in the page background. |
 | Nav lockup | `HopperLockup` in the same file | 30×38 mark plus wordmark, in the top nav |
-| Startup animation | `index.html` (markup, styles and timeline) and `src/core/bootSplash.ts` (when to lift it) | The hopper settles, three tiles fall in one at a time and the hopper dips as each lands, the play button pops as the wordmark rises. Each moving part is its own HTML element so the TV's compositor animates it while the app loads. `public/splash.png` (LG's native launch splash) is the same backdrop with no artwork, so the animation starts from an empty stage. The resting frame matches `hopper-splash.svg`. |
+| Startup animation | `index.html` (markup, styles and timeline) and `src/core/bootSplash.ts` (when to lift it) | In the middle of the screen the hopper settles, three tiles fall in one at a time and the hopper dips as each lands, and the play button pops. Then the mark slides left and shrinks while the word slides out from beside it, leaving the two side by side, centred. The word is clipped by a still box, so the reveal stays on the compositor. Each moving part is its own HTML element so the TV's compositor animates it while the app loads. `public/splash.png` (LG's native launch splash) is the same backdrop with no artwork, so the animation starts from an empty stage. The resting frame matches `hopper-splash.svg`. |
 
 If you change the artwork, update the SVG, `HopperMark.tsx` and the splash layers in `index.html` together.
 

@@ -25,8 +25,9 @@
         0     hopper settles in
         360   three tiles fall in one at a time (left, right, centre); tiles and hopper dip
               and spring back as each lands (714, 974, 1234)
-        1125  the word rises
-        1234  play button pops on the last landing
+        926   play button pops, done as the last tile lands
+        1240  the mark slides left and shrinks into the lockup
+        1540  the word slides out from beside it, to the right; everything is still at 2000
       Keep ANIMATION_MS in src/core/bootSplash.ts in step with the total length.
     -->
     <style>
@@ -53,8 +54,10 @@
          nothing moves, and bootSplash.ts starts the fade once frames flow again. */
       #boot-splash.reveal { opacity: .99; transition: none; }
       #boot-splash.reveal.leaving { opacity: 0; transition: opacity 400ms ease-out; }
-      /* The splash artwork puts the mark top at y=180; plain centring lands at ~192. */
-      .bs-brand { display: flex; flex-direction: column; align-items: center; transform: translateY(-12px); }
+      /* The mark builds in the middle of the screen: its visible shapes (box y 6 to 480) are centred
+         at y=540, and the box 206 px left of centre centres them across. .bs-shift then moves and shrinks it to
+         its place in the lockup, and the word slides out from behind it. */
+      .bs-shift { position: absolute; left: calc(50% - 206px); top: calc(50% - 243px); width: 412px; height: 521px; z-index: 1; transform-origin: 206px 243px; will-change: transform; }
       .bs-mark { position: relative; width: 412px; height: 521px; }
       .bs-layer, .bs-react, .bs-body { position: absolute; top: 0; left: 0; width: 412px; height: 521px; }
       .bs-layer { display: block; overflow: visible; }
@@ -70,11 +73,18 @@
       .bs-tile-c { transform-origin: 291.6px 107.3px; }
       .bs-tile-b { transform-origin: 206px 77.6px; }
       .bs-play { transform-origin: 230.7px 286.7px; }
+      /* The word's box starts halfway across the 44 px gap after the finished mark. It clips the word, so
+         the word appears to come out from behind the mark as it slides right. Fixed sizes, not
+         measured, so the lockup doesn't move if the font loads late. */
+      .bs-word-clip { position: absolute; left: calc(50% - 97px); top: calc(50% - 85px); width: 622px; height: 170px; overflow: hidden; }
       .bs-word {
-        margin-top: 64px;
-        color: #f4f4f2;
-        font: 700 112px/1 Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
-        letter-spacing: 2px;
+        display: block;
+        padding-left: 22px;
+        line-height: 170px;
+        color: #f2f3f5;
+        font: 700 120px Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 1px;
+        white-space: nowrap;
       }
       #boot-splash.play .bs-body { animation: bs-drop 345ms cubic-bezier(.2, .9, .3, 1.25) both; }
       /* One animation for the three bounces. Three animations of transform on one element can't
@@ -86,7 +96,8 @@
       #boot-splash.play .bs-tile-c { animation-delay: 465ms; }
       #boot-splash.play .bs-tile-b { animation-delay: 660ms; }
       #boot-splash.play .bs-play { animation: bs-play 315ms cubic-bezier(.3, 1.6, .5, 1) 926ms both; }
-      #boot-splash.play .bs-word { animation: bs-word 450ms cubic-bezier(.2, .8, .3, 1) 1125ms both; }
+      #boot-splash.play .bs-shift { animation: bs-shift 450ms cubic-bezier(.65, 0, .35, 1) 1240ms both; }
+      #boot-splash.play .bs-word { animation: bs-word 460ms cubic-bezier(.2, .8, .3, 1) 1540ms both; }
       @keyframes bs-drop {
         0% { opacity: 0; transform: translateY(-37px) scaleY(1.08); }
         60% { opacity: 1; transform: translateY(0) scaleY(.94); }
@@ -119,15 +130,22 @@
         from { opacity: 0; transform: scale(.3); }
         to { opacity: 1; transform: scale(1); }
       }
+      /* From the middle to the lockup: the visible mark ends 230 px wide with its centre at x=725.5. */
+      @keyframes bs-shift {
+        from { transform: translateX(0) scale(1); }
+        to { transform: translateX(-234.5px) scale(.6); }
+      }
       @keyframes bs-word {
-        from { opacity: 0; transform: translateY(18px); }
-        to { opacity: 1; transform: translateY(0); }
+        0% { opacity: 0; transform: translateX(-100%); }
+        35% { opacity: 1; }
+        100% { opacity: 1; transform: translateX(0); }
       }
     </style>
   </head>
   <body tabindex="-1">
     <div id="boot-splash" aria-hidden="true">
-      <div class="bs-brand">
+      <div class="bs-word-clip"><span class="bs-word">Hopper</span></div>
+      <div class="bs-shift">
         <div class="bs-mark">
           <div class="bs-react">
             <svg class="bs-layer bs-tile bs-tile-a" viewBox="180 110 664 840" focusable="false">
@@ -149,7 +167,6 @@
             </div>
           </div>
         </div>
-        <span class="bs-word">Hopper</span>
       </div>
     </div>
     <script>
