@@ -175,7 +175,7 @@ Keep each concern in its own layer:
 - The working name is **Hopper**. The Silo name and logo are trademarked separately from the AGPL code, and Silo logo assets have been removed from the app. Public store publishing needs permission; the submission status is in `brand/store/LISTING.md`.
 - The Hopper name and artwork are reserved outside the AGPL by `TRADEMARK.md` and `brand/NOTICE` (unregistered ™, no ®). New brand files belong in `brand/`; if artwork goes anywhere else, add it to the "Brand files" table in `TRADEMARK.md` and the list in `brand/NOTICE`.
 - Brand sources and the render pipeline are in `brand/` (see `brand/README.md`). Keep `src/components/HopperMark.tsx` and the splash layers in `index.html` in sync with `brand/hopper-icon.svg`.
-- Render with `brand/render.sh` (headless Chrome). Don't use Quick Look, which distorts non-square SVGs. After changing the startup animation, remake the teaser GIF with `brand/promo/make-teaser.sh`.
+- Render with `brand/render.sh` (headless Chrome). Don't use Quick Look, which distorts non-square SVGs.
 
 ## After each verified step
 1. Run `npm run build` and `npm test`.
