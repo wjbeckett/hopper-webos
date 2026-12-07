@@ -438,7 +438,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           <RatingStars session={session} itemId={series.Id} rating={show.UserRating} />
           <div className="details-credit series-credit">{extras?.cast.length ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}</div>
           <PlaybackSummary detail={watchDetail} choices={choices} />
-          <div className="details-actions">
+          <div className="details-actions" data-hero-key={series.Id}>
             <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button series-play ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} disabled={!target}
               aria-label={playLabel} onFocus={() => setActiveButton("play")} onClick={() => target && onPlayEpisode(target, resume, choices)}>
               <PlayIcon />
