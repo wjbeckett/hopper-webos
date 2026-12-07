@@ -14,7 +14,8 @@ This artwork is NOT licensed under the GNU Affero General Public License
 (AGPL-3.0-or-later) that covers Hopper's source code, or under any other
 open-source licence. It is reserved under AGPL-3.0 section 7(e).
 
-brand/render.sh and the rest of the repository remain under the AGPL.
+brand/render.sh, the scripts in brand/promo/ and the rest of the repository remain
+under the AGPL.
 
 If you distribute a fork or a modified version, you must remove or replace this
 artwork. You must also not use the Hopper name as its identity. You may not

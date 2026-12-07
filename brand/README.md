@@ -50,7 +50,15 @@ brand/render.sh   # needs Google Chrome + macOS sips; also copies the app assets
 | `store/hopper-store-banner-1920x1080.png` | 1920×1080 | Store hero / preview image |
 | `hopper-icon-1024.png` | 1024×1024 | Master raster |
 | `hopper-splash-1920x1080.png` | 1920×1080 | Full splash artwork raster (not shipped in the app) |
+| `promo/hopper-teaser.gif` | 960×540 | Looping 8 s teaser for Discord and other posts, made by `promo/make-teaser.sh` (below) |
 
+## Teaser GIF (`promo/`)
+
+```sh
+brand/promo/make-teaser.sh   # needs Google Chrome, perl and Node 20+; writes brand/out/promo/hopper-teaser.gif
+```
+
+It plays the real startup animation from `index.html`, then fades in the tagline "An independent Silo client for LG TVs", hops the three tiles twice and fades back to the empty stage, so it loops cleanly. `teaser-page.pl` adds the tagline, hops and fade to a copy of the splash; `capture.mjs` pauses every animation at each 40 ms step in headless Chrome and screenshots it; `encode.mjs` encodes the frames. Run it again after changing the startup animation.
 ## Store screenshots (`store/screenshots/`)
 
 Taken on an LG TV (webOS 22) against the public demo server (`demo.siloserver.org`, demo/demo), so no
