@@ -240,7 +240,7 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
   }, [onClose]);
 
   const versions = detail?.versions ?? [];
-  const editions = playbackEditions(versions);
+  const editions = playbackEditions(versions, detail?.playback_variants);
   const scoped = hasEditionChoices(editions);
   // The file shown and played: a pin, else Auto within the picked, last-played or opening edition (#197).
   const active = detail ? selectPlaybackVersion(detail, choices) : undefined;
