@@ -31,6 +31,7 @@ If you change the artwork, update the SVG, `HopperMark.tsx` and the splash layer
 | `hopper-splash.svg` | 1920×1080 | Full splash artwork: backdrop, mark and wordmark. Reference for the resting frame of the startup animation |
 | `hopper-splash-backdrop.svg` | 1920×1080 | The same backdrop with no mark or wordmark: LG's native launch splash. Keep its gradients identical to `hopper-splash.svg` and `#boot-splash` in `index.html` |
 | `hopper-store-banner.svg` | 1920×1080 | Store hero / promo image |
+| `hopper-how-it-works.svg` | 1200×420 | The README's "How it works" diagram, shown as SVG (not rendered to PNG) |
 
 ## Render
 
