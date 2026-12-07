@@ -4,6 +4,12 @@ export type LibraryLanding = "recommended" | "browse" | "collections" | "authors
 import { HopperLockup } from "./HopperMark";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
+type LibraryMenuId = "movies" | "series" | "music" | "audiobooks";
+type CalloutIconName = "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
+
+function isLibraryMenu(id: PrimaryNavId): id is LibraryMenuId {
+  return id === "movies" || id === "series" || id === "music" || id === "audiobooks";
+}
 
 export function TopNav({
   active,
@@ -36,7 +42,7 @@ export function TopNav({
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<PrimaryNavId | null>(null);
-  const [openSeriesLibrary, setOpenSeriesLibrary] = useState<number | null>(null);
+  const [openLibrary, setOpenLibrary] = useState<number | null>(null);
   const serverName = serverRegistry.active()?.name ?? (() => {
     try { return new URL(session.serverUrl).hostname; } catch { return "Silo"; }
   })();
@@ -60,7 +66,30 @@ export function TopNav({
   });
   const [collectionsPresent, setCollectionsPresent] = useState<Record<number, boolean>>({});
   const librariesKey = libraries.map(library => library.id).join(",");
-  const hasCollections = (candidates: SiloLibrary[]) => candidates.length === 0 || candidates.some(library => collectionsPresent[library.id] !== false);
+  const hasCollections = (library: SiloLibrary) => collectionsPresent[library.id] !== false;
+  type Landing = { id: LibraryLanding; label: string; icon: CalloutIconName };
+  const recommended: Landing = { id: "recommended", label: "Recommended", icon: "sparkles" };
+  const browse: Landing = { id: "browse", label: "Browse", icon: "grid" };
+  const collections = (library: SiloLibrary): Landing[] => hasCollections(library) ? [{ id: "collections", label: "Collections", icon: "collections" }] : [];
+  // Android TV's cascade (TvCascadeSelector): each type lists its libraries, and each library its sections.
+  const libraryMenus: Record<LibraryMenuId, { libraries: SiloLibrary[]; header: string; icon: CalloutIconName; landings: (library: SiloLibrary) => Landing[] }> = {
+    movies: { libraries: movieLibraries, header: "Movie Libraries", icon: "film", landings: library => [recommended, browse, ...collections(library)] },
+    series: { libraries: seriesLibraries, header: "Series Libraries", icon: "series", landings: library => [recommended, browse, ...collections(library)] },
+    music: { libraries: musicLibraries, header: "Music Libraries", icon: "music", landings: () => [recommended, browse, { id: "genres", label: "Genres", icon: "sparkles" }] },
+    audiobooks: {
+      libraries: audiobookLibraries,
+      header: "Audiobook Libraries",
+      icon: "book",
+      landings: library => [
+        recommended,
+        browse,
+        { id: "authors", label: "Authors", icon: "series" },
+        { id: "series", label: "Series", icon: "collections" },
+        ...collections(library),
+        { id: "alphabet", label: "A-Z", icon: "grid" }
+      ]
+    }
+  };
   const navItems: { id: PrimaryNavId; label: string }[] = [
     { id: "search", label: "Search" },
     { id: "home", label: "Home" },
@@ -98,7 +127,7 @@ export function TopNav({
   useEffect(() => {
     const closeMenu = () => {
       setOpenMenu(null);
-      setOpenSeriesLibrary(null);
+      setOpenLibrary(null);
     };
     window.addEventListener("silo:close-nav-callout", closeMenu);
     return () => window.removeEventListener("silo:close-nav-callout", closeMenu);
@@ -124,12 +153,12 @@ export function TopNav({
 
   function showMenu(id: PrimaryNavId) {
     setOpenMenu(["movies", "series", "music", "audiobooks", "forYou"].includes(id) ? id : null);
-    if (id !== "series") setOpenSeriesLibrary(null);
+    setOpenLibrary(null);
   }
 
   function selectSection(section: AppSection, libraryId?: number, landing: LibraryLanding = "recommended") {
     setOpenMenu(null);
-    setOpenSeriesLibrary(null);
+    setOpenLibrary(null);
     onSelect(section, libraryId, landing);
   }
 
@@ -139,7 +168,7 @@ export function TopNav({
       onBlurCapture={(event) => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
           setOpenMenu(null);
-          setOpenSeriesLibrary(null);
+          setOpenLibrary(null);
           setProfileOpen(false);
         }
       }}
@@ -178,77 +207,60 @@ export function TopNav({
                   </svg>
                 ) : item.label}
               </button>
-              {openMenu === item.id && item.id === "movies" ? (
-                <div className="nav-callout" role="menu" aria-label="Movies">
-                  <div className="nav-callout-header">Movies</div>
+              {openMenu === item.id && isLibraryMenu(item.id) ? (() => {
+                const menu = libraryMenus[item.id];
+                const sections = (library: SiloLibrary) => (
                   <div data-nav-callout-group>
-                    <CalloutButton icon="sparkles" onClick={() => selectSection("movies", undefined, "recommended")}>Recommended</CalloutButton>
-                    <CalloutButton icon="grid" onClick={() => selectSection("movies", undefined, "browse")}>Browse</CalloutButton>
-                    {hasCollections(movieLibraries) ? <CalloutButton icon="collections" onClick={() => selectSection("movies", undefined, "collections")}>Collections</CalloutButton> : null}
-                  </div>
-                </div>
-              ) : null}
-              {openMenu === item.id && item.id === "music" ? (
-                <div className="nav-callout" role="menu" aria-label="Music">
-                  <div className="nav-callout-header">Music</div>
-                  <div data-nav-callout-group>
-                    <CalloutButton icon="sparkles" onClick={() => selectSection("music", undefined, "recommended")}>Recommended</CalloutButton>
-                    <CalloutButton icon="grid" onClick={() => selectSection("music", undefined, "browse")}>Browse</CalloutButton>
-                    <CalloutButton icon="sparkles" onClick={() => selectSection("music", undefined, "genres")}>Genres</CalloutButton>
-                  </div>
-                </div>
-              ) : null}
-              {openMenu === item.id && item.id === "audiobooks" ? (
-                <div className="nav-callout" role="menu" aria-label="Audiobooks">
-                  <div className="nav-callout-header">Audiobooks</div>
-                  <div data-nav-callout-group>
-                    <CalloutButton icon="sparkles" onClick={() => selectSection("audiobooks", undefined, "recommended")}>Recommended</CalloutButton>
-                    <CalloutButton icon="grid" onClick={() => selectSection("audiobooks", undefined, "browse")}>Browse</CalloutButton>
-                    <CalloutButton icon="series" onClick={() => selectSection("audiobooks", undefined, "authors")}>Authors</CalloutButton>
-                    <CalloutButton icon="collections" onClick={() => selectSection("audiobooks", undefined, "series")}>Series</CalloutButton>
-                    {hasCollections(audiobookLibraries) ? <CalloutButton icon="collections" onClick={() => selectSection("audiobooks", undefined, "collections")}>Collections</CalloutButton> : null}
-                    <CalloutButton icon="grid" onClick={() => selectSection("audiobooks", undefined, "alphabet")}>A-Z</CalloutButton>
-                  </div>
-                </div>
-              ) : null}
-              {openMenu === item.id && item.id === "series" ? (
-                <div className="nav-callout nav-series-callout" role="menu" aria-label="Series libraries">
-                  <div className="nav-callout-header">TV Libraries</div>
-                  <div data-nav-callout-group>
-                    {seriesLibraries.map((library) => (
-                      <div className="nav-series-entry" key={library.id} data-nav-series-entry={library.id}>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-tv-focusable="true"
-                          data-nav-callout-item="true"
-                          data-nav-series-library={library.id}
-                          aria-haspopup="menu"
-                          aria-expanded={openSeriesLibrary === library.id}
-                          onFocus={() => setOpenSeriesLibrary(library.id)}
-                          onMouseEnter={() => setOpenSeriesLibrary(library.id)}
-                          onClick={() => setOpenSeriesLibrary(library.id)}
-                        >
-                          <CalloutIcon name="series" />
-                          <span>{library.name}</span>
-                          <CalloutIcon name="chevron" />
-                        </button>
-                        {openSeriesLibrary === library.id ? (
-                          <div className="nav-callout nav-series-subcallout" role="menu" aria-label={`${library.name} options`}>
-                            <div className="nav-callout-header">{library.name}</div>
-                            <div data-nav-callout-group>
-                              <CalloutButton icon="sparkles" onClick={() => selectSection("series", library.id, "recommended")}>Recommended</CalloutButton>
-                              <CalloutButton icon="grid" onClick={() => selectSection("series", library.id, "browse")}>Browse</CalloutButton>
-                              {hasCollections([library]) ? <CalloutButton icon="collections" onClick={() => selectSection("series", library.id, "collections")}>Collections</CalloutButton> : null}
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
+                    {menu.landings(library).map(landing => (
+                      <CalloutButton key={landing.id} icon={landing.icon} onClick={() => selectSection(item.id, library.id, landing.id)}>{landing.label}</CalloutButton>
                     ))}
-                    {!seriesLibraries.length ? <span className="nav-callout-empty">No Series libraries</span> : null}
                   </div>
-                </div>
-              ) : null}
+                );
+                // One library: its sections are the whole menu, as on Android TV.
+                if (menu.libraries.length === 1) {
+                  const [library] = menu.libraries;
+                  return (
+                    <div className="nav-callout" role="menu" aria-label={library.name}>
+                      <div className="nav-callout-header">{library.name}</div>
+                      {sections(library)}
+                    </div>
+                  );
+                }
+                // Several: pick a library first (#249). Focus or Right shows its sections; OK opens it.
+                return (
+                  <div className="nav-callout nav-library-callout" role="menu" aria-label={menu.header}>
+                    <div className="nav-callout-header">{menu.header}</div>
+                    <div data-nav-callout-group>
+                      {menu.libraries.map((library) => (
+                        <div className="nav-library-entry" key={library.id}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-tv-focusable="true"
+                            data-nav-callout-item="true"
+                            data-nav-library={library.id}
+                            aria-haspopup="menu"
+                            aria-expanded={openLibrary === library.id}
+                            onFocus={() => setOpenLibrary(library.id)}
+                            onMouseEnter={() => setOpenLibrary(library.id)}
+                            onClick={() => selectSection(item.id, library.id, "recommended")}
+                          >
+                            <CalloutIcon name={menu.icon} />
+                            <span>{library.name}</span>
+                            <CalloutIcon name="chevron" />
+                          </button>
+                          {openLibrary === library.id ? (
+                            <div className="nav-callout nav-library-subcallout" role="menu" aria-label={`${library.name} options`}>
+                              <div className="nav-callout-header">{library.name}</div>
+                              {sections(library)}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })() : null}
               {openMenu === item.id && item.id === "forYou" ? (
                 <div className="nav-callout" role="menu" aria-label="For You">
                   <div className="nav-callout-header">For You</div>
@@ -330,7 +342,7 @@ function CalloutButton({
   onClick
 }: {
   children: string;
-  icon: "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series";
+  icon: CalloutIconName;
   onClick: () => void;
 }) {
   return (
@@ -347,7 +359,7 @@ function CalloutButton({
   );
 }
 
-function CalloutIcon({ name }: { name: "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series" | "chevron" }) {
+function CalloutIcon({ name }: { name: CalloutIconName }) {
   const paths: Record<typeof name, React.ReactNode> = {
     sparkles: <><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3Z" /><path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z" /></>,
     grid: <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>,
@@ -355,6 +367,9 @@ function CalloutIcon({ name }: { name: "sparkles" | "grid" | "collections" | "he
     heart: <path d="M20.8 8.8c0 5.1-8.8 10.1-8.8 10.1S3.2 13.9 3.2 8.8A4.3 4.3 0 0 1 11 6.1l1 1 1-1a4.3 4.3 0 0 1 7.8 2.7Z" />,
     bookmark: <path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.8L6 21V4.5Z" />,
     series: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m8 2-2 3m10-3-2 3" /></>,
+    film: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4" /></>,
+    music: <><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></>,
+    book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z" /><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" /></>,
     chevron: <path d="m9 6 6 6-6 6" />
   };
   const filled = name === "heart" || name === "bookmark";

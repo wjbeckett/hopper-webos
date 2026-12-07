@@ -139,17 +139,6 @@ function librariesForSection(section: AppSection, libraries: SiloLibrary[]) {
   });
 }
 
-function sectionTitle(section: AppSection) {
-  const titles: Partial<Record<AppSection, string>> = {
-    library: "Library",
-    movies: "Movies",
-    series: "Series",
-    music: "Music",
-    audiobooks: "Audiobooks"
-  };
-  return titles[section] ?? "Library";
-}
-
 /**
  * The first screen when nobody is signed in. On a TV that is phone setup, whether or not a
  * server is saved: the phone finds the TV and signs it in, with nothing to type. Its button
@@ -185,11 +174,12 @@ export default function App() {
   const [serverUrl, setServerUrl] = useState(initial.serverUrl);
   const [authRoute, setAuthRoute] = useState<AuthRoute>(initial.auth);
   const [section, setSection] = useState<AppSection>("home");
-  const [selectedSeriesLibraryId, setSelectedSeriesLibraryId] = useState<number | null>(null);
+  /** The library open under Movies, Series, Music or Audiobooks (#249): each opens one library at a time, as on Android TV. */
+  const [selectedLibraryId, setSelectedLibraryId] = useState<number | null>(null);
   const [libraryLanding, setLibraryLanding] = useState<LibraryLanding>("recommended");
   const [browseDetail, setBrowseDetail] = useState<BrowseDetail | null>(null);
   /** Where a collection opened from a row of collections returns to on Back (#170). */
-  const [collectionReturn, setCollectionReturn] = useState<{ section: AppSection; landing: LibraryLanding; seriesLibraryId: number | null; route?: DetailRoute } | null>(null);
+  const [collectionReturn, setCollectionReturn] = useState<{ section: AppSection; landing: LibraryLanding; libraryId: number | null; route?: DetailRoute } | null>(null);
   /** A personal collection opened from a row of collections, shown on the Collections screen (#170). */
   const [personalCollection, setPersonalCollection] = useState<SiloCollection | null>(null);
   // A row's full page ("Explore all"), shown inside the shell so the top nav stays.
@@ -781,12 +771,12 @@ export default function App() {
     const card = item.CollectionCard;
     if (!card) return;
     // From a title's "Also in" row (#206), Back returns to that title's page.
-    const back = { section, landing: libraryLanding, seriesLibraryId: selectedSeriesLibraryId, route: route.name === "main" ? undefined : route };
+    const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : route };
     if (card.source === "library") {
       const library = libraries.find(candidate => candidate.id === card.libraryId);
       const target = library ? sectionForLibrary(library) : null;
       if (!library || !target) return;
-      if (target === "series") setSelectedSeriesLibraryId(library.id);
+      setSelectedLibraryId(library.id);
       setSectionBrowse(null);
       setLibraryLanding("collections");
       setSection(target);
@@ -808,7 +798,7 @@ export default function App() {
     setBrowseDetail(null);
     setPersonalCollection(null);
     setLibraryLanding(back.landing);
-    setSelectedSeriesLibraryId(back.seriesLibraryId);
+    setSelectedLibraryId(back.libraryId);
     setSection(back.section);
     if (back.route) setRoute(back.route);
     return true;
@@ -1178,12 +1168,9 @@ export default function App() {
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
     const sectionLibraries = librariesForSection(section, libraries);
-    const defaultSeriesLibraryId = sectionLibraries.some(library => library.id === selectedSeriesLibraryId)
-      ? selectedSeriesLibraryId
-      : sectionLibraries[0]?.id;
-    const matchingLibraries = section === "series" && defaultSeriesLibraryId !== undefined
-      ? sectionLibraries.filter(library => library.id === defaultSeriesLibraryId)
-      : sectionLibraries;
+    // One library at a time (#249): the one picked in the menu, else the first of its type.
+    const openLibrary = sectionLibraries.find(library => library.id === selectedLibraryId) ?? sectionLibraries[0];
+    const matchingLibraries = openLibrary ? [openLibrary] : [];
     if (!matchingLibraries.length) {
       body = <LoadingState label="Loading library" />;
     } else if (libraryLanding === "collections") {
@@ -1241,7 +1228,7 @@ export default function App() {
       body = (
         <LibraryRecommendationsScreen
           session={session}
-          title={section === "series" ? matchingLibraries[0].name : sectionTitle(section)}
+          title={matchingLibraries[0].name}
           libraries={matchingLibraries}
           onOpen={openItem}
           onExplore={openSectionBrowse}
@@ -1273,9 +1260,11 @@ export default function App() {
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
-          if (next === "series") {
-            const firstSeriesLibrary = librariesForSection("series", libraries)[0];
-            setSelectedSeriesLibraryId(libraryId ?? firstSeriesLibrary?.id ?? null);
+          const nextLibraries = librariesForSection(next, libraries);
+          if (nextLibraries.length) {
+            // The tab itself (no library chosen) keeps the open library, else opens the first.
+            const keep = libraryId == null && next === section && nextLibraries.some(library => library.id === selectedLibraryId);
+            setSelectedLibraryId(libraryId ?? (keep ? selectedLibraryId : nextLibraries[0].id));
           }
           setLibraryLanding(landing);
           setBrowseDetail(null);
