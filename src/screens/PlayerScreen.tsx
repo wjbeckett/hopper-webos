@@ -1392,7 +1392,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const positionNow = sourcePosition();
     const previousVersion = version;
     // A picked track carries over when the new file has it; otherwise the server chooses (#229).
-    const audioIndex = pickedAudioIndex(audioPicked.current, nextVersion, selectedAudioTrack?.index);
+    const audioIndex = pickedAudioIndex(audioPicked.current, nextVersion, selectedAudioTrack ? selectedAudioTrack.index ?? audioTracks.indexOf(selectedAudioTrack) : undefined);
     const matchingSubtitleIndex = activeSubtitle
       ? nextVersion.subtitle_tracks?.findIndex(track => track.language === activeSubtitle.language && track.forced === activeSubtitle.forced)
       : undefined;
@@ -1405,6 +1405,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const started = await startPlaybackV3(session, detail, nextVersion, qualityRef.current, audioIndex, subtitleIndex != null && subtitleIndex >= 0 ? subtitleIndex : subtitleIndex === -1 ? -1 : undefined, positionNow);
       setVersion(nextVersion);
       installPlan({ ...started, attemptedKeys: [] });
+      // A pick the new file doesn't have is dropped, so later restarts don't send the server's choice as the viewer's.
+      audioPicked.current = audioIndex != null;
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="version"]')?.focus());
     } catch (reason) {
       setVersion(previousVersion);

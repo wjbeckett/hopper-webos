@@ -499,7 +499,8 @@ export function playbackServerEndNotice(end: PlaybackServerEnd) {
  */
 export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "audio_tracks">, index: number | undefined) {
   if (!picked || index == null) return undefined;
-  return version.audio_tracks?.some(track => track.index === index) ? index : undefined;
+  // A track with no index is known by its position, as the player lists it.
+  return version.audio_tracks?.some((track, position) => (track.index ?? position) === index) ? index : undefined;
 }
 
 /**

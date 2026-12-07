@@ -135,6 +135,14 @@ describe("the audio track a start sends (#229)", () => {
     expect(pickedAudioIndex(true, version, undefined)).toBeUndefined();
   });
 
+  it("knows a track with no index by its position, as the player does", () => {
+    const unindexed = { audio_tracks: [{}, {}] } as unknown as Parameters<typeof pickedAudioIndex>[1];
+    expect(pickedAudioIndex(true, unindexed, 1)).toBe(1);
+    expect(pickedAudioIndex(true, unindexed, 2)).toBeUndefined();
+    // An explicit index wins over position: this file has no track 1.
+    expect(pickedAudioIndex(true, { audio_tracks: [{ index: 0 }, { index: 2 }] } as unknown as Parameters<typeof pickedAudioIndex>[1], 1)).toBeUndefined();
+  });
+
   it("leaves the choice to the server when the viewer didn't pick one", () => {
     expect(pickedAudioIndex(false, version, 2)).toBeUndefined();
   });
