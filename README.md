@@ -13,6 +13,16 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 > [!NOTE]
 > Hopper 1.0 has been submitted to the LG Content Store and is waiting for LG's review. Until it's approved, you can install the [latest release](https://github.com/wjbeckett/hopper-webos/releases/latest) on a TV in Developer Mode. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## How it works
+
+<p align="center">
+  <img src="brand/hopper-how-it-works.svg" width="100%" alt="Your phone signs Hopper in on your LG TV and works as a remote. Hopper browses your own Silo server through Silo's own API, and Silo plans each stream from what the TV can play.">
+</p>
+
+1. **Sign in.** In the Silo phone app, choose "Sign in on TV" and pick your TV. You can also scan the code on screen with your phone, or type a username and password. Then pick a profile, with its PIN if it has one. Once you allow it on the TV, the phone app also works as a remote while Hopper is open.
+2. **Browse.** Hopper reads your libraries, search and watch progress from your Silo server through Silo's own API.
+3. **Play.** Silo plans each stream from what your TV can play. The TV plays the file as it is when it can; otherwise Silo repackages or converts it and the TV plays it over HLS.
+
 ## Availability
 
 | Channel | Status | Version | Notes |
