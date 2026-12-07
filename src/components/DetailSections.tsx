@@ -8,14 +8,14 @@ import type { Session } from "../types";
 
 export type DetailFact = { label: string; value: string };
 
-export function useDetailExtras(session: Session, contentId: string) {
+export function useDetailExtras(session: Session, contentId: string, libraryId?: string) {
   const [extras, setExtras] = useState<DetailExtras | null>(null);
   useEffect(() => {
     let alive = true;
     setExtras(null);
-    getDetailExtras(session, contentId).then(next => { if (alive) setExtras(next); }).catch(() => undefined);
+    getDetailExtras(session, contentId, libraryId).then(next => { if (alive) setExtras(next); }).catch(() => undefined);
     return () => { alive = false; };
-  }, [session, contentId]);
+  }, [session, contentId, libraryId]);
   useEffect(() => {
     const owner = {};
     showThemeMusic(owner, extras?.themes ?? null);

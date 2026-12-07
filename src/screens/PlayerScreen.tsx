@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
-import { allowDirectPlay, isDirectPlay, allowDolbyAudio, pickedAudioIndex, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
@@ -25,9 +25,10 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
-import { markerRanges, rangeAt, rangeKey, upNextStart } from "../core/markerTimeline";
+import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
+import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
-import { delayLabel, localAudioSyncMs, localDolbyVisionEnabled, localHdrEnabled, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalDolbyVisionEnabled, setLocalHdrEnabled, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpPromptSeconds, localDolbyVisionEnabled, localHdrEnabled, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalDolbyVisionEnabled, setLocalHdrEnabled, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[] };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -66,7 +67,6 @@ const CONTROLS_AUTO_HIDE_MS = 5000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
-const INTRO_PROMPT_SECONDS = 5;
 // Marker band colors mirror TvPlayerScrubber's track bands.
 const BAND_COLORS: Record<string, string> = { intro: "#22D3EE", recap: "#8BC34A", credits: "#FFB74D", preview: "#BA68C8" };
 
@@ -202,7 +202,8 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
  * How the player was left (#165): `stopped` settles once its final report and stop have landed,
  * so the page behind it can read the server's answer; `landOn` is the episode to return to.
  */
-export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem };
+/** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
+export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string };
 
 export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, shuffle, onShuffleAdvance, autoAdvanceCount = 0 }: { session: Session; item: SiloItem; startPosition?: number; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number }) {
   useEffect(() => { interruptThemeMusic(); }, []);
@@ -268,6 +269,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
    * track that plays without converting the audio.
    */
   const audioPicked = useRef(choices?.audioIndex != null);
+  /** True when `reason` says the server ended this session; the player then leaves (#227). */
+  const serverEnded = useRef<(reason: unknown) => boolean>(() => false);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
   // can both report the same fault, so a failure reported while a restart is under way belongs
   // to it. Only the newest restart may install its plan.
@@ -344,7 +347,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const pendingCleanPress = useRef<{ direction: number; generation: number; becameHold: boolean } | null>(null);
   const resolvedMarkers = useRef(new Set<string>());
   const autoSkippedMarkers = useRef(new Set<string>());
-  const expiredMarkerKey = useRef<string | null>(null);
+  // Offers whose timer ran out (shown again only untimed, with the controls) and recap or credits
+  // timers held while the intro pill covered them, both kept until the position leaves the range.
+  const expiredMarkers = useRef(new Set<string>());
+  const heldPillSeconds = useRef(new Map<string, number>());
   const trickplayReadAt = useRef(0);
   const nonceRef = useRef(0);
   const [trickplay, setTrickplay] = useState<Trickplay | null>(null);
@@ -352,6 +358,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [introSkipMode, setIntroSkipMode] = useState<"never" | "ask" | "always">("ask");
   const [autoSkipCredits, setAutoSkipCredits] = useState(false);
   const [autoPlayNext, setAutoPlayNext] = useState(true);
+  const [nextUpSeconds, setNextUpSeconds] = useState(DEFAULT_NEXT_UP_PROMPT_SECONDS);
   const [upNext, setUpNext] = useState<SiloItem | null>(null);
   /**
    * Episodes auto-played in a row, for the still-watching prompt. The viewer's play/pause, skips
@@ -621,6 +628,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       installPlan(next);
       return true;
     } catch (reason) {
+      if (serverEnded.current(reason)) return false;
       clientDiagnostic("buffering quality replan failed", { reason: reason instanceof Error ? reason.message : String(reason) });
       return false;
     }
@@ -803,9 +811,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     const before = previousPosition.current;
     previousPosition.current = position;
+    // Playing on, not a seek or a scrub: a jump past either point doesn't count.
+    if (scrubPreview != null || position - before >= 5) return;
+    // Up Next opens at the profile's Show Next Up point before the end of the file (#233), as on
+    // Android TV, Apple TV and the web. Credits markers drive Skip Credits only.
+    if (crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
+    // Playing into the closing credits still counts as finishing the episode, so leaving then
+    // returns the series page to the next one (Android TV's reachedCreditsOrEnd).
     const creditsStart = upNextStart(markerRanges(markers));
-    if (creditsStart == null || scrubPreview != null) return;
-    if (before < creditsStart && position >= creditsStart && position - before < 5) onApproachingEnd(false);
+    if (creditsStart != null && before < creditsStart && position >= creditsStart) reachedEnd.current = true;
   }, [position]);
 
   useEffect(() => {
@@ -865,9 +879,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setIntroSkipMode("ask");
     setAutoSkipCredits(false);
     setAutoPlayNext(true);
+    setNextUpSeconds(DEFAULT_NEXT_UP_PROMPT_SECONDS);
     // Settings never block the stream: they apply whenever they land, while /playback/start
     // goes out as soon as /watch resolves (usually instantly, cached from Details).
-    getEffectiveSettings(session, ["playback.buffering_quality_mode", "playback.intro_skip_mode", "playback.auto_skip_credits", "playback.auto_play_next", "playback.subtitle_appearance", "catalog.hide_unwatched_episode_overviews", "catalog.hide_unwatched_episode_images", "player.video_skip_back_seconds", "player.video_skip_forward_seconds"]).catch(() => new Map()).then((settings) => {
+    getEffectiveSettings(session, ["playback.buffering_quality_mode", "playback.intro_skip_mode", "playback.auto_skip_credits", "playback.auto_play_next", "playback.next_up_prompt_seconds", "playback.subtitle_appearance", "catalog.hide_unwatched_episode_overviews", "catalog.hide_unwatched_episode_images", "player.video_skip_back_seconds", "player.video_skip_forward_seconds"]).catch(() => new Map()).then((settings) => {
       if (!alive) return;
       const configuredMode = settings.get("playback.intro_skip_mode")?.value;
       if (configuredMode === "never" || configuredMode === "ask" || configuredMode === "always") setIntroSkipMode(configuredMode);
@@ -876,6 +891,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       bufferQuality.setMode(bufferingMode);
       setBufferingQualityMode(bufferingMode);
       setAutoPlayNext(settings.get("playback.auto_play_next")?.value !== false);
+      setNextUpSeconds(nextUpPromptSeconds(settings.get("playback.next_up_prompt_seconds")?.value));
       const loadedAppearance = parseSubtitleAppearance(settings.get("playback.subtitle_appearance")?.value);
       const appearanceSource = settings.get("playback.subtitle_appearance")?.source;
       setAppearance(loadedAppearance);
@@ -922,7 +938,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const video = videoRef.current;
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
-      if (active && video && !closedSessions.current.has(active.plan.session_id)) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(() => undefined);
+      if (active && video && !closedSessions.current.has(active.plan.session_id)) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(reason => { serverEnded.current(reason); });
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [session, sourcePosition]);
@@ -981,6 +997,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         .then(next => { if (generation === seekGeneration.current) installPlan(next); })
         .catch(reason => {
           onFailed?.();
+          if (serverEnded.current(reason)) return;
           if (generation === seekGeneration.current) setError(reason instanceof Error ? reason.message : "Silo could not seek to that position.");
         })
         .finally(() => { if (generation === seekGeneration.current) setBusy(false); });
@@ -1088,77 +1105,81 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (reveal) revealHud(ui.current.hud ? undefined : "scrubber");
   }, [revealHud, seekToPosition]);
 
-  // The intro pill's countdown creeps only while playback runs; a pause holds
-  // the fill where it is (Android freezes the timer while paused).
+  // A pill's countdown creeps only while playback runs; a pause holds the fill where it is
+  // (Android freezes the timer while paused), and so does Up Next covering the pill. A rebuffer
+  // doesn't pause the video, so it doesn't hold the timer.
   useEffect(() => {
     if (!pill || pill.secondsRemaining == null) return;
     const timer = window.setInterval(() => {
-      if (videoRef.current?.paused) return;
+      if (videoRef.current?.paused || ui.current.upNextOpen) return;
       setPill(current => {
         if (!current || current.secondsRemaining == null) return current;
         const next = current.secondsRemaining - 0.25;
         if (next > 0) return { ...current, secondsRemaining: next };
-        // The offer withdraws itself but is not resolved: it may re-offer once
-        // the position leaves the range (Android's expired marker).
-        if (current.kind === "intro") expiredMarkerKey.current = current.key;
-        return null;
+        // The undo pill's timeout resolves the intro: the viewer was told it was skipped.
+        if (current.undo) { resolvedMarkers.current.add(current.key); return null; }
+        // An offer's timeout doesn't resolve it. It stays as the returned pill, untimed and drawn
+        // only with the controls, until the position leaves the range (#232).
+        expiredMarkers.current.add(current.key);
+        return { ...current, secondsRemaining: null };
       });
     }, 250);
     return () => window.clearInterval(timer);
   }, [pill?.key, pill?.secondsRemaining == null]);
 
-  // The ask pill takes focus when it appears, unless a scrub owns attention.
+  // The timed pill takes focus when it appears, unless a scrub owns attention. The returned pill
+  // never does; when the timer runs out on a focused pill, focus goes to the timeline.
   useEffect(() => {
+    const focusInPill = document.activeElement instanceof HTMLElement && pillRef.current?.contains(document.activeElement) === true;
     if (pill?.secondsRemaining != null && scrubPreview == null && document.activeElement !== pillRef.current) pillRef.current?.focus();
-    if (!pill && document.activeElement && pillRef.current?.contains(document.activeElement)) focusTransport();
-  }, [pill?.key, focusTransport]);
+    else if (pill && pill.secondsRemaining == null && focusInPill) scrubberRef.current?.focus();
+    if (!pill && focusInPill) focusTransport();
+  }, [pill?.key, pill?.secondsRemaining == null, focusTransport]);
 
-  // Which skip pill (if any) the position calls for. A resolved marker never
-  // shows again this session; an expired intro offer waits for the position
-  // to leave the range before re-offering.
+  // Which skip pill (if any) the position calls for. A resolved marker never shows again this
+  // session; an expired offer comes back untimed until the position leaves the range.
   useEffect(() => {
     if (!playerSettingsLoaded || !markers || scrubPreview != null) return;
+    const ranges = markerRanges(markers);
+    forgetLeftRanges(expiredMarkers.current, ranges, position);
+    forgetLeftRanges(heldPillSeconds.current, ranges, position);
     // Every occurrence of each kind (#166), each offered, skipped and dismissed on its own. Ranges
-    // that can't be offered (an ignored kind, resolved, or an expired intro offer) are left out
-    // first, so an overlapping one that can (a recap under an ignored intro) still is.
-    const eligible = markerRanges(markers).filter(candidate => {
-      const candidateKey = rangeKey(candidate);
-      return candidate.kind !== "preview"
-        && markerAction(candidate.kind as PillKind, introSkipMode, autoSkipCredits) !== "ignore"
-        && !resolvedMarkers.current.has(candidateKey)
-        && expiredMarkerKey.current !== candidateKey;
-    });
-    const range = rangeAt(eligible, position, ["intro", "credits", "recap"]);
-    const active = range ? { kind: range.kind as PillKind, segment: { start_seconds: range.start, end_seconds: range.end } } : undefined;
-    const key = range ? rangeKey(range) : null;
+    // that can't be offered (an ignored kind, resolved) are left out first, so an overlapping one
+    // that can (a recap under an ignored intro) still is.
+    const eligible = ranges.filter(candidate => candidate.kind !== "preview"
+      && markerAction(candidate.kind as PillKind, introSkipMode, autoSkipCredits) !== "ignore"
+      && !resolvedMarkers.current.has(rangeKey(candidate)));
+    const offer = skipOfferAt(eligible, position, expiredMarkers.current);
+    const key = offer?.key ?? null;
+    const current = ui.current.pill;
     // The Watch Intro undo stays for its countdown after the skip has left the range, unless
     // another occurrence starts meanwhile: that one takes over.
-    if (pill?.undo && (!key || key === pill.key)) return;
-    if (pill && key === pill.key) return;
-    if (!active || !key || resolvedMarkers.current.has(key) || expiredMarkerKey.current === key) {
-      setPill(null);
-    } else if (markerAction(active.kind, introSkipMode, autoSkipCredits) === "ignore") {
-      setPill(null);
-    } else if (markerAction(active.kind, introSkipMode, autoSkipCredits) === "skip") {
-      if (!autoSkippedMarkers.current.has(key)) {
-        autoSkippedMarkers.current.add(key);
-        seekToPosition(active.segment!.end_seconds);
-      }
-      if (active.kind === "intro") setPill({ kind: "intro", key, label: "Watch Intro", secondsRemaining: INTRO_PROMPT_SECONDS, undo: true, start: active.segment.start_seconds, end: active.segment.end_seconds });
-      else setPill(null);
-    } else if (active.kind === "credits" && autoSkipCredits) {
-      if (!autoSkippedMarkers.current.has(key)) {
-        autoSkippedMarkers.current.add(key);
-        seekToPosition(active.segment!.end_seconds);
-      }
-      setPill(null);
-    } else if (active.kind === "intro") {
-      setPill({ kind: "intro", key, label: "Skip Intro", secondsRemaining: INTRO_PROMPT_SECONDS, start: active.segment.start_seconds, end: active.segment.end_seconds });
-    } else {
-      setPill({ kind: active.kind, key, label: active.kind === "credits" ? "Skip Credits" : "Skip Recap", secondsRemaining: null, start: active.segment.start_seconds, end: active.segment.end_seconds });
+    if (current?.undo && (!key || key === current.key)) return;
+    if (current && key === current.key) return;
+    // A timed recap or credits pill the intro pill covers keeps what is left of its timer.
+    if (current && current.kind !== "intro" && current.secondsRemaining != null && position >= current.start && position < current.end) {
+      heldPillSeconds.current.set(current.key, current.secondsRemaining);
     }
-    // An expired intro offer isn't made again (Android's expired marker); other intros still are.
-    if (expiredMarkerKey.current && !expiredMarkerKey.current.startsWith("intro:")) expiredMarkerKey.current = null;
+    if (!offer || !key) {
+      setPill(null);
+      return;
+    }
+    const kind = offer.range.kind as PillKind;
+    const bounds = { start: offer.range.start, end: offer.range.end };
+    const action = markerAction(kind, introSkipMode, autoSkipCredits);
+    if (action === "skip") {
+      if (!autoSkippedMarkers.current.has(key)) {
+        autoSkippedMarkers.current.add(key);
+        seekToPosition(bounds.end);
+      }
+      if (kind === "intro") setPill({ kind, key, label: "Watch Intro", secondsRemaining: SKIP_PROMPT_SECONDS, undo: true, ...bounds });
+      else setPill(null);
+      return;
+    }
+    const label = kind === "intro" ? "Skip Intro" : kind === "credits" ? "Skip Credits" : "Skip Recap";
+    const seconds = offer.returned ? null : heldPillSeconds.current.get(key) ?? SKIP_PROMPT_SECONDS;
+    heldPillSeconds.current.delete(key);
+    setPill({ kind, key, label, secondsRemaining: seconds, ...bounds });
   }, [markers, position, scrubPreview, playerSettingsLoaded, introSkipMode, autoSkipCredits, seekToPosition, pill?.key, pill?.undo]);
 
   function selectPill() {
@@ -1258,6 +1279,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
+      if (serverEnded.current(reason)) return;
       setError(reason instanceof Error ? reason.message : "Silo could not change playback.");
     }
     finally { setBusy(false); replanning.current = false; }
@@ -1314,7 +1336,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const selected = await replanPlaybackV3(session, refreshed, "track_change", sourcePosition(), qualityRef.current, { audio: refreshed.plan.selected_tracks.audio, subtitle: { id: track.track_id, index: track.combined_index } });
       installPlan(selected);
       return true;
-    } catch { return false; }
+    } catch (reason) { serverEnded.current(reason); return false; }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
   aiPositionRef.current = sourcePosition;
@@ -1506,7 +1528,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-style-key='${key}']`)?.focus());
   }
 
-  function exitPlayer() {
+  function exitPlayer(notice?: string) {
     stopAutoSeek();
     stopCleanSeek();
     // The title's position, not the stream's clock: a resumed stream starts its clock near 0.
@@ -1515,8 +1537,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
-    onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined });
+    onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
+
+  // The server ended this session: an administrator stopped it, or it stayed paused too long
+  // (#227). It keeps the position. Leave as Back does, once, and say why on the next screen
+  // (Android TV's leaveServerEndedSession and its long toast).
+  const leftForServerEnd = useRef(false);
+  serverEnded.current = (reason: unknown) => {
+    const end = playbackServerEnd(reason);
+    if (!end) return false;
+    if (leftForServerEnd.current || unmounted.current) return true;
+    leftForServerEnd.current = true;
+    clientDiagnostic("the server ended this playback session; leaving", { end });
+    exitPlayer(playbackServerEndNotice(end));
+    return true;
+  };
 
   /** Starts the stream again where it stopped, once the server answers. */
   async function resumeAfterOutage(at: number) {
@@ -1592,6 +1628,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (reason) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
+      if (serverEnded.current(reason)) return;
       clientDiagnostic("failure recovery replan failed; starting again", { reason: reason instanceof Error ? reason.message : String(reason) });
       void resumeAfterOutage(at);
     }
@@ -1860,8 +1897,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const onTransportButton = document.activeElement instanceof HTMLElement && transportRef.current?.contains(document.activeElement) === true;
       const onPill = document.activeElement instanceof HTMLElement && pillRef.current?.contains(document.activeElement) === true;
 
-      // A skip pill owns Back (dismiss + resolve) and Select when it holds focus.
-      if (snapshot.pill && isBackKey(event)) {
+      // The timed skip pill owns Back (dismiss + resolve), focused or not. The returned pill, drawn
+      // again with the controls after its timer ran out, leaves Back alone (#232).
+      if (snapshot.pill?.secondsRemaining != null && isBackKey(event)) {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) dismissPill();
         return;
@@ -2004,9 +2042,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (snapshot.panel) return; // the keydown already pressed the row
         const onPill = document.activeElement instanceof HTMLElement && pillRef.current?.contains(document.activeElement) === true;
         if (onPill) { selectPill(); return; }
-        // A visible pill owns Select when no control does (it is not reliably
-        // in the focus tree, so the surface routes for it).
-        if (snapshot.pill && !(document.activeElement === scrubberRef.current || transportRef.current?.contains(document.activeElement))) { selectPill(); return; }
+        // The timed pill owns Select when no control does (it is not reliably in the focus tree, so
+        // the surface routes for it). Once its timer has run out, OK shows the controls as usual.
+        if (snapshot.pill?.secondsRemaining != null && !(document.activeElement === scrubberRef.current || transportRef.current?.contains(document.activeElement))) { selectPill(); return; }
         if (!snapshot.hud) {
           togglePlayPause();
           revealHud("transport");
@@ -2112,7 +2150,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const subtitleValue = activeSubtitle ? subtitleName(activeSubtitle) : "Off";
   const previewCard = tileBackground(320, 180);
   const holdCard = cleanSeek ? tileBackground(480, 270) : null;
-  const pillFill = pill?.secondsRemaining != null ? 1 - pill.secondsRemaining / INTRO_PROMPT_SECONDS : null;
+  const pillFill = pill?.secondsRemaining != null ? 1 - pill.secondsRemaining / SKIP_PROMPT_SECONDS : null;
 
   // Segmented track: chapter starts become 2px gaps (dropped when a title has
   // so many short chapters that segments stop reading as bars).
@@ -2286,7 +2324,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {upNext ? <button className="transport-button labeled" onClick={() => commitApproachingEnd(false)} aria-label="Up Next"><TransportGlyph name="upNext" /><span>Up next</span></button> : null}
             <button className="transport-button labeled" onClick={() => openPanel("subtitles")} aria-label={`Subtitles${subtitleValue ? ` · ${subtitleValue}` : ""}`}><TransportGlyph name="subtitles" /><span>Subtitles</span><small>{subtitleValue}</small></button>
             <button className="transport-button labeled" onClick={() => openPanel("quality")} aria-label="Options"><TransportGlyph name="tune" /><span>Options</span></button>
-            <button className="transport-button labeled" onClick={exitPlayer} aria-label="Close player"><TransportGlyph name="close" /><span>Close</span></button>
+            <button className="transport-button labeled" onClick={() => exitPlayer()} aria-label="Close player"><TransportGlyph name="close" /><span>Close</span></button>
           </div>
         </div>
       </div>
@@ -2309,7 +2347,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         </div>
       </div> : null}
     </div> : null}
-    {pill && !panel && !upNextCard ? <div className="skip-pill" data-controls={hud}>
+    {pill && !panel && !upNextCard && (pill.secondsRemaining != null || hud) ? <div className="skip-pill" data-controls={hud}>
       {pill.undo ? <small className="skip-pill-caption">Intro skipped</small> : null}
       <div ref={pillRef} className="skip-pill-capsule" tabIndex={-1} role="button" onClick={selectPill} data-prompt={pill.kind}>
         {pillFill != null ? <b className="skip-pill-fill" style={{ width: `${Math.max(0, Math.min(1, pillFill)) * 100}%` }} /> : null}
@@ -2360,12 +2398,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           </>}
           <div className="player-next-up-actions">
             {!upNextCard.videoEnded ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={keepWatching}>Keep Watching</button> : null}
-            <button autoFocus={!upNext && upNextCard.videoEnded} data-tv-focusable="true" data-setting="back" className="tv-button secondary" onClick={exitPlayer}>Back</button>
+            <button autoFocus={!upNext && upNextCard.videoEnded} data-tv-focusable="true" data-setting="back" className="tv-button secondary" onClick={() => exitPlayer()}>Back</button>
           </div>
           {shuffleMessage ? <p className="player-next-up-error">{shuffleMessage}</p> : null}
           {upNext ? <div className="player-next-up-toggles">
             <button data-tv-focusable="true" className="player-next-up-toggle" onClick={toggleAutoPlayNext}>Auto-play is {autoPlayNext ? "On" : "Off"}</button>
-            {shuffle ? <><span>·</span><button data-tv-focusable="true" className="player-next-up-toggle" onClick={exitPlayer}>Stop shuffling</button></> : null}
+            {shuffle ? <><span>·</span><button data-tv-focusable="true" className="player-next-up-toggle" onClick={() => exitPlayer()}>Stop shuffling</button></> : null}
           </div> : null}
         </div>
       </div></div>

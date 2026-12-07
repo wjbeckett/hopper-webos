@@ -5767,3 +5767,25 @@ html[data-poster-size="large"] .rail-track.wide-rail { grid-auto-columns: clamp(
 .screensaver-logo { max-width: 520px; max-height: 180px; object-fit: contain; }
 .screensaver-title { color: #fff; font-size: 3.5rem; line-height: 1.1; font-weight: calc(700 + var(--font-weight-boost)); }
 .screensaver-year { margin-top: 12px; color: rgba(255,255,255,.8); font-size: 1.75rem; }
+
+/* A short notice over any screen (core/appNotice, #227). Never focusable; it fades in once. */
+.app-notice {
+  position: fixed;
+  z-index: 2000;
+  left: 50%;
+  bottom: 72px;
+  max-width: calc(100vw - 256px);
+  padding: 20px 36px;
+  border: 2px solid rgba(255,255,255,.12);
+  border-radius: 999px;
+  background: rgba(19,20,23,.96);
+  color: #EDEDED;
+  font-size: 1.5rem;
+  font-weight: calc(500 + var(--font-weight-boost));
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: app-notice-in 200ms ease-out;
+}
+@keyframes app-notice-in { from { opacity: 0; } to { opacity: 1; } }

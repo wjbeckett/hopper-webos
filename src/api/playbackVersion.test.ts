@@ -139,3 +139,51 @@ describe("the audio track a start sends (#229)", () => {
     expect(pickedAudioIndex(false, version, 2)).toBeUndefined();
   });
 });
+
+describe("the server's edition and version order (#228)", () => {
+  beforeEach(() => { vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Web0S; Linux/SmartTV)"); });
+  afterEach(() => { vi.restoreAllMocks(); setPreferredResolution(undefined); });
+
+  const theatrical = file(7, "1080p", { edition_key: "theatrical", edition_raw: "Theatrical" });
+  const theatricalUhd = file(8, "2160p", { edition_key: "theatrical", edition_raw: "Theatrical" });
+  const directors = file(3, "2160p", { edition_key: "directors_cut", edition_raw: "Director's Cut", hdr: true });
+  const variant = (key: string, raw: string, ids: number[]) => ({ variant_id: key, edition_key: key, edition_raw: raw, parts: [{ part_index: 0, versions: ids.map(file_id => ({ file_id })) }] });
+  const withVariants = (variants: ReturnType<typeof variant>[], user_data?: WatchDetail["user_data"]) => ({ versions: [directors, theatrical, theatricalUhd], playback_variants: variants, user_data });
+
+  it("opens on playback_variants[0], not Hopper's own ranking", () => {
+    // Hopper's own rules would pick the theatrical cut; the server recommends the director's cut.
+    expect(pick(withVariants([variant("directors_cut", "Director's Cut", [3]), variant("theatrical", "Theatrical", [8, 7])]))).toBe(3);
+    expect(pick(withVariants([variant("theatrical", "Theatrical", [8, 7]), variant("directors_cut", "Director's Cut", [3])]))).toBe(8);
+  });
+
+  it("keeps the server's file order inside the edition, under the cap", () => {
+    // The server lists 1080p first: Auto keeps that, where Hopper's own order would take 2160p.
+    expect(pick(withVariants([variant("theatrical", "Theatrical", [7, 8])]))).toBe(7);
+    setPreferredResolution("1080p");
+    expect(pick(withVariants([variant("theatrical", "Theatrical", [8, 7])]))).toBe(7);
+  });
+
+  it("takes the first file at the lowest resolution when none fits the cap", () => {
+    setPreferredResolution("720p");
+    const hd = file(9, "1080p", { edition_key: "theatrical" });
+    const detail = { versions: [theatricalUhd, theatrical, hd], playback_variants: [variant("theatrical", "Theatrical", [8, 7, 9])] };
+    expect(pick(detail)).toBe(7);
+  });
+
+  it("still lets the viewer's pick and history choose the edition", () => {
+    const variants = [variant("directors_cut", "Director's Cut", [3]), variant("theatrical", "Theatrical", [8, 7])];
+    expect(pick(withVariants(variants), { editionId: "theatrical" })).toBe(8);
+    expect(pick(withVariants(variants, { last_edition_key: "theatrical" }))).toBe(8);
+    expect(pick(withVariants(variants), { fileId: 7 })).toBe(7);
+  });
+
+  it("lists editions in the server's order with their labels", () => {
+    const editions = playbackEditions([directors, theatrical, theatricalUhd], [variant("theatrical", "Theatrical", [8, 7]), variant("directors_cut", "Director's Cut", [3])]);
+    expect(editions.map(edition => [edition.id, edition.label, edition.versions.map(version => version.file_id)])).toEqual([["theatrical", "Theatrical", [8, 7]], ["directors_cut", "Director's Cut", [3]]]);
+    expect(editionAutoVersion(editions[0])?.file_id).toBe(8);
+  });
+
+  it("falls back to Hopper's own ranking when the server sends no variants", () => {
+    expect(pick({ versions: [directors, theatrical] })).toBe(7);
+  });
+});
