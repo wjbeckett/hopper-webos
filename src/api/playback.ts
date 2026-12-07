@@ -492,6 +492,18 @@ export function playbackServerEndNotice(end: PlaybackServerEnd) {
 }
 
 /**
+ * The audio track a new start sends (#229): only one the viewer picked, and only if `version` has
+ * it. Otherwise nothing, so the server resolves the profile's preference and can choose a track
+ * that plays without converting the audio. The contract says not to echo
+ * `effective_audio_track_index`.
+ */
+export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "audio_tracks">, index: number | undefined) {
+  if (!picked || index == null) return undefined;
+  // A track with no index is known by its position, as the player lists it.
+  return version.audio_tracks?.some((track, position) => (track.index ?? position) === index) ? index : undefined;
+}
+
+/**
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
  * whole start for -1 (422 "subtitle_track_index is invalid"). Leaving the index out is how a start
  * asks for off, so -1 is never sent. Android's client does the same.

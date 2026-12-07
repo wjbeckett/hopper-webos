@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
-import { allowDirectPlay, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, isDirectPlay, allowDolbyAudio, pickedAudioIndex, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
@@ -264,6 +264,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // as it was, then once with Dolby audio converted to AAC by the server.
   const streamFailures = useRef({ count: 0, at: 0 });
   const recoverStream = useRef<(failure: PlaybackFailure) => boolean>(() => false);
+  /**
+   * Whether the viewer picked the audio track (#229): on Details (`choices.audioIndex`) or in the
+   * player. Only a pick is sent with a start; otherwise the server chooses, which lets it pick a
+   * track that plays without converting the audio.
+   */
+  const audioPicked = useRef(choices?.audioIndex != null);
   /** True when `reason` says the server ended this session; the player then leaves (#227). */
   const serverEnded = useRef<(reason: unknown) => boolean>(() => false);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
@@ -912,7 +918,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
       bufferQuality.controller.reset();
-      const started = await startPlaybackV3(session, watch, selectedVersion, "auto", choices?.audioIndex ?? selectedVersion.effective_audio_track_index, choices?.subtitleOff ? -1 : choices?.subtitleIndex, playbackStart);
+      const started = await startPlaybackV3(session, watch, selectedVersion, "auto", choices?.audioIndex, choices?.subtitleOff ? -1 : choices?.subtitleIndex, playbackStart);
       if (!alive) { void stopPlayback(session, started.plan.session_id); return; }
       installPlan({ ...started, attemptedKeys: [] }, PLAY_THROUGH_RESUME_SECONDS);
     }).catch((reason) => {
@@ -1284,6 +1290,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const index = track.index ?? fallbackIndex;
     if (index == null || !version) return;
     if (detail?.series_id) void saveAudioPreference(session, detail.series_id, track).catch(console.error);
+    audioPicked.current = true;
     void replan("track_change", qualityRef.current, { id: `file:${version.file_id}:audio:${index}`, index }, plan?.selected_tracks.subtitle);
   }
   function selectSubtitle(track?: SubtitleInventory) {
@@ -1385,9 +1392,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!detail || !version || nextVersion.file_id === version.file_id || busy) return;
     const positionNow = sourcePosition();
     const previousVersion = version;
-    const audioIndex = nextVersion.audio_tracks?.some(track => track.index === selectedAudioTrack?.index)
-      ? selectedAudioTrack?.index
-      : nextVersion.effective_audio_track_index;
+    // A picked track carries over when the new file has it; otherwise the server chooses (#229).
+    const audioIndex = pickedAudioIndex(audioPicked.current, nextVersion, selectedAudioTrack ? selectedAudioTrack.index ?? audioTracks.indexOf(selectedAudioTrack) : undefined);
     const matchingSubtitleIndex = activeSubtitle
       ? nextVersion.subtitle_tracks?.findIndex(track => track.language === activeSubtitle.language && track.forced === activeSubtitle.forced)
       : undefined;
@@ -1400,6 +1406,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const started = await startPlaybackV3(session, detail, nextVersion, qualityRef.current, audioIndex, subtitleIndex != null && subtitleIndex >= 0 ? subtitleIndex : subtitleIndex === -1 ? -1 : undefined, positionNow);
       setVersion(nextVersion);
       installPlan({ ...started, attemptedKeys: [] });
+      // A pick the new file doesn't have is dropped, so later restarts don't send the server's choice as the viewer's.
+      audioPicked.current = audioIndex != null;
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="version"]')?.focus());
     } catch (reason) {
       setVersion(previousVersion);
@@ -1427,7 +1435,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setError("");
     closePlayback(false);
     try {
-      const started = await startPlaybackV3(session, detail, version, qualityRef.current, audio?.index, subtitle ? subtitle.index : -1, positionNow);
+      const started = await startPlaybackV3(session, detail, version, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitle ? subtitle.index : -1, positionNow);
       installPlan({ ...started, attemptedKeys: [] });
       if (wasPaused) requestAnimationFrame(() => videoRef.current?.pause());
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="dolby-vision"]')?.focus());
@@ -1568,7 +1576,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     try {
       // Subtitles the viewer turned off stay off: -1, which startPlaybackV3 sends as no index.
       const subtitleIndex = subtitle ? subtitle.index : -1;
-      const started = await startPlaybackV3(session, detail, version, qualityRef.current, audio?.index, subtitleIndex, at);
+      const started = await startPlaybackV3(session, detail, version, qualityRef.current, audioPicked.current ? audio?.index : undefined, subtitleIndex, at);
       if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
       installPlan({ ...started, attemptedKeys: [] });
       setOutage(false);
