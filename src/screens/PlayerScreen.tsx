@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { pinFocusedRailItem } from "../navigation/spatial";
-import { allowDirectPlay, isDirectPlay, allowDolbyAudio, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { allowDirectPlay, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, saveSubtitlePreference, startPlaybackV3, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { classifyPlaybackFailure } from "./playbackFailure";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { getEffectiveSettings, putScopedSetting } from "../api/settings";
@@ -202,7 +202,8 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
  * How the player was left (#165): `stopped` settles once its final report and stop have landed,
  * so the page behind it can read the server's answer; `landOn` is the episode to return to.
  */
-export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem };
+/** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
+export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string };
 
 export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, shuffle, onShuffleAdvance, autoAdvanceCount = 0 }: { session: Session; item: SiloItem; startPosition?: number; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number }) {
   useEffect(() => { interruptThemeMusic(); }, []);
@@ -262,6 +263,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // as it was, then once with Dolby audio converted to AAC by the server.
   const streamFailures = useRef({ count: 0, at: 0 });
   const recoverStream = useRef<(failure: PlaybackFailure) => boolean>(() => false);
+  /** True when `reason` says the server ended this session; the player then leaves (#227). */
+  const serverEnded = useRef<(reason: unknown) => boolean>(() => false);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
   // can both report the same fault, so a failure reported while a restart is under way belongs
   // to it. Only the newest restart may install its plan.
@@ -615,6 +618,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       installPlan(next);
       return true;
     } catch (reason) {
+      if (serverEnded.current(reason)) return false;
       clientDiagnostic("buffering quality replan failed", { reason: reason instanceof Error ? reason.message : String(reason) });
       return false;
     }
@@ -916,7 +920,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const video = videoRef.current;
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
-      if (active && video && !closedSessions.current.has(active.plan.session_id)) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(() => undefined);
+      if (active && video && !closedSessions.current.has(active.plan.session_id)) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(reason => { serverEnded.current(reason); });
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [session, sourcePosition]);
@@ -975,6 +979,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         .then(next => { if (generation === seekGeneration.current) installPlan(next); })
         .catch(reason => {
           onFailed?.();
+          if (serverEnded.current(reason)) return;
           if (generation === seekGeneration.current) setError(reason instanceof Error ? reason.message : "Silo could not seek to that position.");
         })
         .finally(() => { if (generation === seekGeneration.current) setBusy(false); });
@@ -1252,6 +1257,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
+      if (serverEnded.current(reason)) return;
       setError(reason instanceof Error ? reason.message : "Silo could not change playback.");
     }
     finally { setBusy(false); replanning.current = false; }
@@ -1307,7 +1313,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const selected = await replanPlaybackV3(session, refreshed, "track_change", sourcePosition(), qualityRef.current, { audio: refreshed.plan.selected_tracks.audio, subtitle: { id: track.track_id, index: track.combined_index } });
       installPlan(selected);
       return true;
-    } catch { return false; }
+    } catch (reason) { serverEnded.current(reason); return false; }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
   aiPositionRef.current = sourcePosition;
@@ -1500,7 +1506,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-style-key='${key}']`)?.focus());
   }
 
-  function exitPlayer() {
+  function exitPlayer(notice?: string) {
     stopAutoSeek();
     stopCleanSeek();
     // The title's position, not the stream's clock: a resumed stream starts its clock near 0.
@@ -1509,8 +1515,22 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
-    onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined });
+    onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
+
+  // The server ended this session: an administrator stopped it, or it stayed paused too long
+  // (#227). It keeps the position. Leave as Back does, once, and say why on the next screen
+  // (Android TV's leaveServerEndedSession and its long toast).
+  const leftForServerEnd = useRef(false);
+  serverEnded.current = (reason: unknown) => {
+    const end = playbackServerEnd(reason);
+    if (!end) return false;
+    if (leftForServerEnd.current || unmounted.current) return true;
+    leftForServerEnd.current = true;
+    clientDiagnostic("the server ended this playback session; leaving", { end });
+    exitPlayer(playbackServerEndNotice(end));
+    return true;
+  };
 
   /** Starts the stream again where it stopped, once the server answers. */
   async function resumeAfterOutage(at: number) {
@@ -1586,6 +1606,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (reason) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
+      if (serverEnded.current(reason)) return;
       clientDiagnostic("failure recovery replan failed; starting again", { reason: reason instanceof Error ? reason.message : String(reason) });
       void resumeAfterOutage(at);
     }
@@ -2280,7 +2301,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
             {upNext ? <button className="transport-button labeled" onClick={() => commitApproachingEnd(false)} aria-label="Up Next"><TransportGlyph name="upNext" /><span>Up next</span></button> : null}
             <button className="transport-button labeled" onClick={() => openPanel("subtitles")} aria-label={`Subtitles${subtitleValue ? ` · ${subtitleValue}` : ""}`}><TransportGlyph name="subtitles" /><span>Subtitles</span><small>{subtitleValue}</small></button>
             <button className="transport-button labeled" onClick={() => openPanel("quality")} aria-label="Options"><TransportGlyph name="tune" /><span>Options</span></button>
-            <button className="transport-button labeled" onClick={exitPlayer} aria-label="Close player"><TransportGlyph name="close" /><span>Close</span></button>
+            <button className="transport-button labeled" onClick={() => exitPlayer()} aria-label="Close player"><TransportGlyph name="close" /><span>Close</span></button>
           </div>
         </div>
       </div>
@@ -2354,12 +2375,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           </>}
           <div className="player-next-up-actions">
             {!upNextCard.videoEnded ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={keepWatching}>Keep Watching</button> : null}
-            <button autoFocus={!upNext && upNextCard.videoEnded} data-tv-focusable="true" data-setting="back" className="tv-button secondary" onClick={exitPlayer}>Back</button>
+            <button autoFocus={!upNext && upNextCard.videoEnded} data-tv-focusable="true" data-setting="back" className="tv-button secondary" onClick={() => exitPlayer()}>Back</button>
           </div>
           {shuffleMessage ? <p className="player-next-up-error">{shuffleMessage}</p> : null}
           {upNext ? <div className="player-next-up-toggles">
             <button data-tv-focusable="true" className="player-next-up-toggle" onClick={toggleAutoPlayNext}>Auto-play is {autoPlayNext ? "On" : "Off"}</button>
-            {shuffle ? <><span>·</span><button data-tv-focusable="true" className="player-next-up-toggle" onClick={exitPlayer}>Stop shuffling</button></> : null}
+            {shuffle ? <><span>·</span><button data-tv-focusable="true" className="player-next-up-toggle" onClick={() => exitPlayer()}>Stop shuffling</button></> : null}
           </div> : null}
         </div>
       </div></div>

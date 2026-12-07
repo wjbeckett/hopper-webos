@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { AppNoticeHost } from "./components/AppNotice";
 import "./styles.css";
 import { afterBootSplashStarts, releaseBootSplashWhenDone } from "./core/bootSplash";
 import { migratePlainSessions, serverRegistry } from "./core/serverRegistry";
@@ -29,6 +30,7 @@ void loadSecrets()
       ReactDOM.createRoot(document.getElementById("root")!).render(
         <React.StrictMode>
           <App />
+          <AppNoticeHost />
         </React.StrictMode>
       );
     });

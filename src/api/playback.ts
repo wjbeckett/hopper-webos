@@ -409,7 +409,42 @@ function noteServerFeatures(decision: Decision) {
 
 function bufferingFeatureOn() { return serverFeatures.includes(BUFFERING_QUALITY_V1_FEATURE); }
 
-function clientFeatures() { return bufferingFeatureOn() ? [...features, BUFFERING_QUALITY_V1_FEATURE] : features; }
+/**
+ * The server ends a session left paused too long (#227, silo-server#5180). Listing this, where the
+ * server advertises it, makes it say so (`playback_session_paused_timeout`) instead of answering as
+ * for an administrator's end (`playback_session_ended`).
+ */
+const PAUSED_TIMEOUT_V1_FEATURE = "paused_timeout_v1";
+
+function clientFeatures() {
+  return [
+    ...features,
+    ...(bufferingFeatureOn() ? [BUFFERING_QUALITY_V1_FEATURE] : []),
+    ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : [])
+  ];
+}
+
+/** Why the server ended this playback session, if that is what a failed call says. */
+export type PlaybackServerEnd = "paused_timeout" | "ended";
+
+/**
+ * Reads a 410 problem from progress, replan or seek: `playback_session_paused_timeout` or
+ * `playback_session_ended` (the last segment of the problem's `type`). Anything else is null.
+ */
+export function playbackServerEnd(reason: unknown): PlaybackServerEnd | null {
+  if (!(reason instanceof Error)) return null;
+  const match = /: 410 [^{]*(\{[\s\S]*\})\s*$/.exec(reason.message);
+  if (!match) return null;
+  let problem: { type?: unknown; code?: unknown };
+  try { problem = JSON.parse(match[1]); } catch { return null; }
+  const id = typeof problem.type === "string" ? problem.type.split(/[/#]/).pop() : typeof problem.code === "string" ? problem.code : undefined;
+  return id === "playback_session_paused_timeout" ? "paused_timeout" : id === "playback_session_ended" ? "ended" : null;
+}
+
+/** What the viewer is told when the server ended the session (Android's exit notices). */
+export function playbackServerEndNotice(end: PlaybackServerEnd) {
+  return end === "paused_timeout" ? "Playback stopped because it was paused for too long." : "An administrator ended this playback session.";
+}
 
 /**
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
