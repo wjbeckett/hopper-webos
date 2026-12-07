@@ -74,7 +74,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const [actionError, setActionError] = useState("");
   const [positionCleared, setPositionCleared] = useState(false);
   useEffect(() => setPositionCleared(false), [item.Id]);
-  const extras = useDetailExtras(session, item.Id);
+  const extras = useDetailExtras(session, item.Id, item.LibraryId);
   const spoilerPreferences = useEpisodeSpoilerPreferences(session);
   // After the player (#165): App publishes the server's user state once the stop lands, then
   // says it has settled, and the resume point is read again from /watch.
@@ -145,7 +145,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   useEffect(() => {
     let alive = true;
     setDetail(item);
-    getCatalogItem(session, item.Id).then(next => {
+    getCatalogItem(session, item.Id, item.LibraryId).then(next => {
       if (!alive) return;
       // Catalog items carry an explicit `UserData: undefined` when they have no user state;
       // spreading that over the rail item would wipe its resume position.
@@ -161,7 +161,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
       .catch(() => {});
     getSimilarItems(session, item.Id).then(items => { if (alive) setSimilar(items); }).catch(() => undefined);
     setBoxSet(null);
-    if (item.Type === "Movie") getItemBoxSet(session, item.Id).then(next => { if (alive) setBoxSet(next); }).catch(() => undefined);
+    if (item.Type === "Movie") getItemBoxSet(session, item.Id, item.LibraryId).then(next => { if (alive) setBoxSet(next); }).catch(() => undefined);
     return () => { alive = false; };
   }, [session, item]);
 
@@ -348,7 +348,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
             slide
           />
         ) : null}
-        {detail.Type === "Movie" || detail.Type === "Series" ? <AlsoInSection session={session} itemId={detail.Id} onOpen={onOpen} /> : null}
+        {detail.Type === "Movie" || detail.Type === "Series" ? <AlsoInSection session={session} itemId={detail.Id} libraryId={item.LibraryId} onOpen={onOpen} /> : null}
         {similar.length ? <MediaRail rail={{ id: "similar", title: relatedTitle, items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
         <FactsSection facts={factsFor(extras)} />
       </div>

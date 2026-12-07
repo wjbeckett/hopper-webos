@@ -10,6 +10,8 @@ export type SectionBrowseArgs = {
   sectionId: string;
   title: string;
   libraryId: number | string | null;
+  /** A Home row's one library (#230): its cards open as viewed in it. */
+  cardLibraryId?: string;
   mediaScope?: string | null;
 };
 
@@ -30,7 +32,7 @@ async function loadSectionPage(
   while (true) {
     const page = await getSectionBrowsePage(
       session,
-      { libraryId: args.libraryId, sectionId: args.sectionId },
+      { libraryId: args.libraryId, sectionId: args.sectionId, cardLibraryId: args.cardLibraryId },
       currentCursor,
       50
     );

@@ -383,10 +383,12 @@ const WATCH_CACHE_MS = 60_000;
 const watchCache = new Map<string, { at: number; value: Promise<WatchDetail> }>();
 
 export function getWatchDetail(session: Session, item: SiloItem, options?: { fresh?: boolean }): Promise<WatchDetail> {
-  const key = `${session.serverUrl}|${session.profileId ?? ""}|${item.Id}`;
+  // A title read in a library (#230) may list fewer versions, so it is cached apart from the same
+  // title read without one. The item id stays last: invalidateWatchDetail matches on it.
+  const key = `${session.serverUrl}|${session.profileId ?? ""}|${item.LibraryId ?? ""}|${item.Id}`;
   const cached = watchCache.get(key);
   if (!options?.fresh && cached && performance.now() - cached.at < WATCH_CACHE_MS) return cached.value;
-  const value = requestV2<WatchDetail>(session, `/watch/${encodeURIComponent(item.Id)}`)
+  const value = requestV2<WatchDetail>(session, `/watch/${encodeURIComponent(item.Id)}${item.LibraryId ? `?library_id=${encodeURIComponent(item.LibraryId)}` : ""}`)
     .then(detail => ({ ...detail, versions: (detail.versions ?? []).map(version => ({ ...version, duration: version.duration_seconds ?? version.duration })) }));
   watchCache.set(key, { at: performance.now(), value });
   value.catch(() => watchCache.delete(key));
