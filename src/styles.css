@@ -48,8 +48,8 @@
   --surface: #101113;
   --ring: #f4f4f2;
   --muted-foreground: #929398;
-  /* Hopper brand teal. Not a profile theme token: it stays the same in every theme. */
-  --accent: #2DD4BF;
+  /* Hopper brand blue (the icon's first tile), for marks when the server and profile set no accent. */
+  --accent: #2F54FF;
   color: var(--foreground);
   background: var(--background);
   font-synthesis: none;
@@ -107,7 +107,7 @@ h2, h3 { font-family: var(--font-display); font-weight: var(--font-weight-bold-u
   display: grid;
   place-items: center;
   background:
-    radial-gradient(circle at 20% 15%, rgba(102, 72, 255, .2), transparent 33%),
+    radial-gradient(circle at 20% 15%, rgba(47, 84, 255, .16), transparent 33%),
     linear-gradient(145deg, #090d15, #05070b);
 }
 
@@ -373,7 +373,7 @@ textarea:hover:not(:focus) {
   place-items: center;
   padding: 52px;
   background:
-    radial-gradient(circle at 78% 25%, rgba(102, 72, 255, .18), transparent 28%),
+    radial-gradient(circle at 78% 25%, rgba(47, 84, 255, .14), transparent 28%),
     linear-gradient(145deg, #090d15, #05070b);
 }
 

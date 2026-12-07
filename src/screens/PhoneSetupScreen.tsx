@@ -195,8 +195,8 @@ function SetupSteps({ finishing }: { finishing: boolean }) {
           <svg className="setup-step-phone" viewBox="0 0 60 96" aria-hidden="true" focusable="false">
             <rect x="3" y="3" width="54" height="90" rx="11" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.7)" strokeWidth="3" />
             <rect x="24" y="9" width="12" height="3" rx="1.5" fill="rgba(255,255,255,.45)" />
-            <rect x="16" y="32" width="28" height="28" rx="7" fill="#2DD4BF" />
-            <path d="M26 39.5v13l11-6.5z" fill="#0E1030" />
+            <rect x="16" y="32" width="28" height="28" rx="7" fill="#2F54FF" />
+            <path d="M26 39.5v13l11-6.5z" fill="#F2F3F5" />
           </svg>
         </span>
         <span className="setup-step-title">Open Silo on your phone</span>

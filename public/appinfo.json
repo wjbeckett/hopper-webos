@@ -9,9 +9,9 @@
   "largeIcon": "largeIcon.png",
   "splashBackground": "splash.png",
   "bgImage": "splash.png",
-  "bgColor": "#0E1030",
-  "iconColor": "#0E1030",
-  "splashColor": "#0E1030",
+  "bgColor": "#0B0C10",
+  "iconColor": "#0B0C10",
+  "splashColor": "#0B0C10",
   "appDescription": "A TV client for your Silo media server",
   "requiredACG": [
     "settings"
