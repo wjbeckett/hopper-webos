@@ -734,17 +734,17 @@ textarea:hover:not(:focus) {
   margin-left: auto;
 }
 
-.nav-series-entry {
+.nav-library-entry {
   position: relative;
 }
 
-.nav-series-subcallout {
+.nav-library-subcallout {
   top: -7px;
   left: calc(100% + 9px);
   transform: none;
 }
 
-.nav-series-subcallout::before {
+.nav-library-subcallout::before {
   top: 0;
   left: -10px;
   right: auto;
@@ -764,7 +764,7 @@ textarea:hover:not(:focus) {
   to { opacity: 1; }
 }
 
-.nav-series-subcallout {
+.nav-library-subcallout {
   animation-name: nav-callout-enter;
 }
 

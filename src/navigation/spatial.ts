@@ -490,8 +490,8 @@ function navigateTopNav(current: HTMLElement, direction: Direction) {
       .filter(item => item.closest("[data-nav-callout-group]") === group && item.offsetParent !== null)
     : [];
   const index = groupItems.indexOf(current);
-  const nestedMenu = current.closest(".nav-series-subcallout");
-  const libraryItem = current.matches("[data-nav-series-library]");
+  const nestedMenu = current.closest(".nav-library-subcallout");
+  const libraryItem = current.matches("[data-nav-library]");
 
   if (direction === "up" || direction === "down") {
     const target = groupItems[index + (direction === "down" ? 1 : -1)];
@@ -499,13 +499,13 @@ function navigateTopNav(current: HTMLElement, direction: Direction) {
       focusElement(target);
     } else if (direction === "up") {
       const parent = nestedMenu
-        ? nestedMenu.closest<HTMLElement>(".nav-series-entry")?.querySelector<HTMLElement>("[data-nav-series-library]")
+        ? nestedMenu.closest<HTMLElement>(".nav-library-entry")?.querySelector<HTMLElement>("[data-nav-library]")
         : current.closest<HTMLElement>(".nav-entry")?.querySelector<HTMLElement>("[data-nav-primary]");
       if (parent) focusElement(parent);
     } else if (libraryItem) {
-      const entry = current.closest<HTMLElement>(".nav-series-entry");
+      const entry = current.closest<HTMLElement>(".nav-library-entry");
       const firstOption = entry
-        ? Array.from(entry.querySelectorAll<HTMLElement>(".nav-series-subcallout [data-nav-callout-item]"))
+        ? Array.from(entry.querySelectorAll<HTMLElement>(".nav-library-subcallout [data-nav-callout-item]"))
           .find(item => item.offsetParent !== null)
         : undefined;
       if (firstOption) focusElement(firstOption);
@@ -518,16 +518,16 @@ function navigateTopNav(current: HTMLElement, direction: Direction) {
 
   if (direction === "left") {
     const parent = nestedMenu
-      ? nestedMenu.closest<HTMLElement>(".nav-series-entry")?.querySelector<HTMLElement>("[data-nav-series-library]")
+      ? nestedMenu.closest<HTMLElement>(".nav-library-entry")?.querySelector<HTMLElement>("[data-nav-library]")
       : current.closest<HTMLElement>(".nav-entry")?.querySelector<HTMLElement>("[data-nav-primary]");
     if (parent) focusElement(parent);
     return true;
   }
 
   if (direction === "right" && libraryItem) {
-    const entry = current.closest<HTMLElement>(".nav-series-entry");
+    const entry = current.closest<HTMLElement>(".nav-library-entry");
     const firstOption = entry
-      ? Array.from(entry.querySelectorAll<HTMLElement>(".nav-series-subcallout [data-nav-callout-item]"))
+      ? Array.from(entry.querySelectorAll<HTMLElement>(".nav-library-subcallout [data-nav-callout-item]"))
         .find(item => item.offsetParent !== null)
       : undefined;
     if (firstOption) focusElement(firstOption);
