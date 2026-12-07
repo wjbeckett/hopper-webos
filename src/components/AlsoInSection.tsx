@@ -8,15 +8,15 @@ import { MediaRail } from "./MediaRail";
  * there is only one, a row of its other titles named after it, with Explore all opening it, as the
  * server suggests (`preview_items`). Nothing when the title is in none.
  */
-export function AlsoInSection({ session, itemId, onOpen }: { session: Session; itemId: string; onOpen: (item: SiloItem) => void }) {
+export function AlsoInSection({ session, itemId, libraryId, onOpen }: { session: Session; itemId: string; libraryId?: string; onOpen: (item: SiloItem) => void }) {
   const [result, setResult] = useState<{ collections: SiloItem[]; preview: SiloItem[] }>({ collections: [], preview: [] });
 
   useEffect(() => {
     let alive = true;
     setResult({ collections: [], preview: [] });
-    void getItemCollections(session, itemId).then(next => { if (alive) setResult(next); });
+    void getItemCollections(session, itemId, libraryId).then(next => { if (alive) setResult(next); });
     return () => { alive = false; };
-  }, [session, itemId]);
+  }, [session, itemId, libraryId]);
 
   const { collections, preview } = result;
   if (!collections.length) return null;

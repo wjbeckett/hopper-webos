@@ -1,4 +1,5 @@
 import { getEffectiveSettings } from "./api/settings";
+import { showAppNotice } from "./core/appNotice";
 import { hydrateTitleArt } from "./core/titleArt";
 import { setThemeMusicPreferences, setThemeMusicSession } from "./core/themeMusic";
 import { Screensaver } from "./components/Screensaver";
@@ -361,15 +362,15 @@ export default function App() {
       }
       try {
         if (savedRoute.name === "series") {
-          const restoredSeries = await getCatalogItem(session, savedRoute.item.Id);
+          const restoredSeries = await getCatalogItem(session, savedRoute.item.Id, savedRoute.item.LibraryId);
           let restoredEpisode: SiloItem | undefined;
           if (savedRoute.selectedEpisode) {
-            try { restoredEpisode = await getCatalogItem(session, savedRoute.selectedEpisode.Id); }
+            try { restoredEpisode = await getCatalogItem(session, savedRoute.selectedEpisode.Id, savedRoute.selectedEpisode.LibraryId ?? savedRoute.item.LibraryId); }
             catch { restoredEpisode = undefined; }
           }
           if (alive) { setSection(saved.section); setRoute({ name: "series", item: restoredSeries, selectedEpisode: restoredEpisode }); }
         } else if (savedRoute.name === "details") {
-          const restoredItem = await getCatalogItem(session, savedRoute.item.Id);
+          const restoredItem = await getCatalogItem(session, savedRoute.item.Id, savedRoute.item.LibraryId);
           if (alive) { setSection(saved.section); setRoute({ name: "details", item: restoredItem }); }
         }
       } catch {
@@ -747,7 +748,8 @@ export default function App() {
     if (item.Type === "Episode" && item.SeriesId) {
       return {
         name: "series",
-        item: { Id: item.SeriesId, Name: item.SeriesName ?? "Series", Type: "Series" },
+        // The episode's library, if it was opened in one (#230), carries over to its series.
+        item: { Id: item.SeriesId, Name: item.SeriesName ?? "Series", Type: "Series", LibraryId: item.LibraryId },
         selectedEpisode: item
       };
     }
@@ -824,21 +826,21 @@ export default function App() {
     const library = rail.libraryId != null ? libraries.find(candidate => candidate.id === rail.libraryId) : undefined;
     const mixed = library?.type.trim().toLowerCase() === "mixed";
     const mediaScope = mixed ? (section === "movies" ? "movie" : section === "series" ? "series" : null) : null;
-    setSectionBrowse({ sectionId: rail.sectionId, title: rail.title, libraryId: rail.libraryId ?? null, mediaScope });
+    setSectionBrowse({ sectionId: rail.sectionId, title: rail.title, libraryId: rail.libraryId ?? null, cardLibraryId: rail.cardLibraryId, mediaScope });
   }
 
   async function resolveNextEpisode(current: SiloItem, session = sessionRef.current): Promise<SiloItem | null> {
     if (!session || !current.SeriesId || current.ParentIndexNumber == null || current.IndexNumber == null) return null;
     const currentSeason = current.ParentIndexNumber;
-    const episodes = await getEpisodes(session, current.SeriesId, currentSeason);
+    const episodes = await getEpisodes(session, current.SeriesId, currentSeason, current.LibraryId);
     const nextInSeason = nextEpisodeAfter(episodes, currentSeason, current.IndexNumber);
     if (nextInSeason) return nextInSeason;
-    const seasons = await getSeasons(session, current.SeriesId);
+    const seasons = await getSeasons(session, current.SeriesId, current.LibraryId);
     const nextSeason = seasons
       .filter(season => season.IndexNumber != null && season.IndexNumber > currentSeason)
       .sort((left, right) => left.IndexNumber! - right.IndexNumber!)[0];
     if (!nextSeason?.IndexNumber) return null;
-    const nextSeasonEpisodes = await getEpisodes(session, current.SeriesId, nextSeason.IndexNumber);
+    const nextSeasonEpisodes = await getEpisodes(session, current.SeriesId, nextSeason.IndexNumber, current.LibraryId);
     return firstEpisodeOfSeason(nextSeasonEpisodes);
   }
 
@@ -1056,6 +1058,7 @@ export default function App() {
           publishOwn(shown);
           settleAfterPlayer(route, exit.stopped);
           leavePlayer(route, shown, exit.landOn);
+          if (exit.notice) showAppNotice(exit.notice);
         }}
         onEnded={route.shuffleId ? () => void advanceShuffleRoute(route.shuffleId!, route.item) : (exit) => {
           const shown = applyWatchedState(route.item, true);

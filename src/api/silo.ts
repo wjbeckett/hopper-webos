@@ -374,6 +374,8 @@ export async function searchCatalogFacet(
 type NativeHomeLayout = {
   sections?: Array<{
     id: string | number;
+    /** The one library the row's filter names, when the viewer can open it (#230). */
+    library_id?: string | number;
     title?: string;
     section_type?: string;
     featured?: boolean;
@@ -455,6 +457,18 @@ function itemType(value?: string) {
     music: "MusicAlbum"
   };
   return types[value?.toLowerCase() ?? ""] ?? value;
+}
+
+/** `?library_id=` for a title read in a library (#230), or nothing. */
+export function libraryQuery(libraryId: string | undefined): string {
+  return libraryId ? `?library_id=${encodeURIComponent(libraryId)}` : "";
+}
+
+/** Marks cards as viewed in this library (#230), so opening one sends it; no library leaves them as they are. */
+export function inLibrary(items: SiloItem[], libraryId: string | number | null | undefined): SiloItem[] {
+  if (libraryId == null || libraryId === "") return items;
+  const id = String(libraryId);
+  return items.map(item => item.LibraryId === id ? item : { ...item, LibraryId: id });
 }
 
 function toItem(item: NativeItem): SiloItem {
@@ -971,7 +985,8 @@ export async function getHomeRails(session: Session): Promise<HomeRail[]> {
       featured: section.featured,
       sectionId: String(section.id),
       libraryId: null,
-      items: cards.map((item) => small.has(item.Id) ? { ...item, CardBackdropUrl: small.get(item.Id) } : item)
+      cardLibraryId: section.library_id == null ? undefined : String(section.library_id),
+      items: inLibrary(cards.map((item) => small.has(item.Id) ? { ...item, CardBackdropUrl: small.get(item.Id) } : item), section.library_id)
     };
   }).filter((rail) => rail.items.length > 0);
 }
@@ -1263,7 +1278,7 @@ export async function getLibraryRails(session: Session, library: SiloLibrary): P
       featured: section.featured,
       sectionId: String(section.id),
       libraryId: library.id,
-      items
+      items: inLibrary(items, library.id)
     };
   }).filter((rail) => rail.items.length > 0);
 }
@@ -1366,7 +1381,7 @@ export async function getLibraryItemsPage(
       throw new Error("Silo returned another library page without a continuation cursor.");
     }
     return {
-      items: (page.items ?? []).map(toItem).filter(item => item.Id),
+      items: inLibrary((page.items ?? []).map(toItem).filter(item => item.Id), includeLibrary ? libraryId : undefined),
       nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
     };
   }
@@ -1388,7 +1403,7 @@ export async function getLibraryItemsPage(
     throw new Error("Silo returned another library page without a continuation cursor.");
   }
   return {
-    items: (page.items ?? []).map(toItem).filter((item) => item.Id),
+    items: inLibrary((page.items ?? []).map(toItem).filter((item) => item.Id), includeLibrary ? libraryId : undefined),
     nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
   };
 }
@@ -1524,7 +1539,7 @@ export async function getBrowseFilterOptions(session: Session): Promise<CatalogF
  */
 export async function getSectionBrowsePage(
   session: Session,
-  args: { libraryId: number | string | null; sectionId: string },
+  args: { libraryId: number | string | null; sectionId: string; cardLibraryId?: string },
   cursor?: string,
   limit = 50
 ): Promise<{ items: SiloItem[]; nextCursor?: string }> {
@@ -1544,7 +1559,7 @@ export async function getSectionBrowsePage(
     throw new Error("Silo returned another section page without a continuation cursor.");
   }
   return {
-    items: (page.items ?? []).map(toItem).filter((item) => item.Id),
+    items: inLibrary((page.items ?? []).map(toItem).filter((item) => item.Id), args.libraryId ?? args.cardLibraryId),
     nextCursor: page.page?.has_more ? page.page.next_cursor : undefined
   };
 }
@@ -1695,9 +1710,9 @@ export function boxSetCard(boxSet: Omit<SiloBoxSet, "items">): SiloItem {
  * The box set a movie's page shows (#171, `GET /catalog/items/{id}/box-set`), or null: the movie
  * is in none, or the server has no box sets (an older one answers 404 here too).
  */
-export async function getItemBoxSet(session: Session, itemId: string): Promise<SiloBoxSet | null> {
+export async function getItemBoxSet(session: Session, itemId: string, libraryId?: string): Promise<SiloBoxSet | null> {
   try {
-    const response = await requestV2<{ box_set?: NativeBoxSet }>(session, `/catalog/items/${encodeURIComponent(itemId)}/box-set`);
+    const response = await requestV2<{ box_set?: NativeBoxSet }>(session, `/catalog/items/${encodeURIComponent(itemId)}/box-set${libraryQuery(libraryId)}`);
     return response.box_set ? toBoxSet(response.box_set) : null;
   } catch {
     return null;
@@ -1710,9 +1725,9 @@ export async function getItemBoxSet(session: Session, itemId: string): Promise<S
  * other titles. Smart collections and the synced copy of the page's box set are left out by the
  * server. Empty on a server without the endpoint.
  */
-export async function getItemCollections(session: Session, itemId: string): Promise<{ collections: SiloItem[]; preview: SiloItem[] }> {
+export async function getItemCollections(session: Session, itemId: string, libraryId?: string): Promise<{ collections: SiloItem[]; preview: SiloItem[] }> {
   try {
-    const response = await requestV2<{ items?: NativeSectionCollectionCard[]; preview_items?: NativeItem[] }>(session, `/catalog/items/${encodeURIComponent(itemId)}/collections`);
+    const response = await requestV2<{ items?: NativeSectionCollectionCard[]; preview_items?: NativeItem[] }>(session, `/catalog/items/${encodeURIComponent(itemId)}/collections${libraryQuery(libraryId)}`);
     return parseItemCollections(response);
   } catch {
     return { collections: [], preview: [] };
@@ -1743,9 +1758,9 @@ export async function searchBoxSets(session: Session, query: string): Promise<Si
   }
 }
 
-export async function getCatalogItem(session: Session, contentId: string): Promise<SiloItem> {
-  const data = await requestV2<NativeItem>(session, `/catalog/items/${encodeURIComponent(contentId)}`);
-  return toItem(data);
+export async function getCatalogItem(session: Session, contentId: string, libraryId?: string): Promise<SiloItem> {
+  const data = await requestV2<NativeItem>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
+  return inLibrary([toItem(data)], libraryId)[0];
 }
 
 /**
@@ -1819,8 +1834,8 @@ type NativeDetailExtras = {
   extras?: Array<{ content_id: string; kind?: string; title?: string; duration_seconds?: number; file_id?: number; still_url?: string }>;
 };
 
-export async function getDetailExtras(session: Session, contentId: string): Promise<DetailExtras> {
-  const data = await requestV2<NativeDetailExtras>(session, `/catalog/items/${encodeURIComponent(contentId)}`);
+export async function getDetailExtras(session: Session, contentId: string, libraryId?: string): Promise<DetailExtras> {
+  const data = await requestV2<NativeDetailExtras>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
   const trailers: DetailTrailer[] = [];
   const seen = new Set<string>();
   for (const extra of data.extras ?? []) {
@@ -1897,20 +1912,20 @@ export async function getProfileAppearance(session: Session): Promise<SiloAppear
   };
 }
 
-export async function getSeasons(session: Session, seriesId: string): Promise<SiloItem[]> {
+export async function getSeasons(session: Session, seriesId: string, libraryId?: string): Promise<SiloItem[]> {
   const data = await requestV2<{ items?: NativeItem[] }>(
     session,
-    `/catalog/series/${encodeURIComponent(seriesId)}/seasons`
+    `/catalog/series/${encodeURIComponent(seriesId)}/seasons${libraryQuery(libraryId)}`
   );
-  return (data.items ?? []).map((season) => toItem({ ...season, type: "season" }));
+  return inLibrary((data.items ?? []).map((season) => toItem({ ...season, type: "season" })), libraryId);
 }
 
-export async function getEpisodes(session: Session, seriesId: string, seasonNumber: number): Promise<SiloItem[]> {
+export async function getEpisodes(session: Session, seriesId: string, seasonNumber: number, libraryId?: string): Promise<SiloItem[]> {
   const data = await requestV2<{ items?: NativeItem[] }>(
     session,
-    `/catalog/series/${encodeURIComponent(seriesId)}/seasons/${seasonNumber}/episodes`
+    `/catalog/series/${encodeURIComponent(seriesId)}/seasons/${seasonNumber}/episodes${libraryQuery(libraryId)}`
   );
-  return (data.items ?? []).map((episode) => toItem({ ...episode, type: "episode", series_id: seriesId }));
+  return inLibrary((data.items ?? []).map((episode) => toItem({ ...episode, type: "episode", series_id: seriesId })), libraryId);
 }
 
 function assetUrl(session: Session, value?: string) {

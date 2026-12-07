@@ -5,7 +5,7 @@ permalink: /privacy/
 
 # Hopper privacy policy
 
-*Last updated: 20 November 2026*
+*Last updated: 5 December 2026*
 
 Hopper is an app for LG webOS TVs that plays media from a Silo media server. It is developed
 independently and is not affiliated with Silo or LG. This policy covers the Hopper app only.
@@ -73,6 +73,11 @@ server is up to its operator. For the Silo server software, see
 
 Hopper keeps a short log on the TV to help when something goes wrong. It is never uploaded,
 and Hopper does not send crash reports or usage data anywhere.
+
+Settings → Diagnostics → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
+The link in it carries the app's version and the TV's model and webOS version, read from the TV, so
+the form opens with them filled in. Nothing is sent from the TV: the form opens on your phone, and
+only what you choose to send reaches GitHub.
 
 ## Children
 

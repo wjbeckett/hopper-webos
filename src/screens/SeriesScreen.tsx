@@ -117,7 +117,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const [logoFailed, setLogoFailed] = useState(false);
-  const extras = useDetailExtras(session, series.Id);
+  const extras = useDetailExtras(session, series.Id, series.LibraryId);
   const spoilerPreferences = useEpisodeSpoilerPreferences(session);
   const onView = useMetadataAiOnView(session);
   const [translation, setTranslation] = useState<"idle" | "translating" | "failed">("idle");
@@ -142,7 +142,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
 
   useEffect(() => {
     let alive = true;
-    getCatalogItem(session, series.Id).then(next => {
+    getCatalogItem(session, series.Id, series.LibraryId).then(next => {
       if (!alive) return;
       // A translation that landed first is newer than this read: keep its description.
       setShow(current => current.Id === series.Id && current.MachineTranslatedFields && !current.PendingTranslationLanguage && next.PendingTranslationLanguage
@@ -165,10 +165,10 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     let alive = true;
     setLoading(true);
     setError("");
-    getSeasons(session, series.Id)
+    getSeasons(session, series.Id, series.LibraryId)
       .then(async items => {
         const loaded = await Promise.all(items.map(season =>
-          getEpisodes(session, series.Id, seasonNumber(season)).then(episodes => [seasonNumber(season), episodes] as const)
+          getEpisodes(session, series.Id, seasonNumber(season), series.LibraryId).then(episodes => [seasonNumber(season), episodes] as const)
         ));
         if (!alive) return;
         setSeasons(items);
@@ -186,9 +186,9 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   useEffect(() => subscribePlaybackSettled(ids => {
     if (!ids.includes(series.Id)) return;
     setSettled(count => count + 1);
-    getSeasons(session, series.Id)
+    getSeasons(session, series.Id, series.LibraryId)
       .then(items => Promise.all(items.map(season =>
-        getEpisodes(session, series.Id, seasonNumber(season)).then(episodes => [seasonNumber(season), episodes] as const)
+        getEpisodes(session, series.Id, seasonNumber(season), series.LibraryId).then(episodes => [seasonNumber(season), episodes] as const)
       )).then(loaded => ({ items, loaded })))
       .then(({ items, loaded }) => {
         setSeasons(items);
@@ -323,7 +323,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     void runDescriptionTranslation({
       request: () => requestDescriptionTranslation(session, season.Id, language),
       refetchPending: async () => {
-        const fresh = await getEpisodes(session, series.Id, number);
+        const fresh = await getEpisodes(session, series.Id, number, series.LibraryId);
         if (alive) {
           const byId = new Map(fresh.map(episode => [episode.Id, episode]));
           setEpisodesBySeason(current => ({
@@ -446,7 +446,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           <RatingStars session={session} itemId={series.Id} rating={show.UserRating} />
           <div className="details-credit series-credit">{extras?.cast.length ? `Starring ${extras.cast.slice(0, 3).map(member => member.name).join(", ")}` : ""}</div>
           <PlaybackSummary detail={watchDetail} choices={choices} />
-          <div className="details-actions">
+          <div className="details-actions" data-hero-key={series.Id}>
             <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button series-play ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} disabled={!target}
               aria-label={playLabel} onFocus={() => setActiveButton("play")} onClick={() => target && onPlayEpisode(target, resume, choices)}>
               <PlayIcon />
@@ -523,7 +523,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         <div className="series-related">
           {extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
           {extras ? <TrailersSection trailers={extras.trailers} onPlayLocal={onPlayExtra} /> : null}
-          <AlsoInSection session={session} itemId={series.Id} onOpen={onOpenCollection} />
+          <AlsoInSection session={session} itemId={series.Id} libraryId={series.LibraryId} onOpen={onOpenCollection} />
           {similar.length ? <MediaRail rail={{ id: "similar", title: "Recommended Series", items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
           <FactsSection facts={factsFor(extras)} />
         </div>
