@@ -10,9 +10,9 @@
 
   <rect width="1920" height="1080" fill="url(#bg)"/>
 
-  <!-- The resting frame of the startup animation: the mark (icon artwork at 0.31, its visible
-       centre at 470,540) with the word as tall as it to its right, the pair centred on the screen. -->
-  <g transform="translate(311.28 384.38) scale(0.31)">
+  <!-- The resting frame of the startup animation: the mark (icon artwork at 0.372, its visible
+       centre at 590.5,540) with the word to its right, as tall as the funnel, the pair centred on the screen. -->
+  <g transform="translate(400.04 353.26) scale(0.372)">
     <rect x="300" y="196" width="150" height="214" rx="22" fill="#2F54FF" transform="rotate(-16 375 303)"/>
     <rect x="575" y="176" width="150" height="214" rx="22" fill="#FB7F14" transform="rotate(14 650 283)"/>
     <rect x="437" y="128" width="150" height="214" rx="22" fill="#F5245E" transform="rotate(-3 512 235)"/>
@@ -20,5 +20,5 @@
     <path d="M470 500c0-16 17-26 31-18l122 72c14 8 14 28 0 36l-122 72c-14 8-31-2-31-18Z" fill="#0B0C10"/>
   </g>
 
-  <text x="619" y="606.7" font-family="Inter, -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="254" font-weight="700" fill="#F2F3F5">Hopper</text>
+  <text x="749" y="642.7" font-family="Inter, -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="192" font-weight="700" fill="#F2F3F5">Hopper</text>
 </svg>

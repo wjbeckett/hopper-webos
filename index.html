@@ -73,27 +73,28 @@
       .bs-tile-c { transform-origin: 291.6px 107.3px; }
       .bs-tile-b { transform-origin: 206px 77.6px; }
       .bs-play { transform-origin: 230.7px 286.7px; }
-      /* The lockup (1920x1080): the finished mark is 192x237, its visible centre at x=470, and the
-         word is as tall as it, the H's top level with the tiles and the descenders with the spout
-         (Inter Bold at 254px: cap height .7275em, descender .204em).
+      /* The lockup (1920x1080): the finished mark is 230x284, its visible centre at x=590.5, and the
+         word is as tall as the funnel: the H's top level with the funnel's top and the descenders with
+         the spout (Inter Bold at 192px: cap height .7275em, descender .204em). The box is taller than
+         the line so the descenders aren't clipped.
          The word's box starts at the finished mark's centre, behind it. The word slides right out
-         from under the mark, and a fixed mask fades it in across the 70px gap after the mark's right
+         from under the mark, and a fixed mask fades it in across the 56px gap after the mark's right
          edge, so it seems to come out of the mark with no hard edge. While the mark slides, the box and
          its mask move with the mark's right edge (bs-follow, same timing), so the word always comes
          out of the mark itself. Each moves by transform only, so the reveal stays on the compositor. Fixed sizes, not measured,
          so the lockup doesn't move if the font loads late. */
       .bs-word-clip {
-        position: absolute; left: calc(50% - 490px); top: calc(50% - 153px); width: 1100px; height: 254px; overflow: hidden;
-        -webkit-mask-image: linear-gradient(to right, transparent 96px, #000 160px);
+        position: absolute; left: calc(50% - 369.5px); top: calc(50% - 82.7px); width: 900px; height: 240px; overflow: hidden;
+        -webkit-mask-image: linear-gradient(to right, transparent 115px, #000 165px);
         -webkit-mask-repeat: no-repeat;
         will-change: transform;
       }
       .bs-word {
         display: block;
-        padding-left: 149px;
-        line-height: 254px;
+        padding-left: 158.4px;
+        line-height: 192px;
         color: #f2f3f5;
-        font: 700 254px Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
+        font: 700 192px Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
         white-space: nowrap;
       }
       #boot-splash.play .bs-body { animation: bs-drop 345ms cubic-bezier(.2, .9, .3, 1.25) both; }
@@ -141,19 +142,19 @@
         from { opacity: 0; transform: scale(.3); }
         to { opacity: 1; transform: scale(1); }
       }
-      /* From the middle to the lockup: the visible mark ends at half size with its centre at x=470. */
+      /* From the middle to the lockup: the visible mark ends at 60% with its centre at x=590.5. */
       @keyframes bs-shift {
         from { transform: translateX(0) scale(1); }
-        to { transform: translateX(-490px) scale(.5); }
+        to { transform: translateX(-369.5px) scale(.6); }
       }
-      /* The mark's right edge goes from x=1151.5 (full size, centred) to 565.8. */
+      /* The mark's right edge goes from x=1151.5 (full size, centred) to 705.5. */
       @keyframes bs-follow {
-        from { transform: translateX(585.7px); }
+        from { transform: translateX(446px); }
         to { transform: translateX(0); }
       }
       /* Starts with its last letter at the mark's right edge, the whole word hidden behind the mark. */
       @keyframes bs-word {
-        from { opacity: 1; transform: translateX(-980px); }
+        from { opacity: 1; transform: translateX(-750px); }
         to { opacity: 1; transform: translateX(0); }
       }
     </style>
