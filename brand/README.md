@@ -19,7 +19,7 @@ The mark shows three poster tiles dropping into a white hopper that carries a ne
 |---|---|---|
 | Mark | `src/components/HopperMark.tsx` | Same geometry as `hopper-icon.svg` with no background (viewBox `180 110 664 840`). Flat fills; the play button is painted in the page background. |
 | Nav lockup | `HopperLockup` in the same file | 30×38 mark plus wordmark, in the top nav |
-| Startup animation | `index.html` (markup, styles and timeline) and `src/core/bootSplash.ts` (when to lift it) | The hopper settles, three tiles fall in one at a time and the hopper dips as each lands, the play button pops as the wordmark rises. Each moving part is its own HTML element so the TV's compositor animates it while the app loads. `public/splash.png` (LG's native launch splash) is the same backdrop with no artwork, so the animation starts from an empty stage. The resting frame matches `hopper-splash.svg`. |
+| Startup animation | `index.html` (markup, styles and timeline) and `src/core/bootSplash.ts` (when to lift it) | In the middle of the screen the hopper settles, three tiles fall in one at a time and the hopper dips as each lands, and the play button pops. Then the mark slides left and shrinks while the word, as tall as the funnel, slides out from behind it, leaving the two side by side, centred. The word sits in a masked box that moves with the mark's right edge and fades it in, so it seems to come out of the mark with no hard edge. Each moving part is its own HTML element so the TV's compositor animates it while the app loads. `public/splash.png` (LG's native launch splash) is the same backdrop with no artwork, so the animation starts from an empty stage. The resting frame matches `hopper-splash.svg`. |
 
 If you change the artwork, update the SVG, `HopperMark.tsx` and the splash layers in `index.html` together.
 
@@ -50,6 +50,15 @@ brand/render.sh   # needs Google Chrome + macOS sips; also copies the app assets
 | `store/hopper-store-banner-1920x1080.png` | 1920×1080 | Store hero / preview image |
 | `hopper-icon-1024.png` | 1024×1024 | Master raster |
 | `hopper-splash-1920x1080.png` | 1920×1080 | Full splash artwork raster (not shipped in the app) |
+| `promo/hopper-teaser.gif` | 960×540 | Looping 8 s teaser for Discord and other posts, made by `promo/make-teaser.sh` (below) |
+
+## Teaser GIF (`promo/`)
+
+```sh
+brand/promo/make-teaser.sh   # needs Google Chrome, perl and Node 20+; writes brand/out/promo/hopper-teaser.gif
+```
+
+It plays the real startup animation from `index.html`, then fades in the tagline "An independent Silo client for LG TVs", hops the three tiles twice and fades back to the empty stage, so it loops cleanly. `teaser-page.pl` adds the tagline, hops and fade to a copy of the splash; `capture.mjs` pauses every animation at each 40 ms step in headless Chrome and screenshots it; `encode.mjs` encodes the frames. Run it again after changing the startup animation.
 
 ## Store screenshots (`store/screenshots/`)
 
