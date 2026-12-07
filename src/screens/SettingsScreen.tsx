@@ -19,6 +19,8 @@ import { profileLaunchChoices, readProfileLaunchBehavior, writeProfileLaunchBeha
 import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
 import { clientIdentity } from "../platform/device";
+import { describeTv, getTvInfo } from "../platform/tvInfo";
+import { reportProblemUrl } from "../core/reportProblem";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
 import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
@@ -43,7 +45,7 @@ const categories: Array<{ id: Category; label: string; blurb: string; pane: stri
   { id: "general", label: "General", blurb: "App and navigation", pane: "App-level options for this TV." },
   { id: "playback", label: "Playback", blurb: "Quality and episodes", pane: "Streaming quality and episode behavior for this TV." },
   { id: "subtitles", label: "Subtitles", blurb: "Language and appearance", pane: "Language, behavior, and on-screen appearance." },
-  { id: "diagnostics", label: "Diagnostics", blurb: "Local debug log export", pane: "Review and export debug logs from this TV. Nothing is sent to Silo." },
+  { id: "diagnostics", label: "Diagnostics", blurb: "Report a problem, local debug logs", pane: "Report a problem with Hopper, and review and export debug logs from this TV. Nothing is sent to Silo." },
   { id: "server", label: "Server", blurb: "Connection, phones and version", pane: "The Silo server this TV is connected to, and the phones that can control it." }
 ];
 
@@ -355,6 +357,8 @@ export function SettingsScreen({
   const [showDebugLogs, setShowDebugLogs] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [privacyQr, setPrivacyQr] = useState("");
+  const [showReport, setShowReport] = useState(false);
+  const [report, setReport] = useState<{ qr: string; tv: string } | null>(null);
   const [subtitleAppearance, setSubtitleAppearance] = useState<SubtitleAppearance>(DEFAULT_SUBTITLE_APPEARANCE);
   const [subtitleDeviceOnly, setSubtitleDeviceOnly] = useState(false);
   const [subtitleMatchesDevice, setSubtitleMatchesDeviceState] = useState(() => getSubtitleMatchesDevice(session.profileId));
@@ -397,6 +401,21 @@ export function SettingsScreen({
       .catch(() => { if (alive) setPrivacyQr(""); });
     return () => { alive = false; };
   }, [showPrivacyPolicy]);
+
+  // Report a Problem (#234): a QR code for the GitHub bug form, with the version and TV filled in.
+  useEffect(() => {
+    if (!showReport) return;
+    let alive = true;
+    setReport(null);
+    getTvInfo()
+      .then(async info => {
+        const tv = describeTv(info);
+        const qr = await QRCode.toDataURL(reportProblemUrl(clientIdentity, tv), { width: 320, margin: 2, errorCorrectionLevel: "M" });
+        if (alive) setReport({ qr, tv });
+      })
+      .catch(() => { if (alive) setReport({ qr: "", tv: "" }); });
+    return () => { alive = false; };
+  }, [showReport]);
 
   useEffect(() => {
     let alive = true;
@@ -1125,6 +1144,11 @@ export function SettingsScreen({
     return (
       <>
         <section className="settings-group">
+          <h3>Report a Problem</h3>
+          <button data-tv-focusable="true" data-setting-key="report-problem" className="option-row settings-row" onClick={() => setShowReport(true)}><span>Report a Problem</span><strong>Show QR Code</strong></button>
+          <p className="settings-footer">Opens Hopper's bug report form on your phone, with this app's version and the TV model filled in. Nothing is sent from the TV; you read the form and send it yourself. A free GitHub account is needed.</p>
+        </section>
+        <section className="settings-group">
           <h3>Local Debug Logs</h3>
           {toggleRow("diag-debug-logging", "Debug Logging", debugLogging, () => {
             const next = !debugLogging;
@@ -1295,6 +1319,22 @@ export function SettingsScreen({
             {privacyQr ? <img className="settings-privacy-qr" src={privacyQr} alt="QR code for the Hopper privacy policy" /> : <LoadingState />}
             <strong>{PRIVACY_POLICY_URL}</strong>
             <TvButton autoFocus onClick={() => { setShowPrivacyPolicy(false); refocus("privacy-policy"); }}>Done</TvButton>
+          </div>
+        </div>
+      ) : null}
+
+      {showReport ? (
+        <div className="details-more-scrim" data-modal="true" onClick={() => { setShowReport(false); refocus("report-problem"); }} onKeyDown={event => {
+          if (["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) {
+            event.preventDefault(); event.stopPropagation(); setShowReport(false); refocus("report-problem");
+          }
+        }}>
+          <div className="details-more settings-privacy-dialog" role="dialog" aria-label="Report a Problem" onClick={event => event.stopPropagation()}>
+            <h2>Report a Problem</h2>
+            <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
+            {report?.qr ? <img className="settings-privacy-qr" src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
+            {report ? <p>Filled in for you: Hopper {clientIdentity.version}{clientIdentity.commit ? ` (${clientIdentity.commit})` : ""}{report.tv ? `, ${report.tv}` : ""}.</p> : null}
+            <TvButton autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
           </div>
         </div>
       ) : null}

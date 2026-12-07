@@ -32,6 +32,10 @@ Open an issue at
 [github.com/wjbeckett/hopper-webos/issues](https://github.com/wjbeckett/hopper-webos/issues)
 (a free GitHub account is needed). Search the existing issues first: someone may have asked already.
 
+To report a problem from the TV, open Settings → Diagnostics → Report a Problem and scan the QR code
+with your phone. It opens the bug report form with Hopper's version and your TV model and webOS
+version already filled in.
+
 When reporting a problem, include:
 
 - **What happened**, and what you expected instead.
