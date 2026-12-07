@@ -5,20 +5,21 @@
 > [!IMPORTANT]
 > This artwork is not under the AGPL. It is © the Hopper maintainer, all rights reserved (see [`NOTICE`](NOTICE) and [`TRADEMARK.md`](../TRADEMARK.md)). A fork you distribute must replace it.
 
-The mark shows poster tiles dropping into an aurora-gradient hopper. The hopper carries a negative-space play button, and the spout glows where the picture comes out.
+The mark shows three poster tiles dropping into a white hopper that carries a negative-space play button. It is a white mark on near-black with one tile each in blue, pink and orange: close to Silo's own look (a black and white interface, colour only in its logo) without using Silo's colours or shapes. Hopper is not affiliated with Silo, and the artwork should not suggest it is.
 
 | Role | Colour |
 |---|---|
-| Aurora gradient | teal `#5EEAD4` → violet `#818CF8` → rose `#F472B6` |
-| Background | navy `#0E1030` (also `bgColor`, `iconColor` and `splashColor` in `public/appinfo.json`, and the App Tile Color in LG Seller Lounge) |
+| Mark | white `#F2F3F5` |
+| Tiles | blue `#2F54FF`, pink `#F5245E`, orange `#FB7F14` |
+| Background | near-black `#0B0C10` (also `bgColor`, `iconColor` and `splashColor` in `public/appinfo.json`, and the App Tile Color in LG Seller Lounge) |
 
 ## In the app
 
 | Piece | File | Notes |
 |---|---|---|
-| Mark | `src/components/HopperMark.tsx` | Same geometry as `hopper-icon.svg` with no background (viewBox `180 110 664 840`). Gradient IDs come from `useId`. |
+| Mark | `src/components/HopperMark.tsx` | Same geometry as `hopper-icon.svg` with no background (viewBox `180 110 664 840`). Flat fills; the play button is painted in the page background. |
 | Nav lockup | `HopperLockup` in the same file | 30×38 mark plus wordmark, in the top nav |
-| Startup animation | `index.html` (markup, styles and timeline) and `src/core/bootSplash.ts` (when to lift it) | The hopper settles, three tiles fall in one at a time and the hopper dips as each lands, the play button pops, then the spout glow spreads as the wordmark rises. Each moving part is its own HTML element so the TV's compositor animates it while the app loads. `public/splash.png` (LG's native launch splash) is the same backdrop with no artwork, so the animation starts from an empty stage. The resting frame matches `hopper-splash.svg`. |
+| Startup animation | `index.html` (markup, styles and timeline) and `src/core/bootSplash.ts` (when to lift it) | The hopper settles, three tiles fall in one at a time and the hopper dips as each lands, the play button pops as the wordmark rises. Each moving part is its own HTML element so the TV's compositor animates it while the app loads. `public/splash.png` (LG's native launch splash) is the same backdrop with no artwork, so the animation starts from an empty stage. The resting frame matches `hopper-splash.svg`. |
 
 If you change the artwork, update the SVG, `HopperMark.tsx` and the splash layers in `index.html` together.
 
@@ -26,7 +27,7 @@ If you change the artwork, update the SVG, `HopperMark.tsx` and the splash layer
 
 | File | Size | Use |
 |---|---|---|
-| `hopper-icon.svg` | 1024×1024 | Master icon. Its background is flat `#0E1030`, with no gradient: LG requires the icon's background to match the App Tile Color |
+| `hopper-icon.svg` | 1024×1024 | Master icon. Its background is flat `#0B0C10`, with no gradient: LG requires the icon's background to match the App Tile Color |
 | `hopper-splash.svg` | 1920×1080 | Full splash artwork: backdrop, mark and wordmark. Reference for the resting frame of the startup animation |
 | `hopper-splash-backdrop.svg` | 1920×1080 | The same backdrop with no mark or wordmark: LG's native launch splash. Keep its gradients identical to `hopper-splash.svg` and `#boot-splash` in `index.html` |
 | `hopper-store-banner.svg` | 1920×1080 | Store hero / promo image |
