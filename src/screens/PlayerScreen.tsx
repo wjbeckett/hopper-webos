@@ -27,6 +27,7 @@ import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOU
 import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
+import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpPromptSeconds, localDolbyVisionEnabled, localHdrEnabled, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalDolbyVisionEnabled, setLocalHdrEnabled, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
@@ -2116,7 +2117,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     focusTransport();
   }, [busy, error, focusTransport]);
 
-  const episodeCode = detail?.season_number != null && detail.episode_number != null ? `S${detail.season_number}:E${detail.episode_number}` : "";
+  const episodeCode = detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number}:E${detail.episode_number}`) : "";
   const eyebrowText = (detail?.series_title || item.SeriesName)
     ? [detail?.series_title ?? item.SeriesName, episodeCode].filter(Boolean).join(" · ")
     : "Movie";
@@ -2376,7 +2377,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {upNext ? <>
             {upNext.Type === "Episode" || !shuffle ? <h2>{upNext.SeriesName || detail?.series_title || item.SeriesName || "Next Episode"}</h2> : <h2>{upNext.Name}</h2>}
             {upNext.Type === "Episode" || !shuffle ? <div className="player-next-up-line">
-              {upNext.ParentIndexNumber != null && upNext.IndexNumber != null ? <span>S{upNext.ParentIndexNumber}·E{upNext.IndexNumber}</span> : null}
+              {upNext.ParentIndexNumber != null && upNext.IndexNumber != null ? <span>{episodeLabel(upNext.EpisodeLabels, upNext.AirDate, `S${upNext.ParentIndexNumber}·E${upNext.IndexNumber}`)}</span> : null}
               <strong>{upNext.Name}</strong>
               {upNext.RuntimeMinutes ? <span>· {upNext.RuntimeMinutes} min</span> : null}
             </div> : upNext.RuntimeMinutes ? <div className="player-next-up-line"><span>{upNext.RuntimeMinutes} min</span></div> : null}
@@ -2401,7 +2402,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           </div> : null}
         </div>
       </div></div>
-      {onDeckItems.length ? <div className="player-on-deck"><h3>On Deck</h3><div className="player-on-deck-row" data-slide="true"><div className="rail-strip">{onDeckItems.map(candidate => <button key={candidate.Id} data-tv-focusable="true" className="player-on-deck-card" onClick={() => { setUpNextCard(null); onPlayNext?.(candidate, 0); }}><span className="player-on-deck-art">{!hidesArt(candidate) && artUrl(session, candidate) ? <img src={artUrl(session, candidate)} alt="" /> : null}</span><strong>{candidate.SeriesName || candidate.Name}</strong><small>{candidate.ParentIndexNumber != null && candidate.IndexNumber != null ? `S${candidate.ParentIndexNumber}·E${candidate.IndexNumber} — ${candidate.Name}` : candidate.ProductionYear ?? ""}</small></button>)}</div></div></div> : null}
+      {onDeckItems.length ? <div className="player-on-deck"><h3>On Deck</h3><div className="player-on-deck-row" data-slide="true"><div className="rail-strip">{onDeckItems.map(candidate => <button key={candidate.Id} data-tv-focusable="true" className="player-on-deck-card" onClick={() => { setUpNextCard(null); onPlayNext?.(candidate, 0); }}><span className="player-on-deck-art">{!hidesArt(candidate) && artUrl(session, candidate) ? <img src={artUrl(session, candidate)} alt="" /> : null}</span><strong>{candidate.SeriesName || candidate.Name}</strong><small>{candidate.ParentIndexNumber != null && candidate.IndexNumber != null ? `${episodeLabel(candidate.EpisodeLabels, candidate.AirDate, `S${candidate.ParentIndexNumber}·E${candidate.IndexNumber}`)} — ${candidate.Name}` : candidate.ProductionYear ?? ""}</small></button>)}</div></div></div> : null}
     </section> : null}
 
     {subtitleSearch && version?.file_id != null ? <SubtitleSearchDialog session={session} mediaFileId={version.file_id} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
@@ -2414,7 +2415,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       </nav>
       <div className="player-hud-card" data-hud-pane={hudTab}>
         {hudTab === "Info" ? <div className="player-hud-columns">
-          <div><div className="player-hud-eyebrow">Title</div>{item.Type === "Episode" ? <small className="player-hud-episode">{detail?.season_number != null && detail.episode_number != null ? `S${detail.season_number} · E${detail.episode_number}` : "Episode"}</small> : null}<h2>{detail?.title ?? item.Name}</h2>{duration > 0 ? <p>{formatClock(duration)}</p> : null}{version?.resolution ? <span className="player-hud-chip">{version.resolution}</span> : null}</div>
+          <div><div className="player-hud-eyebrow">Title</div>{item.Type === "Episode" ? <small className="player-hud-episode">{detail?.season_number != null && detail.episode_number != null ? episodeLabel(detail.episode_labels, detail.air_date, `S${detail.season_number} · E${detail.episode_number}`) : "Episode"}</small> : null}<h2>{detail?.title ?? item.Name}</h2>{duration > 0 ? <p>{formatClock(duration)}</p> : null}{version?.resolution ? <span className="player-hud-chip">{version.resolution}</span> : null}</div>
           <div><div className="player-hud-eyebrow">Stream</div><div className="player-hud-readonly"><span>Video</span><strong>{version?.codec_video?.toUpperCase() || "—"}</strong></div><div className="player-hud-readonly"><span>Audio</span><strong>{version?.codec_audio?.toUpperCase() || "—"}</strong></div><div className="player-hud-readonly"><span>Subtitles</span><strong>{subtitleValue || "Off"}</strong></div>{version?.container ? <div className="player-hud-readonly"><span>Container</span><strong>{version.container.toUpperCase()}</strong></div> : null}</div>
         </div> : null}
         {hudTab === "Stats" ? <div className="player-hud-columns">

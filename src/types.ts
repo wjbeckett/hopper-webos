@@ -36,6 +36,8 @@ export type SiloItem = {
   DateAdded?: string;
   ReleaseDate?: string;
   AirDate?: string;
+  /** "air_date" when the series labels its episodes by air date (#231); see core/episodeLabel. */
+  EpisodeLabels?: string;
   /** The library the title is being viewed in (#230): set by library pages and by Home rows the
    *  server ties to one library, and sent with the title's reads so the server can list only that
    *  library's versions (`catalog.scope_versions_to_library`). */
