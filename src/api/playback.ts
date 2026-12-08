@@ -137,18 +137,20 @@ export function allowDolbyAudio(allowed: boolean) { dolbyAudioAllowed = allowed;
 
 /*
  * Direct play (original_http): the TV's own player opens the file as it is, and Silo only sends
- * it. Offered for MP4, MOV and M4V with H.264 or HEVC video and AAC audio, the files the TV's
- * player is known to open; MKV (LG's player may claim a codec and still refuse the container) and
- * everything else stays on HLS. A <video src> cannot send headers, so the player puts the access
+ * it. Offered for MP4, MOV, M4V and MKV with H.264 or HEVC video and AAC, AC-3 or E-AC-3 audio
+ * (#251); everything else stays on HLS. Silo checks the selected audio track, so a title whose
+ * track is DTS or TrueHD is remuxed with converted audio. Silo names Matroska both "mkv" and
+ * "matroska", so both are listed. Text subtitles stay sidecars; picking an image subtitle (PGS)
+ * makes Silo burn it in, as before. A <video src> cannot send headers, so the player puts the access
  * token in the URL's `token` parameter, the server's documented media-element fallback
  * (GET /api/v2/stream/{session_id}). The request declares no profile, so a PIN-locked profile's
  * proof (X-Profile-Token, "required only when the declared profile is locked") is not needed: the
  * session was created with it. Checked on a TV with a PIN-locked profile. A file the TV rejects
  * is played again over HLS (allowDirectPlay).
  */
-const DIRECT_PLAY_CONTAINERS = ["mp4", "mov", "m4v"];
+const DIRECT_PLAY_CONTAINERS = ["mp4", "mov", "m4v", "mkv", "matroska"];
 const DIRECT_PLAY_VIDEO = ["h264", "hevc"];
-const DIRECT_PLAY_AUDIO = ["aac"];
+const DIRECT_PLAY_AUDIO = ["aac", "ac3", "eac3"];
 let directPlayAllowed = true;
 export function allowDirectPlay(allowed: boolean) { directPlayAllowed = allowed; }
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
@@ -167,7 +169,7 @@ function snapshot() {
   const hdrOutput = localHdrEnabled() && displaySupportsHdr();
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
-  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audio, containers: ["hls", "mpegts", "fmp4", "mp4", "mov", "m4v"], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
+  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive: unavailable, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }
