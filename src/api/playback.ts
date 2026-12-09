@@ -141,7 +141,8 @@ export function allowDolbyAudio(allowed: boolean) { dolbyAudioAllowed = allowed;
  * (#251); everything else stays on HLS. Silo checks the selected audio track, so a title whose
  * track is DTS or TrueHD is remuxed with converted audio. Silo names Matroska both "mkv" and
  * "matroska", so both are listed. Text subtitles stay sidecars; picking an image subtitle (PGS)
- * makes Silo burn it in, as before. A <video src> cannot send headers, so the player puts the access
+ * makes Silo burn it in, as before. Checked on a webOS 22 TV with MKV files of each kind, HDR10 and
+ * HDR10+ included (docs/PERFORMANCE.md, "MKV direct play"). A <video src> cannot send headers, so the player puts the access
  * token in the URL's `token` parameter, the server's documented media-element fallback
  * (GET /api/v2/stream/{session_id}). The request declares no profile, so a PIN-locked profile's
  * proof (X-Profile-Token, "required only when the declared profile is locked") is not needed: the

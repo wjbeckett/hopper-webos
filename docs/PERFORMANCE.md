@@ -161,6 +161,37 @@ The same MP4 film (H.264, AAC, 1080p) over HLS (a server remux) and played direc
 
 Direct play starts no faster, but it seeks in under a second, and the server runs no packaging process for it.
 
+## MKV direct play (#251)
+
+On the LG 50UQ9000PSD (webOS 22), build 1.0.562, one film of each kind from a real library, driven through the inspector: Play on the title's page, then the first frame and 15 s of playback. Times are from the press to the clock moving, measured every 0.5 s.
+
+| File | Delivery | First frame |
+| --- | --- | --- |
+| MKV, H.264, AAC stereo | Direct | 2.9 s |
+| MKV, H.264, E-AC-3 5.1 | Direct | 2.1 s |
+| MKV, H.264, AC-3 5.1 | Direct | 2.2 s |
+| MKV, H.264, E-AC-3 Atmos | Direct | 2.8 s |
+| MKV, HEVC, E-AC-3 5.1 | Direct | 2.8 s |
+| MKV, HEVC, AAC 5.1 | Direct | 2.8 s |
+| MKV, HEVC 2160p HDR10, E-AC-3 Atmos | Direct | 4.1 s |
+| MKV, HEVC HDR10+, E-AC-3 5.1 | Direct | 3.2 s |
+| MP4, H.264, AC-3 5.1 | Direct | 5.9 s |
+| MKV, HEVC Dolby Vision with HDR10, Atmos | Server remux, HLS | 4.3 s |
+| MKV, HEVC Dolby Vision only, Atmos | Server transcode, HLS | 5.2 s |
+| MKV, H.264, DTS 5.1 | Server remux, HLS | 7.8 s |
+| MKV, H.264, TrueHD 5.1 | Server remux, HLS | 3.8 s |
+| MKV, H.264, FLAC stereo | Server remux, HLS | 2.8 s |
+
+Every file played with no error and no fallback. During direct play of an MKV:
+
+- A seek set on the video takes 1.5 to 3.2 s (three seeks of 10 to 30 minutes), slower than the 0.35 to 0.77 s measured for an MP4 above.
+- Turning a text subtitle on or off asks Silo for a new plan, which stays direct and starts again at the same place: 2.7 to 3.4 s (four switches; the first switch after starting took 8.8 s). The same switches over HLS took 3.2 to 4.6 s.
+- Picking an audio track other than the file's default makes Silo remux over HLS, and picking the default again returns to direct play: 2.0 to 3.6 s either way.
+- Picking an image subtitle (PGS) makes Silo transcode with it burned in: 4.8 s.
+- Resume starts at the saved position: 2.3 s to the first frame.
+
+Not measured: whether the TV switches its picture mode to HDR for a direct HDR10 file (the inspector can't see the video layer), and the first play after a launch.
+
 ## Cold launch (#208)
 
 Before #208 every screen was in one 815 kB script (248 kB gzipped), which the TV parses and compiles before the first screen. Screens that no launch opens now load the first time they open (`src/core/lazyScreen.tsx`): the player, a title's page, the library grid, Settings, Search, Requests, Calendar and the rest. The screens a launch can show stay in the main script: Home, the profile picker, phone setup, device sign-in and server setup. Four seconds after launch, once the page is idle, the likely next screens are fetched in the background, so opening one doesn't wait for its code.
