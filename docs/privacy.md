@@ -76,7 +76,7 @@ and Hopper does not send crash reports or usage data anywhere.
 
 Settings → Diagnostics → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
 The link in it carries the app's version, the TV's model and webOS version, and a short summary of
-how playback went since Hopper started: whether the TV said it can show HDR, what Hopper told your
+how playback went since Hopper started: whether the TV said it can show HDR and play DTS audio, what Hopper told your
 server about the screen, and how the last few videos were delivered (for example played directly or
 converted, and the server's reason). The summary has no titles, server address, account or profile
 names, and is kept in the TV's memory only, until Hopper closes. Playback started from a phone signed in as

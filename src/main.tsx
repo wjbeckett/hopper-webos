@@ -7,6 +7,7 @@ import { afterBootSplashStarts, releaseBootSplashWhenDone } from "./core/bootSpl
 import { migratePlainSessions, serverRegistry } from "./core/serverRegistry";
 import { loadSecrets } from "./core/secureStore";
 import { probeDisplayHdr } from "./platform/displayHdr";
+import { probeDtsAudio } from "./platform/dtsAudio";
 import { loadFlexGapFallback } from "./platform/flexGap";
 
 // webOS TVs run an old Chromium (87 on webOS 22) on a weak GPU. This class
@@ -16,6 +17,7 @@ if (/Web0S|webOS/i.test(navigator.userAgent)) document.documentElement.classList
 loadFlexGapFallback();
 // Asked now so the answer is in before the first playback request (platform/displayHdr).
 void probeDisplayHdr();
+void probeDtsAudio();
 
 // Sign-in tokens are encrypted at rest (core/secureStore). Decrypt them before anything reads
 // a session; the static splash in index.html is already on screen meanwhile.

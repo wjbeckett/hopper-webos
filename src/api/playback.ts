@@ -10,6 +10,7 @@ import { noteDisplayOutput } from "../core/playbackSummary";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted } from "../core/bandwidthProbe";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
+import { dtsDirectPlay } from "../platform/dtsAudio";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
@@ -145,7 +146,8 @@ export function allowDolbyAudio(allowed: boolean) { dolbyAudioAllowed = allowed;
  * Direct play (original_http): the TV's own player opens the file as it is, and Silo only sends
  * it. Offered for MP4, MOV, M4V and MKV with H.264 or HEVC video and AAC, AC-3 or E-AC-3 audio
  * (#251); everything else stays on HLS. Silo checks the selected audio track, so a title whose
- * track is DTS or TrueHD is remuxed with converted audio. Silo names Matroska both "mkv" and
+ * track is DTS or TrueHD is remuxed with converted audio. DTS is direct played where the TV says it can play it (#273,
+ * src/platform/dtsAudio.ts); TrueHD never is. Silo names Matroska both "mkv" and
  * "matroska", so both are listed. Text subtitles stay sidecars; picking an image subtitle (PGS)
  * makes Silo burn it in, as before. Checked on a webOS 22 TV with MKV files of each kind, HDR10 and
  * HDR10+ included (docs/PERFORMANCE.md, "MKV direct play"). A <video src> cannot send headers, so the player puts the access
@@ -191,17 +193,21 @@ function snapshot(audioOnly = false) {
   const detected = probePlaybackCapabilities();
   const video = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["h264", "hevc", "vp9", "av1"].includes(name)).map(([name]) => name);
   const audio = Object.entries(detected.codecs).filter(([name, ok]) => ok && ["aac", "ac3", "eac3", "opus"].includes(name) && (dolbyAudioAllowed || !isDolbyAudio(name))).map(([name]) => name);
+  // DTS is claimed for direct play only, where the TV says it can play it (#273). HLS keeps its own
+  // list without it, and Silo reads each delivery's list on its own, so HLS still converts DTS.
+  const directDts = directPlayAllowed && dtsDirectPlay();
+  const deviceAudio = directDts ? [...audio, "dts"] : audio;
   const subtitles = { embedded_text: false, sidecar_text: true, ass_styling: false, embedded_bitmap: false, sidecar_bitmap: false, font_attachments: false };
   const delivery = (containers: string[]) => ({ enabled: true, supported_on_device: true, containers, video_codecs: video, audio_decode_codecs: audio, audio_passthrough_codecs: [], max_channels: 8, subtitles, features: [], auth_header_refresh: false, validated_claims: [], transformations: [] });
   const unavailable = { ...delivery([]), enabled: false, supported_on_device: false, failure_reason: "webos_html_video_requires_hls_execution" };
   const progressive = audioOnly ? { ...delivery(["mp4"]), video_codecs: [] } : unavailable;
   const direct = directPlayAllowed
-    ? { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: audio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec)) }
+    ? { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || codec === "dts") }
     : unavailable;
   const hdrOutput = localHdrEnabled() && displaySupportsHdr();
   const dolbyProfiles = advertisableDolbyVisionProfiles(localDolbyVisionEnabled());
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
-  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
+  const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: displayHdrEvidence(), hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   return { client_capabilities, client_playback_context };
 }

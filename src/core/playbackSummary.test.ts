@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { summaryCode, summaryText, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
+import { noteAudioProbe, summaryCode, summaryText, noteDisplayOutput, notePlan, notePlaybackEvent, noteTvHdr, playbackSummaryLines, resetPlaybackSummary } from "./playbackSummary";
 
 describe("playbackSummary (#269)", () => {
   beforeEach(resetPlaybackSummary);
@@ -18,6 +18,15 @@ describe("playbackSummary (#269)", () => {
     expect(lines[0]).toBe("TV HDR: answered true");
     expect(lines[1]).toBe("Sent: exact, hdr10 true, hlg true, dv 5/8; passthrough on, dv setting on");
     expect(lines[2]).toMatch(/^Plan \d\d:\d\d server_transcode_hls\/hls; src mkv hevc 2160p DV8\.1 43\.8M; out h264 2160p sdr aac; why dynamic_range_unsupported; warn dolby_vision_removed$/);
+  });
+
+  it("puts the DTS answers after the display line and names the source audio (#273)", () => {
+    noteDisplayOutput({ hdrEvidence: "exact", hdr10: true, hlg: true, dolbyVisionProfiles: [], hdrPassthrough: true, dolbyVision: false });
+    noteAudioProbe("dtsc probably; claimed yes");
+    notePlan({ delivery: "original_http", source: { container: "mkv", video_codec: "hevc", height: 1606, audio_codec: "dts" } }, []);
+    const lines = playbackSummaryLines();
+    expect(lines[1]).toBe("DTS: dtsc probably; claimed yes");
+    expect(lines[2]).toMatch(/src mkv hevc 1606p sdr dts$/);
   });
 
   it("keeps the last four plans and strips addresses from events", () => {
