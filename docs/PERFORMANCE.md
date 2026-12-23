@@ -201,6 +201,8 @@ Findings:
 5. **The player fetched all of Home when an episode started,** a dozen requests, to fill its On Deck row. It now uses the rows Home already holds.
 6. **Dolby streams seeked at the start.** Audio that is copied does not begin on the same instant as the video, so the buffer starts 0.01 to 0.2 s after 0. hls.js waited one 100 ms poll for playback to begin and then seeked over the gap. The TV starts across the gap by itself, so hls.js now gives it 2 s first (`src/platform/startGap.ts`). Resumed E-AC-3 episodes, from Play to the `playing` event: H.264 went from 1.9–3.1 s to 1.6–1.7 s, HEVC from 2.1–2.5 s to 1.3–1.5 s. The first Dolby play after the TV was switched on took 10.5 s, 8.5 s of it in that seek; that case has not been timed without the seek.
 
+The artwork a title starts behind (#445) follows from these: it asks for nothing (it reuses the backdrop and logo the title's page had loaded, else the ThumbHash the app holds), draws once in one layer made when the player opens, and at the first frame fades by opacity and leaves the page, so nothing full-screen stays over the video. Its cost on a TV has not been measured yet: compare Play to first frame before and after with `scripts/speed-budget.mjs --only play`.
+
 Left over:
 
 - Resumes whose keyframe gap is over 10 s still seek.

@@ -1525,8 +1525,9 @@ textarea:hover:not(:focus) {
 .player-scrim {
   position: absolute;
   left: 0; right: 0; bottom: 0;
-  height: 540px;
-  background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.55) 56%, rgba(0,0,0,.86) 100%);
+  /* Dark enough from the series' name down for 4.5:1 over a white picture, and gone soon above it. */
+  height: 620px;
+  background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.2) 14%, rgba(0,0,0,.52) 29%, rgba(0,0,0,.79) 43%, rgba(0,0,0,.83) 62%, rgba(0,0,0,.88) 100%);
   pointer-events: none;
 }
 .player-overlay-block {
@@ -1541,7 +1542,7 @@ textarea:hover:not(:focus) {
   font-weight: 600;
   letter-spacing: .14em;
   text-transform: uppercase;
-  color: rgba(237,237,237,.60);
+  color: rgba(237,237,237,.72);
 }
 .player-title-text {
   overflow: hidden;
@@ -1564,8 +1565,21 @@ textarea:hover:not(:focus) {
   font-size: 25.8px;
   font-weight: 500;
   letter-spacing: 0;
-  color: rgba(237,237,237,.60);
+  color: rgba(237,237,237,.72);
   font-variant-numeric: tabular-nums;
+}
+/* What Silo delivers (#447), at the end of the title's line: "4K · Dolby Vision · Dolby 5.1". */
+.player-title-row { display: flex; align-items: baseline; }
+.player-title-row .player-title-text { flex: 1 1 auto; min-width: 0; }
+.player-delivered {
+  flex: 0 0 auto;
+  margin-left: 48px;
+  font-size: 24.08px;
+  line-height: 30.96px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: rgba(237,237,237,.75);
+  text-shadow: 0 0 10px rgba(0,0,0,.55);
 }
 /* The sleep timer's countdown, top right while the controls show (#301). */
 .player-sleep-chip {
@@ -1650,7 +1664,7 @@ textarea:hover:not(:focus) {
   font-variant-numeric: tabular-nums;
   color: #EDEDED;
 }
-.scrub-clocks span:last-child { color: rgba(237,237,237,.60); }
+.scrub-clocks span:last-child { color: rgba(237,237,237,.72); }
 
 /* Preview card + auto-seek chip float above the puck. */
 .player-scrubber { position: relative; }
@@ -1875,6 +1889,45 @@ textarea:hover:not(:focus) {
 .hold-seek-track b { display: block; height: 100%; border-radius: 2px; background: #FFFFFF; }
 .hold-seek-hint { font-size: 24.08px; font-weight: 500; color: rgba(255,255,255,.55); }
 
+/* A film starting (#445): its logo or name over its own artwork, dim. It covers the video, which is a
+   hardware layer under the page, then fades by opacity and leaves the page. */
+.player-start { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: #000; pointer-events: none; will-change: opacity; }
+.player-start[data-leaving="true"] { opacity: 0; transition: opacity .4s ease-out; }
+.player-start-picture, .player-start-dim { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+.player-start-dim { background: rgba(0,0,0,.7); }
+.player-start-title { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 240px; text-align: center; }
+/* "Connection lost" takes the middle of the screen. */
+.player-start[data-quiet="true"] .player-start-title { padding-bottom: 300px; }
+.player-start-title img { max-width: 640px; max-height: 220px; object-fit: contain; opacity: .72; }
+.player-start-title h2 { margin: 0; color: rgba(237,237,237,.72); font-size: 68.8px; line-height: 80px; font-weight: 700; letter-spacing: -.018em; }
+.player-start-title p { margin: 28px 0 0; color: rgba(237,237,237,.55); font-size: 27.52px; line-height: 36px; font-weight: 500; }
+.player-start-spinner { position: absolute; left: 50%; bottom: 132px; width: 48px; height: 48px; margin-left: -24px; animation: player-loading-spin 1.1s linear infinite; }
+.player-start-spinner circle { fill: none; stroke: rgba(237,237,237,.5); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 132 44; }
+
+/* The pause screen (#445): text at the lower left of a paused picture. The shade is darkest under the
+   text and falls away slowly, so it reads as part of the picture and leaves faces clear. Only opacity and transform
+   change, and the whole element leaves the page when the title plays. */
+.player-pause { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .24s ease-out; }
+.player-pause[data-shown="true"] { opacity: 1; transition: opacity 1.1s ease-out; }
+.player-pause-shade {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  background: radial-gradient(ellipse 1820px 1260px at 0 1180px, rgba(0,0,0,.92) 0%, rgba(0,0,0,.87) 36%, rgba(0,0,0,.76) 50%, rgba(0,0,0,.56) 62%, rgba(0,0,0,.34) 73%, rgba(0,0,0,.16) 83%, rgba(0,0,0,.05) 92%, rgba(0,0,0,0) 100%);
+}
+/* A subtitle on screen would run through the text. It comes back with the controls. */
+.player-shell[data-pause-screen="true"] video.player::-webkit-media-text-track-container { opacity: 0; }
+/* After a few minutes the whole picture rests, for an OLED holding one still frame. */
+.player-pause-veil { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #000; opacity: 0; transition: opacity 4s ease-out; }
+.player-pause[data-rest="true"] .player-pause-veil { opacity: .62; }
+.player-pause-text { position: absolute; left: 96px; bottom: 76px; width: 720px; color: rgba(237,237,237,.62); transition: opacity 4s ease-out, transform 3s ease-in-out; }
+.player-pause[data-rest="true"] .player-pause-text { opacity: .6; }
+.player-pause-text h2 { margin: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: rgba(237,237,237,.82); font-size: 55.04px; line-height: 64px; font-weight: 700; letter-spacing: -.018em; }
+.player-pause-logo { display: block; max-width: 460px; max-height: 150px; object-fit: contain; object-position: left bottom; opacity: .82; }
+.player-pause-episode { margin-top: 18px; overflow: hidden; color: rgba(237,237,237,.78); font-size: 30.96px; line-height: 40px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.player-pause-facts { margin-top: 14px; font-size: 24.08px; line-height: 32px; font-weight: 500; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.player-pause-overview { margin: 18px 0 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; color: rgba(237,237,237,.7); font-size: 25.8px; line-height: 37px; }
+.player-pause-cast { margin-top: 18px; font-size: 24.08px; line-height: 32px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.player-pause-left { margin-top: 26px; color: rgba(237,237,237,.78); font-size: 25.8px; line-height: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
 .player-loading {
   position: absolute;
   inset: 0;
@@ -2022,6 +2075,22 @@ textarea:hover:not(:focus) {
 .player-hud-readonly { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 20px; padding: 0 20px; border-radius: 20px; }
 .player-hud-readonly span { color: rgba(237,237,237,.60); font-size: 24.08px; }
 .player-hud-readonly strong { max-width: 64%; overflow: hidden; font-size: 24.08px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* Info: the title's cast (#453). The title page's row at the player's sizes, which no setting scales. */
+.player-cast { margin-top: 36px; }
+.player-cast .player-hud-eyebrow { margin-bottom: 4px; }
+.player-cast-track.detail-cast-track { gap: 20px; margin: 0; padding: 14px 20px 6px; }
+.player-cast .detail-cast-card { width: 184px; color: inherit; outline: none; }
+.player-cast .detail-cast-photo { width: 124px; height: 124px; margin-bottom: 14px; background: rgba(255,255,255,.08); font-size: 44px; }
+.player-cast .detail-cast-card strong { font-size: 22.36px; line-height: 28px; font-weight: 600; }
+.player-cast .detail-cast-card small { margin-top: 2px; color: rgba(237,237,237,.60); font-size: 20.64px; line-height: 26px; }
+.player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #EDEDED; }
+.player-cast .detail-cast-card:focus small { color: rgba(237,237,237,.86); }
+
+/* Info: what the file had where Silo changed it, under the rows for what it sends (#447). */
+.player-hud-columns .player-delivered-from { margin: -8px 20px 14px; text-align: right; font-size: 22.36px; line-height: 28px; }
+/* Stats: why the title plays this way (#447). */
+.player-delivery-why { margin: 20px 20px 0; padding-top: 20px; border-top: 2px solid rgba(255,255,255,.08); }
+.player-hud-columns .player-delivery-why p { margin: 0 0 10px; color: rgba(237,237,237,.75); line-height: 32px; }
 
 .player-hud-note { margin: 16px 20px; color: rgba(237,237,237,.60); font-size: 24.08px; line-height: 30.96px; }
 .option-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 7px 0; padding: 15px 17px; border: 0; border-radius: 13px; color: white; background: rgba(255,255,255,.07); text-align: left; font: inherit; }
@@ -6437,3 +6506,63 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .pick-message .load-error-actions { margin-top: 40px; }
 .pick-message .load-error-actions .tv-button { min-height: 60px; margin: 0 18px 0 0; font-size: 1.5rem; }
 .pick-hint { margin: 32px 0 0; color: rgba(255,255,255,.72); font-size: 1.25rem; }
+/* The player over an HDR picture (#445), `.player-hdr` while HDR10, HLG or Dolby Vision is on screen.
+   The TV shows the page's white at HDR brightness, which glares in a dark room, so the pure whites of
+   the text, the focus fill and the progress line come down to #BDBDBD and the dimmer text to #A8A8A8.
+   Not lower: grey controls have been called unreadable in other apps, and every line keeps 4.5:1 over
+   the gradient even on a white picture. Focus is still a light fill with
+   dark text against dark buttons. Colours only: a filter or opacity over the video would cost a layer. */
+.player-hdr { color: #BDBDBD; }
+/* The Watch Party lobby is a page of its own over the player. */
+.player-hdr .party-over-player { color: var(--foreground); }
+.player-hdr .player-title-text,
+.player-hdr .scrub-clocks,
+.player-hdr .scrub-preview-time,
+.player-hdr .player-sleep-chip,
+.player-hdr .player-error,
+.player-hdr .player-failed-card,
+.player-hdr .player-outage,
+.player-hdr .party-player-notice,
+.player-hdr .party-quality-offer,
+.player-hdr .skip-feedback-chip,
+.player-hdr .hold-seek-chip,
+.player-hdr .buffering-pill,
+.player-hdr .buffering-notice,
+.player-hdr .player-next-up-line strong,
+.player-hdr .player-on-deck-card:focus strong,
+.player-hdr .option-row { color: #BDBDBD; }
+.player-hdr .player-eyebrow,
+.player-hdr .player-title-text small,
+.player-hdr .player-delivered,
+.player-hdr .scrub-clocks span:last-child,
+.player-hdr .skip-feedback-chip span,
+.player-hdr .hold-seek-chip span,
+.player-hdr .hold-seek-hint { color: #A8A8A8; }
+.player-hdr .scrub-fill { background: var(--server-accent, #BDBDBD); }
+.player-hdr .scrub-puck,
+.player-hdr .skip-feedback-track b,
+.player-hdr .hold-seek-track b,
+.player-hdr .auto-seek-chip { background: #BDBDBD; }
+.player-hdr .player-loading circle { stroke: #BDBDBD; }
+.player-hdr .player-next-up-count .arc { stroke: #BDBDBD; }
+.player-hdr .transport-button { background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 2px rgba(255,255,255,.2); color: #BDBDBD; }
+.player-hdr .transport-button:focus,
+.player-hdr .transport-button:focus:not(.labeled) { background: #BDBDBD; box-shadow: 0 10px 20px rgba(0,0,0,.38); color: #0B0B0C; }
+.player-hdr .option-row:focus,
+.player-hdr .player-next-up-toggle:focus { background: #BDBDBD; color: #0B0B0C; }
+.player-hdr .player-next-up .tv-button,
+.player-hdr .player-failed .tv-button { background: #BDBDBD; }
+.player-hdr .player-next-up .tv-button.secondary,
+.player-hdr .player-failed .tv-button.secondary { background: var(--secondary); color: #BDBDBD; }
+.player-hdr .option-row:focus,
+.player-hdr .player-next-up-toggle:focus,
+.player-hdr .player-next-up .tv-button:focus,
+.player-hdr .player-failed .tv-button:focus { box-shadow: 0 0 0 3px #0B0B0C, 0 0 0 6px #BDBDBD !important; }
+.player-hdr .option-row:focus small { color: rgba(11,11,12,.78); }
+.player-hdr .skip-pill-capsule { background: rgba(0,0,0,.78); color: #A8A8A8; }
+.player-hdr .skip-pill-capsule:focus { border-color: #BDBDBD; color: #D0D0D0; }
+.player-hdr .skip-pill-capsule:focus .skip-pill-fill { background: rgba(255,255,255,.24); }
+.player-hdr .buffering-pill-button.primary { color: #BDBDBD; }
+.player-hdr .buffering-pill-button:focus { border-color: #BDBDBD; background: #BDBDBD; color: #000; }
+.player-hdr .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #BDBDBD; }
+.player-hdr .player-on-deck-card:focus .player-on-deck-art { box-shadow: 0 0 0 3px #BDBDBD, 0 10px 24px rgba(0,0,0,.46); }

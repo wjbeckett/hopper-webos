@@ -2020,6 +2020,16 @@ type NativeDetailExtras = {
   extras?: Array<{ content_id: string; kind?: string; title?: string; duration_seconds?: number; file_id?: number; still_url?: string }>;
 };
 
+function castList(session: Session, cast: NativeDetailExtras["cast"]): DetailPerson[] {
+  return [...(cast ?? [])].sort((l, r) => (l.order ?? 0) - (r.order ?? 0)).map(member => ({ name: member.name, role: member.character, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined }));
+}
+
+/** A title and its cast, in one read. */
+export async function getTitleWithCast(session: Session, contentId: string, libraryId?: string): Promise<{ item: SiloItem; cast: DetailPerson[] }> {
+  const data = await requestV2<NativeItem & NativeDetailExtras>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
+  return { item: toItem(data), cast: castList(session, data.cast) };
+}
+
 export async function getDetailExtras(session: Session, contentId: string, libraryId?: string): Promise<DetailExtras> {
   const data = await requestV2<NativeDetailExtras>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
   const trailers: DetailTrailer[] = [];
@@ -2040,7 +2050,7 @@ export async function getDetailExtras(session: Session, contentId: string, libra
   return {
     playTarget: playTarget(data),
     tagline: data.tagline,
-    cast: [...(data.cast ?? [])].sort((l, r) => (l.order ?? 0) - (r.order ?? 0)).map(member => ({ name: member.name, role: member.character, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
+    cast: castList(session, data.cast),
     crew: (data.crew ?? []).map(member => ({ name: member.name, role: member.job, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
     studios: data.studios ?? [],
     networks: data.networks ?? [],

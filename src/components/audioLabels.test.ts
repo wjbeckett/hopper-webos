@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioChoiceLabel, audioTitle } from "./PlaybackOptions";
+import { audioChoiceLabel, audioTitle, audioTrackName } from "./PlaybackOptions";
 
 describe("audio track labels (#264)", () => {
   it("names the language, not the encoder's title", () => {
@@ -14,6 +14,12 @@ describe("audio track labels (#264)", () => {
   it("keeps a title that adds something", () => {
     expect(audioChoiceLabel({ language: "eng", title: "Director Commentary", codec: "aac", channels: 2 }, 1)).toBe("English · AAC · Stereo · Director Commentary");
     expect(audioChoiceLabel({ language: "eng", title: "English", codec: "aac", channels: 2 }, 0)).toBe("English · AAC · Stereo");
+  });
+
+  it("names a track without its format, for the player's Info (#447)", () => {
+    expect(audioTrackName({ language: "eng", title: "Director Commentary", codec: "aac" }, 1)).toBe("English · Director Commentary");
+    expect(audioTrackName({ language: "fre", title: "French", codec: "eac3" }, 0)).toBe("French");
+    expect(audioTrackName({}, 2)).toBe("Track 3");
   });
 
   it("falls back to a useful title, then the track number", () => {

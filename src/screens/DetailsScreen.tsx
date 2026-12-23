@@ -1,3 +1,4 @@
+import { useStartArt } from "../core/startArt";
 import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { bookParts } from "../core/audiobookParts";
@@ -288,6 +289,8 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const relatedTitle = detail.Type === "Movie" ? "Related Movies" : "Related";
   const hideEpisodeOverview = hidesEpisodeOverview(detail, spoilerPreferences);
   const hideEpisodeBackdrop = hidesEpisodeImage(detail, spoilerPreferences, detail.BackdropIsEpisodeStill);
+  // What this page shows, for the player to show while the title starts (#445).
+  useStartArt(detail.Id, audiobook || hideEpisodeBackdrop ? {} : { backdrop: detail.BackdropUrl ? backdropUrl(session, detail) : "", logo: logoFailed ? "" : logo, hash: detail.BackdropThumbhash });
 
   return (
     <main className={`details-shell${audiobook ? " audiobook-detail-shell" : ""}`}>

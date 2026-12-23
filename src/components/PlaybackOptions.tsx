@@ -112,6 +112,13 @@ export function audioChoiceLabel(track: AudioTrack, ordinal: number) {
   return [summary, qualifier, track.default ? "Default" : ""].filter(Boolean).join(" · ");
 }
 
+/** The track without its format, which the player's Info takes from the plan: "French", "English · Director Commentary". */
+export function audioTrackName(track: AudioTrack, ordinal: number) {
+  const name = audioTitle(track, ordinal);
+  const title = usefulAudioTitle(track);
+  return title && title !== name && !namesLanguage(title, track.language) ? `${name} · ${title}` : name;
+}
+
 function audioSummary(track: AudioTrack, ordinal: number) {
   const tokens = [languageName(track.language), audioCodecLabel(track.codec), audioLayout(track)];
   return tokens.filter(Boolean).join(" · ") || audioTitle(track, ordinal);

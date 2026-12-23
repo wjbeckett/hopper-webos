@@ -1,3 +1,4 @@
+import { useStartArt } from "../core/startArt";
 import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -500,6 +501,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const factsEpisode = focusedEpisode ?? (started ? target : undefined);
   const heroFacts = child ? childFacts(factsEpisode ?? show, seasonCount) : factsEpisode ? seriesEpisodeFacts(factsEpisode, titleRatings(show)) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
+  // What this page shows, for the player to show while an episode starts (#445).
+  useStartArt(show.Id, { backdrop: show.BackdropUrl ? heroBackdrop : "", logo: logoFailed ? "" : logo, hash: show.BackdropThumbhash });
 
   function selectMode(next: string) {
     if (next === mode) return;
