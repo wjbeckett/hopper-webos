@@ -124,3 +124,15 @@ describe("how fresh Home's rows must be", () => {
     expect(recentHomeRails(session("b"))).toBeUndefined();
   });
 });
+
+describe("a rewatch, which Silo marks watched but keeps a place in", () => {
+  const rows = show([3], ["s1e2"], ["s1e1", "s1e2"]);
+  it("stays on the episode Continue Watching resumes", () => {
+    expect(episodeOfCard(rows, card(1, 2, true))?.Id).toBe("s1e2");
+    expect(episodeOfTarget(rows, { id: "s1e2", season: 1 })?.Id).toBe("s1e2");
+    expect(offeredEpisode(rows, undefined, "s1e2")?.Id).toBe("s1e2");
+  });
+  it("moves on once no place is left", () => {
+    expect(episodeOfCard(rows, card(1, 1, true))?.Id).toBe("s1e3");
+  });
+});

@@ -1,5 +1,5 @@
 import type { HomeRail, SiloItem } from "../types";
-import { isInProgress, isWatched, resolveNextUp } from "./episodeNavigation";
+import { isInProgress, isWatched, resolveNextUp, resumePosition } from "./episodeNavigation";
 import { anchorOf } from "./episodeRange";
 import { isProgressRow } from "./homeDismissal";
 
@@ -27,6 +27,12 @@ export function homeCard(rails: HomeRail[] | undefined, seriesId: string): SiloI
 
 const rowOf = (rows: SiloItem[], id: string | undefined) => id ? rows.find(row => row.Id === id) ?? anchorOf(rows, id) : undefined;
 
+/**
+ * Watched through, with no place kept in it. A rewatch is marked watched and still has a place, which
+ * Continue Watching resumes, so it doesn't count.
+ */
+const finished = (row: SiloItem) => isWatched(row) && resumePosition(row) === 0;
+
 /** The first unwatched episode after this one. */
 const nextAfter = (rows: SiloItem[], row: SiloItem) => rows.slice(rows.indexOf(row) + 1).find(next => !isWatched(next));
 
@@ -37,14 +43,14 @@ const nextAfter = (rows: SiloItem[], row: SiloItem) => rows.slice(rows.indexOf(r
 export function episodeOfCard(rows: SiloItem[], card: SiloItem | undefined): SiloItem | undefined {
   const row = rowOf(rows, card?.Id);
   if (!row) return undefined;
-  if (isWatched(row)) return nextAfter(rows, row);
+  if (finished(row)) return nextAfter(rows, row);
   return !card?.ProgressUpdatedAt || isInProgress(row) ? row : undefined;
 }
 
 /** The detail's or a season's episode to play, only when it is one the viewer is part way through. */
 export function episodeOfTarget(rows: SiloItem[], target: SiloItem["PlayTarget"]): SiloItem | undefined {
   const row = rowOf(rows, target?.id);
-  return row && !isWatched(row) && isInProgress(row) ? row : undefined;
+  return row && isInProgress(row) ? row : undefined;
 }
 
 /**
@@ -54,7 +60,7 @@ export function episodeOfTarget(rows: SiloItem[], target: SiloItem["PlayTarget"]
  */
 export function offeredEpisode(rows: SiloItem[], season: SiloItem | undefined, lastId: string | undefined): SiloItem | undefined {
   const last = rowOf(rows, lastId);
-  if (last && !isWatched(last)) return last;
+  if (last && !finished(last)) return last;
   const next = last ? nextAfter(rows, last) : undefined;
   return next ?? episodeOfTarget(rows, season?.PlayTarget) ?? resolveNextUp(rows);
 }
