@@ -53,6 +53,7 @@ import { startArtFor } from "../core/startArt";
 import { pauseScreenAllowed, pauseScreenKeyActs } from "../core/pauseScreen";
 import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
+import { ChapterRow } from "../components/player/ChapterRow";
 import { ChapterPictures } from "../components/player/ChapterPictures";
 import { EpisodePictures } from "../components/player/EpisodePictures";
 import { FilmEnding, FilmEndingOffer } from "../components/player/FilmEnding";
@@ -69,7 +70,7 @@ import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
-import { chapterAt, chaptersHavePictures, chapterTitle } from "../core/chapters";
+import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../core/chapters";
 import { endsWithPage } from "../core/filmEnding";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
@@ -210,8 +211,8 @@ type PillKind = "intro" | "credits" | "recap";
 /** A skip offer for one marker range (`start`..`end`); each occurrence has its own `key` (#166). */
 type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: number | null; undo?: boolean; start: number; end: number };
 /** The player's menus, as tvOS has them (#301): Audio, Subtitles and Playback ("quality") open from
- * their buttons; Info opens on Down from the controls. */
-type PanelName = "audio" | "subtitles" | "quality" | "info";
+ * their buttons. Down from the controls opens the row of chapter pictures (#483), and Down again Info. */
+type PanelName = "audio" | "subtitles" | "quality" | "info" | "chapters";
 type UiSnapshot = { upNextOpen: boolean; upNextEnded: boolean; hud: boolean; panel: PanelName | null; hudTab: HudTab; audioAvailable: boolean; subtitlesAvailable: boolean; scrubPreview: number | null; autoSeekRate: number; cleanSeek: { rate: number; preview: number } | null; pill: Pill | null; position: number; duration: number; playing: boolean };
 
 /** A skip arrow: an open circle with its arrowhead at the top, turning clockwise for forward. */
@@ -2268,6 +2269,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-hud-row="detail-info"]')?.focus());
     }
     if (panel === "audio" && audioTrackCount < 2) closePanel();
+    if (panel === "chapters" && !chapterCount) closePanel();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playingFile?.file_id, chapterCount, audioTrackCount, panel, hudTab, hudPicker]);
 
@@ -2285,12 +2287,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function openPanel(name: PanelName) {
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
     const from = document.activeElement;
-    menuOrigin.current = from instanceof HTMLElement && transportRef.current?.contains(from) ? from : null;
+    // From the chapters on to Info, the way back is still the button the chapters were opened from.
+    if (ui.current.panel !== "chapters") menuOrigin.current = from instanceof HTMLElement && transportRef.current?.contains(from) ? from : null;
     setPanel(name);
-    const target: HudTab = name === "audio" ? "Audio" : name === "subtitles" ? "Subtitles" : name === "info" ? "Info" : "Video";
+    const target: HudTab = name === "audio" ? "Audio" : name === "subtitles" ? "Subtitles" : name === "info" ? "Info" : name === "chapters" ? "Chapters" : "Video";
     setHudTab(target);
     // The Audio menu opens on the track playing, as tvOS's does.
-    focusHudEntry(target, name === "audio" ? "[data-audio-current]" : undefined);
+    focusHudEntry(target, name === "audio" ? "[data-audio-current]" : name === "chapters" ? "[data-chapter-current]" : undefined);
   }
 
   /** From the Playback menu into one of its views (Chapters, Episodes, Info, Stats); Back returns to its row. */
@@ -2313,6 +2316,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }
 
   // For callbacks that outlive a render.
+  /** Whether the chapters have pictures, for the key handler. */
+  const chapterPicturesRef = useRef(false);
   const closePanelRef = useRef(closePanel);
   closePanelRef.current = closePanel;
   const playOnDeckRef = useRef(playOnDeck);
@@ -2852,6 +2857,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           event.preventDefault(); event.stopPropagation();
           return;
         }
+        // The chapters under the buttons (#483): Up goes back to them, Down on to Info. A held key stops at the row.
+        if (snapshot.panel === "chapters" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+          event.preventDefault(); event.stopPropagation();
+          if (event.repeat) return;
+          if (event.key === "ArrowUp") closePanel();
+          else openPanel(menuBelow("chapters", true));
+          return;
+        }
         // Along a row of pictures a held arrow keeps going, as in the app's other rows.
         if (event.key.startsWith("Arrow") && movePictureRows(event.key)) {
           event.preventDefault(); event.stopPropagation();
@@ -2963,8 +2976,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (onPill) { stopCleanSeek(); revealHud("transport"); }
         else if (snapshot.cleanSeek) stopCleanSeek();
         else if (snapshot.hud && onScrubber) focusTransport();
-        // Down from the buttons, or with the controls hidden, opens Info, as on tvOS (#301).
-        else if (!snapshot.hud || onTransportButton) openPanel("info");
+        // From the buttons, the chapter pictures (#483), else Info; with the controls hidden, Info, as on tvOS (#301).
+        else if (!snapshot.hud) openPanel(menuBelow("picture", chapterPicturesRef.current));
+        else if (onTransportButton) openPanel(menuBelow("buttons", chapterPicturesRef.current));
         else revealHud("transport");
         return;
       }
@@ -3220,6 +3234,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const subtitles = plan?.subtitle.inventory ?? [];
   const qualities = plan?.available_qualities ?? [];
   const chapters = playingFile?.chapters ?? [];
+  const chapterPictures = chaptersHavePictures(chapters, trickplay);
+  chapterPicturesRef.current = chapterPictures;
   const currentChapterIndex = chapterAt(chapters, position);
   const currentChapterTitle = currentChapterIndex >= 0 ? chapterTitle(chapters[currentChapterIndex], currentChapterIndex) : null;
   // The series whose episodes the Playback menu lists (#454). A Watch Party chooses together, in its lobby.
@@ -3235,6 +3251,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     playOnDeckRef.current({ ...episode, SeriesId: episode.SeriesId ?? item.SeriesId, SeriesName: episode.SeriesName ?? item.SeriesName });
   }, [item]);
   const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); closePanel(); };
+  /** Under the buttons and in the Playback menu, one at a time. */
+  const chapterStrip = <ChapterPictures session={session} chapters={chapters} current={currentChapterIndex} hideAhead={hideUnwatchedImages && item.Type === "Episode" && item.UserData?.Played !== true} previewAt={chapterPreview} previews={trickplay} previewVersion={sheetsVersion} clock={formatClock} onPick={pickChapter} />;
   // Brightness for the range on screen (#262); the TV's own caption style is drawn at full brightness.
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
@@ -3433,7 +3451,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
-    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`}>
+    <div className={`player-chrome ${hud && (started || startTouched || audioOnly) ? "visible" : ""}`} data-raised={panel === "chapters"}>
       <div className="player-scrim" />
       {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
       <div className="player-overlay-block">
@@ -3599,7 +3617,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     {aiDialog && aiStatus && aiStore.current ? <AiTranslateDialog store={aiStore.current.store} status={aiStatus} defaultTargetLanguage={aiDialog.language} onClose={closeAiTranslate}
       subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
-    {panel ? <section className="player-options" data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
+    <ChapterRow open={panel === "chapters"}>{chapterStrip}</ChapterRow>
+    {panel && panel !== "chapters" ? <section className="player-options" data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
       <div className="player-hud-card" data-hud-pane={hudTab} tabIndex={-1}>
         {hudTab === "Info" ? <><div className="player-hud-columns">
           <div><div className="player-hud-eyebrow">Title</div>
@@ -3665,8 +3684,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         {hudTab === "Episodes" && episodesSeriesId ? <><div className="player-hud-eyebrow over-pictures">{seriesLine || "Episodes"}</div>
           <EpisodePictures session={session} playing={item} seriesId={episodesSeriesId} hideImages={hideUnwatchedImages} onPick={pickEpisode} />
         </> : null}
-        {hudTab === "Chapters" ? chaptersHavePictures(chapters, trickplay) ? <><div className="player-hud-eyebrow over-pictures">Chapters</div>
-          <ChapterPictures session={session} chapters={chapters} current={currentChapterIndex} hideAhead={hideUnwatchedImages && item.Type === "Episode" && item.UserData?.Played !== true} previewAt={chapterPreview} previews={trickplay} previewVersion={sheetsVersion} clock={formatClock} onPick={pickChapter} />
+        {hudTab === "Chapters" ? chapterPictures ? <><div className="player-hud-eyebrow over-pictures">Chapters</div>
+          {chapterStrip}
         </> : <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" data-chapter-current={i === Math.max(0, currentChapterIndex) ? "" : undefined} className={`option-row${i === currentChapterIndex ? " selected" : ""}`} key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => pickChapter(chapter)}><span>{chapterTitle(chapter, i)}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}

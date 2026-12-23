@@ -13,6 +13,15 @@ export function chaptersHavePictures(chapters: Pick<Chapter, "thumbnail_url">[],
 }
 
 /**
+ * What Down opens (#483): from the buttons the row of chapter pictures, and from there Info. Without
+ * pictures there is no row, only the list under Playback, so Down goes straight to Info, as it does
+ * with the controls hidden.
+ */
+export function menuBelow(from: "buttons" | "chapters" | "picture", pictures: boolean): "chapters" | "info" {
+  return from === "buttons" && pictures ? "chapters" : "info";
+}
+
+/**
  * Whether a chapter's picture stays covered: with "Blur unwatched episode images" on, an unwatched
  * episode shows only the chapters it has reached. What is ahead is what the setting is there to hide.
  */

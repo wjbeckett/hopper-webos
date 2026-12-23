@@ -70,7 +70,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 
 **Playback**
 - Silo decides direct play, remux or transcode for each file, based on what the TV can play.
-- HLS playback with resume, seek previews (trickplay), chapters as a row of pictures, and skip intro, recap and credits. Recaps can be skipped automatically (Settings → Playback → Auto-skip recaps).
+- HLS playback with resume, seek previews (trickplay), chapters as a row of pictures (press Down from the player's buttons; Down again shows Info), and skip intro, recap and credits. Recaps can be skipped automatically (Settings → Playback → Auto-skip recaps).
 - Up Next with an auto-play countdown, "Still watching?" prompts and shuffle. Up Next can be turned off in Settings → Playback → Next episode, where the server supports it.
 - When a film ends: the next film in its box set, "How was it?" with your star rating, and up to three similar titles. Nothing plays by itself. Where the server marks the credits, the page is offered while they run, and they keep their full size.
 - Choose another episode without leaving the player: Playback → Episodes lists the seasons and their episodes, with pictures and what you've watched. Hidden pictures of unwatched episodes stay hidden there.

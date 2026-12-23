@@ -2151,6 +2151,21 @@ textarea:hover:not(:focus) {
 .player-picture-watched svg { width: 26px; height: 26px; }
 .player-picture-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 8px; background: rgba(0,0,0,.6); }
 .player-picture-progress b { display: block; height: 100%; background: var(--server-accent, #EDEDED); transform-origin: left; }
+/* The chapters under the buttons (#483): the controls move up as one with their shade, which goes on
+   below them, so no picture shows through on the way. */
+.player-scrim, .player-overlay-block { transition: transform 220ms ease-out; }
+.player-scrim::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 296px; background: rgba(0,0,0,.88); }
+.player-chrome[data-raised="true"] .player-overlay-block { transform: translate3d(0, -288px, 0); }
+/* The title gives way, as on tvOS, so the shade rises less than the buttons and the picture stays clear above them. */
+.player-chrome[data-raised="true"] .player-scrim { transform: translate3d(0, -184px, 0); }
+.player-eyebrow, .player-title-row { transition: opacity 160ms ease-out; }
+.player-chrome[data-raised="true"] .player-eyebrow, .player-chrome[data-raised="true"] .player-title-row { opacity: 0; }
+.player-chapter-row { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; height: 296px; animation: player-chapter-row-in 220ms ease-out both; }
+.player-chapter-row.is-leaving { pointer-events: none; animation: player-chapter-row-out 160ms ease-in both; }
+.player-chapter-row:focus { outline: none; }
+.player-chapter-row .player-picture-row { margin: 0; padding: 20px 96px 36px; }
+@keyframes player-chapter-row-in { from { opacity: 0; transform: translate3d(0, 32px, 0); } to { opacity: 1; transform: none; } }
+@keyframes player-chapter-row-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate3d(0, 32px, 0); } }
 /* The seasons over the episodes (#454): pills, the chosen one filled softly, focus in white like every row here. */
 .player-season-row { margin: -8px -44px 4px; padding: 8px 44px; }
 .player-season-row > .rail-strip { gap: 12px; }

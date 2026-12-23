@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chapterAt, chapterPictureHidden, chaptersHavePictures, chapterTitle } from "./chapters";
+import { chapterAt, chapterPictureHidden, chaptersHavePictures, chapterTitle, menuBelow } from "./chapters";
 
 const at = (start_seconds: number, extra: { thumbnail_url?: string } = {}) => ({ start_seconds, ...extra });
 const previews = { sheets: [{ index: 0, url: "s" }] };
@@ -21,6 +21,11 @@ describe("chapters", () => {
     expect(chaptersHavePictures([at(0)], { sheets: [] })).toBe(false);
     expect(chaptersHavePictures([at(0)], null)).toBe(false);
     expect(chaptersHavePictures([], previews)).toBe(false);
+  });
+
+  it("are the first thing under the buttons, with Info under them; without pictures Info is first (#483)", () => {
+    expect([menuBelow("buttons", true), menuBelow("chapters", true)]).toEqual(["chapters", "info"]);
+    expect([menuBelow("buttons", false), menuBelow("picture", true)]).toEqual(["info", "info"]);
   });
 
   it("covers what an unwatched episode has not reached, when its pictures are hidden", () => {
