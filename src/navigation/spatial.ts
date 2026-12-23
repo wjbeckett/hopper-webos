@@ -1,4 +1,5 @@
 import { gridColumns } from "./gridWindow";
+import { motionReduced, scrollBehavior } from "../core/reduceMotion";
 export type Direction = "left" | "right" | "up" | "down";
 
 const directionKeys: Record<string, Direction> = {
@@ -70,6 +71,15 @@ function pinRailItem(rail: HTMLElement, element: HTMLElement) {
   const original = railInlineStyles.get(rail)!;
   rail.style.scrollSnapType = "none";
   rail.style.scrollBehavior = "auto";
+  if (motionReduced()) {
+    // Reduce Motion: land at once, then give the row its own styles back.
+    rail.scrollLeft = target;
+    railAnimations.delete(rail);
+    rail.style.scrollSnapType = original.snap;
+    rail.style.scrollBehavior = original.behavior;
+    railInlineStyles.delete(rail);
+    return;
+  }
   const tick = (now: number) => {
     // The frame timestamp can predate `began` (the key was handled mid-frame); a negative
     // progress would overshoot backwards, so clamp both ends.
@@ -178,7 +188,7 @@ function slideScrollTop(container: HTMLElement, delta: number, jump = false) {
     return;
   }
   container.style.scrollBehavior = "auto";
-  if (running || keyHeld || jump) {
+  if (running || keyHeld || jump || motionReduced()) {
     // A press arrived mid-slide (key held or rapid presses): jump straight to the goal so the
     // selector never trails off screen. Single presses still get the eased slide.
     container.scrollTop = goal;
@@ -272,7 +282,7 @@ function focusElement(element: HTMLElement) {
         : elementRect.right > rowRect.right
           ? elementRect.right - rowRect.right + 12
           : 0;
-      if (leftDelta) horizontalContainer.scrollBy({ left: leftDelta, behavior: "smooth" });
+      if (leftDelta) horizontalContainer.scrollBy({ left: leftDelta, behavior: scrollBehavior() });
     }
     return;
   }
@@ -297,7 +307,7 @@ function focusElement(element: HTMLElement) {
       scrollContainer.scrollBy({
         top: topDelta,
         left: leftDelta,
-        behavior: "smooth"
+        behavior: scrollBehavior()
       });
     }
     return;
@@ -316,8 +326,8 @@ function focusElement(element: HTMLElement) {
         verticalSlides.delete(scroller);
       }
     }
-    page?.scrollTo({ top: 0, behavior: "smooth" });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    page?.scrollTo({ top: 0, behavior: scrollBehavior() });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
     return;
   }
   const rail = element.closest<HTMLElement>(RAIL_SELECTOR);
@@ -340,8 +350,8 @@ function focusElement(element: HTMLElement) {
     return;
   }
   if (element.closest(".tv-nav")) {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    document.querySelector<HTMLElement>(".library-results")?.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
+    document.querySelector<HTMLElement>(".library-results")?.scrollTo({ top: 0, behavior: scrollBehavior() });
     return;
   }
   if (element.closest(".library-screen, .home-rails")) return;
@@ -355,7 +365,7 @@ function focusElement(element: HTMLElement) {
     keepInViewVertically(element, Boolean(element.closest(".person-screen")));
     return;
   }
-  element.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  element.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "nearest" });
 }
 
 function focusables(selector: string) {

@@ -90,6 +90,7 @@ const SettingsScreen = lazyScreen(() => import("./screens/SettingsScreen"), "Set
 const WatchPartyScreen = lazyScreen(() => import("./screens/WatchPartyScreen"), "WatchPartyScreen");
 import type { PartyWatch } from "./screens/WatchPartyScreen";
 import type { PartyPlayback } from "./screens/playerWatchParty";
+import { applyTextAppearance } from "./core/textAppearance";
 const PickForUsScreen = lazyScreen(() => import("./screens/PickForUsScreen"), "PickForUsScreen");
 const LibraryScreen = lazyScreen(() => import("./screens/LibraryScreen"), "LibraryScreen");
 const SectionBrowseScreen = lazyScreen(() => import("./screens/SectionBrowseScreen"), "SectionBrowseScreen");
@@ -636,9 +637,7 @@ export default function App() {
     getProfileAppearance(session).then(appearance => {
       if (!alive) return;
       const root = document.documentElement;
-      root.dataset.textScale = appearance.textScale;
-      root.dataset.textWeight = appearance.textWeight;
-      root.dataset.highContrast = appearance.highContrast ? "true" : "false";
+      applyTextAppearance(appearance);
       root.dataset.posterSize = appearance.posterSize;
     }).catch(error => console.warn("[Hopper] profile appearance", error));
     return () => { alive = false; };

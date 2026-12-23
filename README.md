@@ -97,7 +97,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Every screen works with arrows, OK and Back on the LG remote, and the remote's media keys control playback. While a video plays, Back hides the player's controls first, then leaves.
 - The Magic Remote pointer works too: point at a control to select it, use the arrows at the ends of a row to see more of it, scroll with the wheel, click the timeline to seek, and click the picture (or an album or book cover) to play or pause.
 - Press Home during a video and Hopper stops it with its position saved; when you come back you're on its page, ready to resume.
-- Text sized to be read from the sofa: at least 20 px at the default size, as LG recommends, with larger descriptions. A larger text size chosen in the profile's appearance settings on the server is followed.
+- Text sized to be read from the sofa: at least 20 px at the default size, as LG recommends, with larger descriptions. Settings → Appearance → Accessibility has Text Size, Bold Text and High Contrast, which starts from the profile's own settings and changes this TV only, and Reduce Motion. High Contrast also rings whatever is selected. Reduce Motion stops slides and fades; the startup animation still plays, and loading spinners still turn.
 - An animated startup splash, and performance tuning for older webOS TVs.
 - The time of day in the top bar, beside your profile.
 - A screensaver when the TV sits idle: artwork from your library, with each title's name revealed a few seconds later, so you can guess it first. Settings → General → Screensaver sets the delay or turns it off.

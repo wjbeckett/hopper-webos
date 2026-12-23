@@ -47,6 +47,8 @@ import { audiobooksShown, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
 import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
+import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
+import { applyTextAppearance } from "../core/textAppearance";
 
 /** Hopper's own policy (docs/privacy.md, published with GitHub Pages). It links to Silo's for the server. */
 const PRIVACY_POLICY_URL = "https://wjbeckett.github.io/hopper-webos/privacy/";
@@ -133,6 +135,8 @@ function mirrorForPlayer(entries: Iterable<[string, unknown]>) {
 }
 
 const USE_PROFILE = "use_profile_setting";
+/** Text size, bold text and high contrast (#458): the profile's, or this TV's own once changed here. */
+const TEXT_APPEARANCE_KEYS = ["ui.text_scale", "ui.text_weight", "ui.high_contrast"];
 /**
  * Keys newer servers added. An older server refuses a read that names a key it doesn't know (422),
  * which would fail every setting in that read, so each is read on its own once the contract has it.
@@ -145,7 +149,8 @@ const RESOLUTION_OPTIONS: Array<{ label: string; value: string }> = [
 const profileLayeredKeys = [
   "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language",
   "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.next_up_enabled", "playback.intro_skip_mode",
-  "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "ui.theme_music_enabled", "ui.theme_music_loop"
+  "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "ui.theme_music_enabled", "ui.theme_music_loop",
+  ...TEXT_APPEARANCE_KEYS
 ];
 /**
  * What Reset playback for this device clears (Android's `PlaybackResetDeviceSettings`, #334): playback
@@ -480,6 +485,7 @@ export function SettingsScreen({
   const [brightness, setBrightness] = useState<{ value: SubtitleBrightness; deviceOnly: boolean } | null>(null);
   const [brightnessRange, setBrightnessRange] = useState<SubtitleRange>("sdr");
   const [posterSize, setPosterSize] = useState("standard");
+  const [reduceMotion, setReduceMotionState] = useState(reduceMotionStored);
   const [sources, setSources] = useState<Map<string, string>>(new Map());
   const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
@@ -501,7 +507,7 @@ export function SettingsScreen({
   const railRef = useRef<HTMLDivElement | null>(null);
   const activeServer = serverRegistry.active();
 
-  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
+  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", ...TEXT_APPEARANCE_KEYS, "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
     // Shown under Playback by hand (not from a contract group), so they must be loaded here too,
     // or both rows start as Off and a press can only ever turn them on.
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
@@ -1273,6 +1279,39 @@ export function SettingsScreen({
     setThemeMusicPreferences(values.get("ui.theme_music_enabled") === true, values.get("ui.theme_music_loop") === true);
   }, [contract, values]);
 
+  // Changes apply at once: the page follows the rows, and a refused write puts the old value back.
+  useEffect(() => {
+    if (!contract) return;
+    const value = (key: string) => values.has(key) && values.get(key) != null ? values.get(key) : undefined;
+    const scale = value("ui.text_scale");
+    const weight = value("ui.text_weight");
+    const contrast = value("ui.high_contrast");
+    applyTextAppearance({
+      textScale: typeof scale === "string" ? scale : undefined,
+      textWeight: typeof weight === "string" ? weight : undefined,
+      highContrast: contrast === undefined ? undefined : contrast === true || contrast === "true"
+    });
+  }, [contract, values]);
+
+  /** Text size, bold text and high contrast are the profile's settings, overridden here for this TV; Reduce Motion is this TV's alone (#458). */
+  function renderAccessibility() {
+    const scale = definitions.get("ui.text_scale");
+    const weight = definitions.get("ui.text_weight");
+    const contrast = definitions.get("ui.high_contrast");
+    const contrastOn = values.get("ui.high_contrast") === true || values.get("ui.high_contrast") === "true";
+    const bold = values.get("ui.text_weight") === "strong";
+    return (
+      <section className="settings-group">
+        <h3>Accessibility</h3>
+        {scale && contract ? segmentedRow("ui.text_scale", "Text Size", choicesFor(scale, contract, values.get(scale.key)).map(choice => ({ label: choice.label, value: String(choice.value) })), String(values.get(scale.key) ?? "default"), value => void savePlaybackSetting(scale, value)) : null}
+        {weight ? toggleRow("ui.text_weight", "Bold Text", bold, () => void savePlaybackSetting(weight, bold ? "default" : "strong")) : null}
+        {contrast ? toggleRow("ui.high_contrast", "High Contrast", contrastOn, () => void savePlaybackSetting(contrast, !contrastOn)) : null}
+        {useProfileRow("use-profile-text", scale ? "ui.text_scale" : "ui.text_weight", TEXT_APPEARANCE_KEYS)}
+        {toggleRow("reduce-motion", "Reduce Motion", reduceMotion, () => { setReduceMotion(!reduceMotion); setReduceMotionState(!reduceMotion); })}
+      </section>
+    );
+  }
+
   async function writeTitleArt(show: boolean, all: boolean, previousAll: boolean) {
     const key = "ui.title_art";
     const previous = values.get(key);
@@ -1638,6 +1677,11 @@ export function SettingsScreen({
       case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
       case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
       case "home-sections": return "Choose which rows Home and each library's Recommended page show, and their order.";
+      case "ui.text_scale":
+      case "ui.text_weight":
+      case "ui.high_contrast": return isDeviceOverridden(key) ? "Saved for this TV only." : "Your profile's setting. A change here applies to this TV only.";
+      case "use-profile-text": return "Goes back to your profile's text size, bold text and high contrast.";
+      case "reduce-motion": return "Rows, menus and pictures change at once instead of sliding or fading. Kept on this TV.";
       case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV; Server Colour is your admin's choice.";
       case "poster-size":
       case "poster-device-only": return "Poster size syncs with other TVs on this profile unless Only This Device is on.";
@@ -1711,7 +1755,7 @@ export function SettingsScreen({
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderScreensaver()}</>;
   } else if (category === "appearance") {
-    pane = <>{renderHomeSections()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
+    pane = <>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
     pane = renderPlaybackPane();
   }

@@ -264,7 +264,7 @@ textarea:hover:not(:focus) {
   border: 2px solid rgba(255,255,255,.14);
   color: #EDEDED;
   font-size: 1.5rem;
-  line-height: 32px;
+  line-height: 2rem;
   pointer-events: none;
 }
 
@@ -2583,7 +2583,9 @@ textarea:hover:not(:focus) {
 .home-featured-title {
   margin: 0;
   max-width: 100%;
-  font-size: clamp(2.6rem, 5vw, 5rem);
+  /* Capped in px, not rem: this title is huge already, and at the larger text sizes it pushed the
+     overview out of the hero (#458). */
+  font-size: clamp(2.6rem, 5vw, 80px);
   font-weight: calc(850 + var(--font-weight-boost));
   letter-spacing: -.045em;
   line-height: 1;
@@ -5125,7 +5127,7 @@ body {
   margin: 0 0 10px;
   padding-left: 24px;
   font-size: 3rem;
-  line-height: 58px;
+  line-height: 3.625rem;
   font-weight: calc(700 + var(--font-weight-boost));
 }
 
@@ -5155,9 +5157,9 @@ body {
 .settings-category-text,
 .settings-account-text { display: grid; flex: 1; min-width: 0; gap: 0; }
 .settings-category-text span,
-.settings-account-name { font-size: 1.875rem; line-height: 36px; font-weight: calc(500 + var(--font-weight-boost)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-account-name { font-size: 1.875rem; line-height: 2.25rem; font-weight: calc(500 + var(--font-weight-boost)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-category small,
-.settings-account small { font-size: 1.75rem; line-height: 34px; color: inherit; opacity: .62; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-account small { font-size: 1.75rem; line-height: 2.125rem; color: inherit; opacity: .62; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .settings-avatar { flex: none; overflow: hidden; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #3A3A3C; font-size: 1.75rem; font-weight: calc(700 + var(--font-weight-boost)); }
 .settings-category[aria-current="true"] { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.09); }
 .settings-account:focus,
@@ -5165,7 +5167,7 @@ body {
 .settings-signout { height: 80px; margin-top: auto; color: #FF453A; }
 .settings-signout .settings-category-text span { font-size: 1.75rem; }
 .settings-signout:focus { color: #B00020; }
-.settings-version { padding: 8px 0 0 24px; font-size: 1.75rem; line-height: 36px; opacity: .7; }
+.settings-version { padding: 8px 0 0 24px; font-size: 1.75rem; line-height: 2.25rem; opacity: .7; }
 .settings-rail .settings-version { color: rgba(255,255,255,.7); }
 
 /* #334: the pane scrolls above Android TV's caption bar, which reserves two lines. */
@@ -5176,7 +5178,7 @@ body {
 .subtitle-preview-dock { flex: none; width: 400px; align-self: flex-start; margin: 52px 0 0 24px; padding: 18px; border-radius: 18px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.068); box-shadow: inset 0 1px 0 rgba(255,255,255,.09); }
 .subtitle-preview-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .subtitle-preview-chips { display: flex; }
-.subtitle-preview-chips > span { margin-right: 6px; padding: 0 10px; border-radius: 9px; background: rgba(255,255,255,.08); font-size: 1.25rem; line-height: 32px; color: rgba(255,255,255,.62); }
+.subtitle-preview-chips > span { margin-right: 6px; padding: 0 10px; border-radius: 9px; background: rgba(255,255,255,.08); font-size: 1.25rem; line-height: 2rem; color: rgba(255,255,255,.62); }
 .subtitle-preview-chips > span.is-selected { background: rgba(255,255,255,.18); color: #F4F4F7; font-weight: calc(600 + var(--font-weight-boost)); }
 .subtitle-preview-head strong { font-size: 1.25rem; color: rgba(255,255,255,.62); font-weight: calc(600 + var(--font-weight-boost)); }
 .subtitle-preview-frame { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 198px; padding: 12px 12px 14px; border-radius: 14px; background: linear-gradient(135deg, #3E4452, #14161D 55%, #0A0B0F); text-align: center; }
@@ -5184,14 +5186,14 @@ body {
 .subtitle-preview-frame.is-lower-third { padding-bottom: 44px; }
 .subtitle-preview-frame > span { padding: 2px 8px; border-radius: 4px; line-height: 1.3; }
 .settings-pane-body::-webkit-scrollbar { display: none; }
-.settings-caption-bar { flex: none; max-width: 1080px; min-height: 89px; /* two 36px lines, the padding and the border */ margin: 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.09); font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }
+.settings-caption-bar { flex: none; max-width: 1080px; min-height: calc(4.5rem + 17px); /* two lines, the padding and the border */ margin: 0; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.09); font-size: 1.75rem; line-height: 2.25rem; color: rgba(255,255,255,.62); }
 .settings-pane-header { display: flex; align-items: center; gap: 24px; margin-bottom: 28px; }
-.settings-pane-header h2 { margin: 0; font-size: 2.625rem; line-height: 50px; font-weight: calc(700 + var(--font-weight-boost)); }
-.settings-pane-header p { margin: 4px 0 0; font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.62); }
+.settings-pane-header h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; font-weight: calc(700 + var(--font-weight-boost)); }
+.settings-pane-header p { margin: 4px 0 0; font-size: 1.75rem; line-height: 2.25rem; color: rgba(255,255,255,.62); }
 .settings-pane-tile { display: grid; place-items: center; flex: none; width: 72px; height: 72px; border: 1px solid rgba(255,255,255,.09); border-radius: 18px; background: rgba(255,255,255,.045); }
 .settings-pane-tile .settings-glyph { width: 36px; height: 36px; }
 .settings-group { display: grid; gap: 8px; max-width: 1080px; margin-bottom: 28px; }
-.settings-group h3 { margin: 16px 0 4px; padding-left: 24px; font-size: 1.75rem; line-height: 36px; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
+.settings-group h3 { margin: 16px 0 4px; padding-left: 24px; font-size: 1.75rem; line-height: 2.25rem; font-weight: calc(600 + var(--font-weight-boost)); letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
 
 .settings-pane .option-row,
 .settings-picker .option-row {
@@ -5207,7 +5209,7 @@ body {
   color: #F4F4F7;
   background: rgba(255,255,255,.036);
   font-size: 1.875rem;
-  line-height: 38px;
+  line-height: 2.375rem;
   text-align: left;
 }
 .settings-pane .option-row > span:first-child,
@@ -5231,12 +5233,12 @@ body {
 .settings-switch.is-on::after { left: 40px; }
 .option-row:focus .settings-switch:not(.is-on) { background: rgba(6,6,8,.24); }
 /* #334: Android TV's Custom badge, on a row whose setting this TV overrides. */
-.settings-custom { display: inline-block; margin-left: 16px; padding: 0 12px; border-radius: 10px; background: rgba(255,255,255,.1); font-style: normal; font-size: 1.25rem; line-height: 32px; vertical-align: middle; color: rgba(255,255,255,.62); font-weight: calc(500 + var(--font-weight-boost)); }
+.settings-custom { display: inline-block; margin-left: 16px; padding: 0 12px; border-radius: 10px; background: rgba(255,255,255,.1); font-style: normal; font-size: 1.25rem; line-height: 2rem; vertical-align: middle; color: rgba(255,255,255,.62); font-weight: calc(500 + var(--font-weight-boost)); }
 .option-row:focus .settings-custom { background: rgba(6,6,8,.12); color: #060608; }
 /* #334: Android TV's inline pills (TvSettingsSegmentedRow). The selected pill is light on a resting row and dark on the focused one. */
 .settings-segmented::after { display: none; }
 .settings-segments { display: flex; flex: none; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.08); }
-.settings-segments > span { margin-left: 4px; padding: 4px 16px; border-radius: 10px; font-size: 1.5rem; line-height: 32px; white-space: nowrap; color: rgba(255,255,255,.62); font-weight: calc(500 + var(--font-weight-boost)); }
+.settings-segments > span { margin-left: 4px; padding: 4px 16px; border-radius: 10px; font-size: 1.5rem; line-height: 2rem; white-space: nowrap; color: rgba(255,255,255,.62); font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-segments > span:first-child { margin-left: 0; }
 .settings-segments > span.is-selected { background: rgba(255,255,255,.18); color: #F4F4F7; font-weight: calc(600 + var(--font-weight-boost)); }
 .option-row:focus .settings-segments { background: rgba(6,6,8,.09); }
@@ -5257,9 +5259,9 @@ body {
 .settings-split .details-more { background: #1C1C1E; border: 1px solid rgba(255,255,255,.08); border-radius: 30px; padding: 0; overflow: hidden; }
 .settings-picker { width: 760px; max-width: 80vw; max-height: 920px; display: flex; flex-direction: column; }
 .settings-picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 32px 28px 24px 36px; border-bottom: 1px solid rgba(255,255,255,.08); }
-.settings-picker-head h2 { margin: 0; font-size: 2.625rem; line-height: 50px; font-weight: calc(700 + var(--font-weight-boost)); }
-.settings-picker-head small { font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.6); }
-.settings-picker-hint { display: inline-flex; align-items: center; gap: 8px; padding: 8px 18px; border-radius: 999px; background: rgba(255,255,255,.055); font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.6); white-space: nowrap; }
+.settings-picker-head h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; font-weight: calc(700 + var(--font-weight-boost)); }
+.settings-picker-head small { font-size: 1.75rem; line-height: 2.25rem; color: rgba(255,255,255,.6); }
+.settings-picker-hint { display: inline-flex; align-items: center; gap: 8px; padding: 8px 18px; border-radius: 999px; background: rgba(255,255,255,.055); font-size: 1.75rem; line-height: 2.25rem; color: rgba(255,255,255,.6); white-space: nowrap; }
 .settings-picker-list { display: grid; gap: 8px; padding: 20px 24px; max-height: 720px; overflow-y: auto; scrollbar-width: none; }
 .settings-picker-list::-webkit-scrollbar { display: none; }
 .settings-picker .option-row.is-selected { background: rgba(255,255,255,.14); font-weight: calc(600 + var(--font-weight-boost)); }
@@ -5269,24 +5271,24 @@ body {
 .settings-swatch { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
 .settings-swatch.is-empty { background: transparent; }
 .settings-picker .option-row:focus .settings-swatch { border-color: rgba(0,0,0,.4); }
-.settings-picker-detail { display: block; font-size: 1.75rem; line-height: 34px; opacity: .72; font-weight: calc(400 + var(--font-weight-boost)); }
+.settings-picker-detail { display: block; font-size: 1.75rem; line-height: 2.125rem; opacity: .72; font-weight: calc(400 + var(--font-weight-boost)); }
 .settings-confirm { width: 760px; max-width: 80vw; padding: 36px !important; display: grid; gap: 16px; }
-.settings-confirm h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
-.settings-confirm p { margin: 0 0 12px; font-size: 1.75rem; line-height: 38px; color: rgba(255,255,255,.7); }
+.settings-confirm h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; }
+.settings-confirm p { margin: 0 0 12px; font-size: 1.75rem; line-height: 2.375rem; color: rgba(255,255,255,.7); }
 .settings-confirm-actions { display: flex; gap: 16px; }
 /* #334: Android TV's Acknowledgements dialog, in two columns so it shows whole and Done is its one focus stop. */
 .settings-acknowledgements { width: 1320px; max-width: 90vw; padding: 36px !important; display: grid; gap: 20px; }
-.settings-acknowledgements h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
+.settings-acknowledgements h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; }
 .settings-acknowledgements-actions { display: flex; gap: 16px; }
 .settings-acknowledgements-body h3 { margin: 12px 0 8px; font-size: 1.25rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.62); }
 .settings-credits { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
 .settings-credit { margin-bottom: 16px; }
-.settings-credit strong { display: block; font-size: 1.5rem; line-height: 32px; }
-.settings-acknowledgements-body p { margin: 0; font-size: 1.25rem; line-height: 30px; color: rgba(255,255,255,.72); }
+.settings-credit strong { display: block; font-size: 1.5rem; line-height: 2rem; }
+.settings-acknowledgements-body p { margin: 0; font-size: 1.25rem; line-height: 1.875rem; color: rgba(255,255,255,.72); }
 .settings-acknowledgements-body p.settings-credit-notice { margin-top: 4px; color: rgba(255,255,255,.5); }
 .settings-privacy-dialog { width: 760px; max-width: 80vw; padding: 36px !important; display: grid; justify-items: center; gap: 16px; text-align: center; }
-.settings-privacy-dialog h2 { margin: 0; font-size: 2.625rem; line-height: 50px; }
-.settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 36px; color: rgba(255,255,255,.7); }
+.settings-privacy-dialog h2 { margin: 0; font-size: 2.625rem; line-height: 3.125rem; }
+.settings-privacy-dialog p { margin: 0; max-width: 620px; font-size: 1.625rem; line-height: 2.25rem; color: rgba(255,255,255,.7); }
 .settings-privacy-dialog strong { font-size: 1.5rem; font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-privacy-qr { width: 320px; height: 320px; background: white; padding: 10px; border-radius: 8px; }
 .settings-privacy-qr.is-large { width: 560px; height: 560px; }
@@ -5324,7 +5326,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 
 .home-sections-editor { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; background: #000; overflow: hidden; }
 .home-sections-column { display: flex; flex-direction: column; gap: 24px; width: 1120px; max-width: 100%; height: 100%; padding: 36px 72px; box-sizing: border-box; }
-.home-sections-column h1 { margin: 0; font-size: 2.75rem; line-height: 52px; font-weight: calc(600 + var(--font-weight-boost)); color: #fff; }
+.home-sections-column h1 { margin: 0; font-size: 2.75rem; line-height: 3.25rem; font-weight: calc(600 + var(--font-weight-boost)); color: #fff; }
 /* The pages down the left (#396): Home, then each library's Recommended page. */
 .home-sections-pages { display: flex; flex-direction: column; gap: 12px; flex: 0 0 420px; margin-top: 164px; padding: 6px 8px 24px; overflow-y: auto; }
 .home-sections-pages + .home-sections-column { padding-right: 0; padding-left: 40px; }
@@ -5332,12 +5334,12 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .home-sections-page span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home-sections-page[aria-pressed="true"]:not(:focus) { background: rgba(255,255,255,.18); }
 .home-sections-list::-webkit-scrollbar, .home-sections-pages::-webkit-scrollbar { display: none; }
-.home-sections-eyebrow { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 1.75rem; line-height: 34px; letter-spacing: 3px; font-weight: calc(600 + var(--font-weight-boost)); color: rgba(255,255,255,.6); }
+.home-sections-eyebrow { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 1.75rem; line-height: 2.125rem; letter-spacing: 3px; font-weight: calc(600 + var(--font-weight-boost)); color: rgba(255,255,255,.6); }
 .home-sections-card { display: flex; align-items: center; gap: 14px; padding: 12px 24px; border-radius: 14px; background: rgba(255,255,255,.07); border: 2px solid rgba(255,255,255,.09); }
 .home-sections-head { padding: 16px 24px; }
 .home-sections-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.home-sections-text strong { font-size: 1.875rem; line-height: 36px; font-weight: calc(500 + var(--font-weight-boost)); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.home-sections-text small { font-size: 1.75rem; line-height: 34px; color: rgba(255,255,255,.6); }
+.home-sections-text strong { font-size: 1.875rem; line-height: 2.25rem; font-weight: calc(500 + var(--font-weight-boost)); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-sections-text small { font-size: 1.75rem; line-height: 2.125rem; color: rgba(255,255,255,.6); }
 .home-sections-button { display: inline-flex; align-items: center; justify-content: center; height: 76px; min-width: 136px; padding: 0 24px; border-radius: 12px; border: 2px solid rgba(255,255,255,.1); background: rgba(255,255,255,.09); color: #fff; font-size: 1.75rem; font-weight: calc(600 + var(--font-weight-boost)); font-family: inherit; }
 .home-sections-button.compact { width: 76px; min-width: 76px; padding: 0; }
 .home-sections-button:focus { background: #EDEDED; color: #000; border-color: transparent; transform: scale(1.04); outline: none; }
@@ -5346,9 +5348,9 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .home-sections-list { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px; }
 .home-sections-row { padding: 12px 24px; flex-shrink: 0; }
 .home-sections-message { margin: 0; height: 200px; display: flex; align-items: center; justify-content: center; font-size: 1.75rem; color: rgba(255,255,255,.6); }
-.home-sections-footer { margin: 0; font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.6); }
+.home-sections-footer { margin: 0; font-size: 1.75rem; line-height: 2.25rem; color: rgba(255,255,255,.6); }
 
-.settings-footer { margin: 4px 0 0; padding: 0 24px; font-size: 1.75rem; line-height: 36px; color: rgba(255,255,255,.6); }
+.settings-footer { margin: 4px 0 0; padding: 0 24px; font-size: 1.75rem; line-height: 2.25rem; color: rgba(255,255,255,.6); }
 
 .settings-row.is-dim { opacity: 0.45; }
 
@@ -5389,7 +5391,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .audiobook-detail-copy h1 { max-width: 100%; margin: 0; font-size: 3.4375rem; line-height: 1.12; letter-spacing: -.025em; }
 .audiobook-detail-metadata { color: rgba(255,255,255,.72); font-size: 2.15rem; line-height: 1.35; }
 .audiobook-detail-publisher { color: rgba(255,255,255,.58); font-size: 1.935rem; line-height: 1.35; }
-.audiobook-detail-overview { max-width: 1040px; margin: 0; color: rgba(255,255,255,.76); font-size: 1.935rem; line-height: 42px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.audiobook-detail-overview { max-width: 1040px; margin: 0; color: rgba(255,255,255,.76); font-size: 1.935rem; line-height: 2.625rem; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .audiobook-detail-copy .details-actions { padding-top: 16px; gap: 24px; }
 @media (max-width: 1100px) { .audiobook-detail-content { gap: 32px; padding: 48px; } .audiobook-detail-poster { width: 260px; height: 260px; flex-basis: 260px; } .audiobook-detail-copy { width: auto; flex: 1; } }
 
@@ -6635,3 +6637,45 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .player-hdr .buffering-pill-button:focus { border-color: #BDBDBD; background: #BDBDBD; color: #000; }
 .player-hdr .player-cast .detail-cast-card:focus .detail-cast-photo { box-shadow: 0 0 0 4px #BDBDBD; }
 .player-hdr .player-on-deck-card:focus .player-on-deck-art { box-shadow: 0 0 0 3px #BDBDBD, 0 10px 24px rgba(0,0,0,.46); }
+
+/* High contrast (#458): a white ring inside a black one on whatever holds focus, so the selection does not
+   rest on a change of shade. A card wears it on its picture. box-shadow follows rounded corners on webOS 22,
+   where outline does not. */
+html[data-high-contrast="true"] :focus:not(.media-card):not(.episode-tile):not(.detail-cast-card):not(.detail-trailer-card):not(.collection-card):not(.request-card):not(.player-on-deck-card):not(.player-picture-card):not(.party-suggestion):not(.party-seat):not(.player-scrubber):not(.search-input),
+html[data-high-contrast="true"] .media-card:focus .media-card-art,
+html[data-high-contrast="true"] .episode-tile:focus .episode-tile-art,
+html[data-high-contrast="true"] .detail-cast-card:focus .detail-cast-photo,
+html[data-high-contrast="true"] .detail-trailer-card:focus .detail-trailer-art,
+html[data-high-contrast="true"] .collection-card:focus .collection-card-art,
+html[data-high-contrast="true"] .request-card:focus .request-card-art,
+html[data-high-contrast="true"] .player-on-deck-card:focus .player-on-deck-art,
+html[data-high-contrast="true"] .player-picture-card:focus .player-picture,
+html[data-high-contrast="true"] .party-suggestion:focus .party-suggestion-poster,
+html[data-high-contrast="true"] .party-seat:focus .party-avatar,
+html[data-high-contrast="true"] .player-scrubber:focus .scrub-puck,
+html[data-high-contrast="true"] .search-field:focus-within { box-shadow: 0 0 0 2px #000, 0 0 0 6px #fff !important; }
+html[data-high-contrast="true"] .player-hdr :focus:not(.player-on-deck-card):not(.player-picture-card):not(.detail-cast-card):not(.player-scrubber),
+html[data-high-contrast="true"] .player-hdr .player-on-deck-card:focus .player-on-deck-art,
+html[data-high-contrast="true"] .player-hdr .player-picture-card:focus .player-picture,
+html[data-high-contrast="true"] .player-hdr .detail-cast-card:focus .detail-cast-photo,
+html[data-high-contrast="true"] .player-hdr .player-scrubber:focus .scrub-puck { box-shadow: 0 0 0 2px #000, 0 0 0 6px #BDBDBD !important; }
+
+/* Reduce Motion (#458), this TV's own switch: every transition and animation ends at once, in the app and
+   in what it adds to the page beside it. The startup splash is left as it is. Nothing waits for a
+   transition to end, so this changes no behaviour. */
+html[data-reduce-motion="true"],
+html[data-reduce-motion="true"] body > :not(#boot-splash),
+html[data-reduce-motion="true"] body > :not(#boot-splash)::before,
+html[data-reduce-motion="true"] body > :not(#boot-splash)::after,
+html[data-reduce-motion="true"] body > :not(#boot-splash) *,
+html[data-reduce-motion="true"] body > :not(#boot-splash) *::before,
+html[data-reduce-motion="true"] body > :not(#boot-splash) *::after {
+  scroll-behavior: auto !important;
+  transition-duration: .01ms !important;
+  animation-duration: .01ms !important;
+}
+/* A spinner says Hopper is busy, so it keeps turning. */
+html[data-reduce-motion="true"] body > :not(#boot-splash) .loading-spinner,
+html[data-reduce-motion="true"] body > :not(#boot-splash) .details-translate-spinner,
+html[data-reduce-motion="true"] body > :not(#boot-splash) .player-loading svg,
+html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner { animation-duration: .9s !important; }
