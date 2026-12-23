@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getCatalogItem, getItemBoxSet, getSimilarItems } from "../../api/silo";
+import { audioGuidanceOn, subscribeAudioGuidance } from "../../platform/audioGuidance";
 import { ENDING_OFFER_SECONDS, ENDING_READ_SECONDS, filmEndingContent, type FilmEndingContent } from "../../core/filmEnding";
 import type { Session, SiloItem } from "../../types";
 
@@ -65,11 +66,13 @@ export function useFilmEnding({ session, item, enabled, playing, position, durat
 
   const offered = enabled && content != null && page == null && !offerSpent && !busy && closing != null && position >= closing && position < duration - 1;
   const offerLeft = useRef(ENDING_OFFER_SECONDS);
+  // While Audio Guidance is reading, the offer stays until the credits end (#459).
+  const listening = useSyncExternalStore(subscribeAudioGuidance, audioGuidanceOn);
   useEffect(() => {
-    if (!offered || !playing) return;
+    if (!offered || !playing || listening) return;
     const timer = window.setInterval(() => { if (--offerLeft.current <= 0) setOfferSpent(true); }, 1000);
     return () => window.clearInterval(timer);
-  }, [offered, playing]);
+  }, [offered, playing, listening]);
 
   /** Leaves an ended film the way it always left. False when it hasn't ended. */
   const leave = useCallback(() => {

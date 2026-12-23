@@ -11,6 +11,7 @@ import { migrateSignIns, serverRegistry } from "./core/serverRegistry";
 import { startLaunchHome } from "./core/launchHome";
 import { requiresSelectionAtLaunch } from "./core/profileLaunch";
 import { loadSecrets } from "./core/secureStore";
+import { watchAudioGuidance } from "./platform/audioGuidance";
 import { probeDisplayHdr } from "./platform/displayHdr";
 import { probeDtsAudio } from "./platform/dtsAudio";
 import { loadFlexGapFallback } from "./platform/flexGap";
@@ -29,6 +30,8 @@ loadFlexGapFallback();
 void probeDisplayHdr();
 void probeDtsAudio();
 void refreshSoundOutput();
+// Whether the screen reader is on, for the player's timers and the screensaver (#459).
+watchAudioGuidance();
 
 // Sign-in tokens are encrypted at rest (core/secureStore). Decrypt them before anything reads
 // a session; the static splash in index.html is already on screen meanwhile.

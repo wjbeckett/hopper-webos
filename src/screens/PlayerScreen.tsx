@@ -67,6 +67,8 @@ import { registerRemotePlayer, type RemotePlayer } from "../control/hub";
 import { nextUpBack } from "../core/playerSettings";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
+import { controlsHideMs, pillSeconds } from "../core/listeningTime";
+import { audioGuidanceOn, subscribeAudioGuidance } from "../platform/audioGuidance";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
 import { chapterAt, chaptersHavePictures, chapterTitle } from "../core/chapters";
@@ -114,7 +116,6 @@ const DEFAULT_SKIP_BACK_SECONDS = 10;
 const DEFAULT_SKIP_FORWARD_SECONDS = 30;
 const SKIP_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const validSkip = (value: unknown, fallback: number) => typeof value === "number" && SKIP_CHOICES.includes(value) ? value : fallback;
-const CONTROLS_AUTO_HIDE_MS = 5000;
 /** After Back hides the controls, how long the pointer can't bring them back: a hand holding the remote moves it. */
 const POINTER_QUIET_MS = 1500;
 /** How long the message stays for something that failed without stopping playback. */
@@ -1059,7 +1060,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const threshold = localPassOutThreshold();
     const gated = threshold > 0 && advanceCount.current >= threshold;
     // With Next Up off, the card opened from the Next Up button counts nothing down: Play Next Up only.
-    const counting = nextUpEnabled && autoPlayNext && !gated;
+    // Nor while Audio Guidance is reading the card (#459).
+    const counting = nextUpEnabled && autoPlayNext && !gated && !audioGuidanceOn();
     const initial = !counting ? null : videoEnded ? NEXT_UP_COUNTDOWN_SECONDS : Math.ceil(Math.max(0, ui.current.duration - ui.current.position));
     upNextStartedAtEnd.current = videoEnded;
     upNextWall.current = NEXT_UP_COUNTDOWN_SECONDS;
@@ -1223,6 +1225,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (!nextUpEnabled) setUpNextCountdown(null);
   }, [nextUpEnabled]);
+
+  // Audio Guidance turned on while the card was counting: the count stops, and the viewer chooses (#459).
+  const listening = useSyncExternalStore(subscribeAudioGuidance, audioGuidanceOn);
+  useEffect(() => {
+    if (listening) setUpNextCountdown(null);
+  }, [listening]);
 
   useEffect(() => {
     if (!upNextCard || !upNextCountdown || !upNext || !nextUpEnabled) return;
@@ -1449,7 +1457,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.panel || failedRef.current) return; // hold the chrome steady while a panel is open
     setHud(true);
     if (hideTimer.current) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, CONTROLS_AUTO_HIDE_MS);
+    hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setHud(false); }, controlsHideMs(audioGuidanceOn()));
     if (focus === "transport") transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
     if (focus === "scrubber") scrubberRef.current?.focus();
   }, []);
@@ -1801,7 +1809,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (videoRef.current?.paused || ui.current.upNextOpen) return;
       setPill(current => {
         if (!current || current.secondsRemaining == null) return current;
-        const next = current.secondsRemaining - 0.25;
+        const used = pillSeconds(0.25, audioGuidanceOn(), current.undo === true);
+        if (!used) return current;
+        const next = current.secondsRemaining - used;
         if (next > 0) return { ...current, secondsRemaining: next };
         // The undo pill's timeout resolves the intro: the viewer was told it was skipped.
         if (current.undo) { resolvedMarkers.current.add(current.key); return null; }

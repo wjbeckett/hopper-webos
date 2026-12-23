@@ -6,6 +6,7 @@ import { hydrateAdvisoryAge } from "./core/advisoryAge";
 import { setThemeMusicPreferences, setThemeMusicSession } from "./core/themeMusic";
 import { Screensaver } from "./components/Screensaver";
 import { screensaverMinutes, subscribeScreensaver } from "./core/screensaver";
+import { audioGuidanceOn } from "./platform/audioGuidance";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TopNav, type AppSection, type LibraryLanding } from "./components/TopNav";
 import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
@@ -555,7 +556,8 @@ export default function App() {
       const minutes = screensaverMinutes();
       if (!minutes) return;
       timer = window.setTimeout(() => {
-        if (document.visibilityState === "visible" && !document.querySelector(".player-shell")) {
+        // Not while Audio Guidance is on (#459): a listener may sit on a screen for as long as it reads.
+        if (document.visibilityState === "visible" && !document.querySelector(".player-shell") && !audioGuidanceOn()) {
           withdrawPinRequest();
           setScreensaverOn(true);
         } else arm();
