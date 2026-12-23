@@ -2229,6 +2229,9 @@ textarea:hover:not(:focus) {
 }
 
 .home-hero-backdrop {
+  /* Under the top menu: the labels and the clock read at 4.5:1 over white artwork. It is one more
+     gradient in the shade each backdrop already draws once, so it adds no layer. */
+  --menu-shade: linear-gradient(180deg, rgba(7,8,9,.77) 0, rgba(7,8,9,.74) 62px, rgba(7,8,9,.52) 106px, rgba(7,8,9,.24) 162px, rgba(7,8,9,.07) 216px, rgba(7,8,9,0) 256px);
   position: fixed;
   z-index: 0;
   inset: 0;
@@ -2338,6 +2341,7 @@ textarea:hover:not(:focus) {
 .home-backdrop-scrim {
   z-index: 3;
   background:
+    var(--menu-shade),
     radial-gradient(ellipse at 34% 72%, rgba(116,54,76,.18), transparent 52%),
     radial-gradient(ellipse at 78% 70%, rgba(42,59,93,.2), transparent 56%),
     linear-gradient(90deg, rgba(7,8,9,.12) 0%, transparent 46%),
@@ -5609,6 +5613,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   left: 0;
   will-change: transform;
   background:
+    var(--menu-shade),
     linear-gradient(90deg, var(--background) 0%, rgba(7,8,9,.72) 24%, rgba(7,8,9,.28) 52%, transparent 78%),
     linear-gradient(270deg, rgba(7,8,9,.38) 0%, transparent 22%),
     linear-gradient(180deg, rgba(7,8,9,.08) 0%, transparent 28%, rgba(7,8,9,.46) 43%, rgba(7,8,9,.78) 58%, var(--background) 82%),
