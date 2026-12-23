@@ -13,7 +13,7 @@ import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
-import { resumeHomeRails } from "./core/homeRailsCache";
+import { outdateHomeRails, resumeHomeRails } from "./core/homeRailsCache";
 import { focusTopNavigation, installSpatialNavigation } from "./navigation/spatial";
 import { installPointerNavigation } from "./navigation/pointer";
 import { installGridPaintWindow } from "./navigation/gridWindow";
@@ -1267,6 +1267,7 @@ export default function App() {
     // A phone profile's playback belongs to that profile; the TV's pages don't show it.
     if (current.borrowed) return;
     const owner = sessionRef.current;
+    if (owner) outdateHomeRails(owner);
     const item = current.item;
     void stopped.then(async () => {
       if (!owner || sessionRef.current !== owner) return;

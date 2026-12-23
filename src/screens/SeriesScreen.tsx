@@ -1,6 +1,6 @@
 import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
@@ -26,7 +26,9 @@ import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
 import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
 import { showMissingEpisodes } from "../core/missingEpisodes";
-import { isWatched, resolveNextUp, resumePosition, resumeSeason, seriesStarted } from "../core/episodeNavigation";
+import { isWatched, resumePosition, resumeSeason, seriesStarted } from "../core/episodeNavigation";
+import { recentHomeRails } from "../core/homeRailsCache";
+import { episodeOfCard, episodeOfTarget, homeCard, offeredEpisode } from "../core/lastWatched";
 import { WatchPartyMoreRow } from "../components/WatchPartyMoreRow";
 import type { OpenItem, Session, SiloItem } from "../types";
 import { applyWatchedState, publishWatchState } from "../core/watchState";
@@ -150,6 +152,12 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   /** The season was chosen by pointing at its button: the row stays still under the pointer. */
   const seasonFromPointer = useRef(false);
   const entryHandled = useRef(false);
+  /** The series' own detail names the newest episode in progress. It is read twice beside the seasons
+   *  (here and for the cast): the first answer counts, so the page seldom has to settle without it. */
+  const playTarget = useRef<SiloItem["PlayTarget"]>(undefined);
+  playTarget.current ??= extras?.playTarget;
+  /** The episode the page opened on: what the viewer last watched, or the one they came from. */
+  const [lastId, setLastId] = useState<string | undefined>();
   /** Shown on the way back to a card in the rows below (#439), which takes focus instead of Play. */
   const returnedToRow = useReturnedToRow();
 
@@ -157,6 +165,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     let alive = true;
     getCatalogItem(session, series.Id, series.LibraryId).then(next => {
       if (!alive) return;
+      playTarget.current = next.PlayTarget;
       // A translation that landed first is newer than this read: keep its description.
       setShow(current => current.Id === series.Id && current.MachineTranslatedFields && !current.PendingTranslationLanguage && next.PendingTranslationLanguage
         ? { ...series, ...next, Overview: current.Overview, MachineTranslatedFields: current.MachineTranslatedFields, PendingTranslationLanguage: undefined }
@@ -221,13 +230,17 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     [seasons, episodesBySeason]
   );
 
-  useEffect(() => {
+  // Before the first paint with episodes, so the page never shows one season and then another.
+  useLayoutEffect(() => {
     if (loading || entryHandled.current || !seasons.length) return;
     entryHandled.current = true;
     // An episode folded into another row's video (#261) is found as that row.
     const target = initialEpisode ? allEpisodes.find(episode => episode.Id === initialEpisode.Id) ?? anchorOf(allEpisodes, initialEpisode.Id) : undefined;
     // The season is settled here: a later read, with other marks, never moves the viewer to another.
-    if (target?.ParentIndexNumber != null) setMode(String(target.ParentIndexNumber));
+    // The detail is not waited for: one that comes later changes nothing.
+    const opened = target ?? episodeOfCard(allEpisodes, homeCard(recentHomeRails(session), series.Id)) ?? episodeOfTarget(allEpisodes, playTarget.current);
+    setLastId(opened?.Id);
+    if (opened?.ParentIndexNumber != null) setMode(String(opened.ParentIndexNumber));
     else if (activeSeason) setMode(String(seasonNumber(activeSeason)));
     if (target) setFocusedEpisodeId(target.Id);
     if (restoreCastIndex != null || returnedToRow.current) {
@@ -371,7 +384,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   }, [railSeasonNumber, seasons.length]);
   const focusedEpisode = allEpisodes.find(episode => episode.Id === focusedEpisodeId && episode.ParentIndexNumber === railSeasonNumber);
   /** What Play starts: the episode the viewer is on, else the one they are up to in this season (#474). */
-  const target = focusedEpisode ?? resolveNextUp(railEpisodes);
+  const target = focusedEpisode ?? offeredEpisode(railEpisodes, activeSeason, lastId);
   // That episode's card is in view whenever focus is elsewhere: on entry, in another season, or
   // once a read changes the marks or adds the missing episodes.
   const targetId = target?.Id;

@@ -63,6 +63,9 @@ export type SiloItem = {
   /** On a season: Specials, and the profile's episodes watched and in progress there (#474). */
   IsSpecials?: boolean;
   SeasonProgress?: { watched: number; inProgress: number };
+  /** On a series' own detail or a season: the episode Silo would play, with its season (core/lastWatched).
+   *  Never from a card, where it can be the episode the row is about. */
+  PlayTarget?: { id: string; season?: number };
   EpisodeCount?: number;
   Resolution?: string;
   Author?: string;

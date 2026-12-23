@@ -308,6 +308,8 @@ type NativeItem = Record<string, unknown> & {
   logo_url?: string;
   progress_updated_at?: string;
   is_specials?: boolean;
+  play_content_id?: string;
+  play_season_number?: number;
   still_url?: string;
   /** Episode lists (seasons/{n}/episodes) send the still's thumbhash and flag under these names. */
   still_thumbhash?: string;
@@ -1924,9 +1926,16 @@ export async function searchBoxSets(session: Session, query: string): Promise<Si
   }
 }
 
+/** The episode a series' own detail would play, with its season (core/lastWatched). */
+function playTarget(data: { play_content_id?: string; play_season_number?: number }): SiloItem["PlayTarget"] {
+  return data.play_content_id ? { id: data.play_content_id, season: data.play_season_number } : undefined;
+}
+
 export async function getCatalogItem(session: Session, contentId: string, libraryId?: string): Promise<SiloItem> {
   const data = await requestV2<NativeItem>(session, `/catalog/items/${encodeURIComponent(contentId)}${libraryQuery(libraryId)}`);
-  return inLibrary([toItem(data)], libraryId)[0];
+  const item = toItem(data);
+  if (item.Type === "Series") item.PlayTarget = playTarget(data);
+  return inLibrary([item], libraryId)[0];
 }
 
 /**
@@ -1991,9 +2000,13 @@ export type DetailExtras = {
   originalLanguage?: string;
   trailers: DetailTrailer[];
   themes: ThemeSelection | null;
+  /** On a series: see playTarget. */
+  playTarget?: SiloItem["PlayTarget"];
 };
 
 type NativeDetailExtras = {
+  play_content_id?: string;
+  play_season_number?: number;
   tagline?: string;
   cast?: Array<{ name: string; character?: string; order?: number; person_id?: string | number; photo_url?: string }>;
   crew?: Array<{ name: string; job?: string; person_id?: string | number; photo_url?: string }>;
@@ -2025,6 +2038,7 @@ export async function getDetailExtras(session: Session, contentId: string, libra
     trailers.push({ key, title: video.name || video.kind || "Trailer", kind: "youtube", youtubeKey: video.site_key, thumbnail: `https://i.ytimg.com/vi/${video.site_key}/hqdefault.jpg` });
   }
   return {
+    playTarget: playTarget(data),
     tagline: data.tagline,
     cast: [...(data.cast ?? [])].sort((l, r) => (l.order ?? 0) - (r.order ?? 0)).map(member => ({ name: member.name, role: member.character, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
     crew: (data.crew ?? []).map(member => ({ name: member.name, role: member.job, personId: member.person_id == null ? undefined : String(member.person_id), photoUrl: assetUrl(session, member.photo_url) || undefined })),
@@ -2107,6 +2121,7 @@ export async function getSeasons(session: Session, seriesId: string, libraryId?:
   return inLibrary((data.items ?? []).map((season) => ({
     ...toItem({ ...season, type: "season" }),
     IsSpecials: season.is_specials === true || season.season_number === 0,
+    PlayTarget: season.play_content_id ? { id: season.play_content_id, season: season.season_number } : undefined,
     SeasonProgress: { watched: season.user_data?.watched_count ?? 0, inProgress: season.user_data?.in_progress_count ?? 0 }
   })), libraryId);
 }

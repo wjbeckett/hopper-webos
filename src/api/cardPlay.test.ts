@@ -8,6 +8,7 @@ const getWatchDetail = vi.fn();
 vi.mock("./silo", () => ({ getCatalogItem, getSeasons, getEpisodes }));
 vi.mock("./playback", () => ({ getWatchDetail }));
 const { resolveCardPlay } = await import("./cardPlay");
+const { storeHomeRails } = await import("../core/homeRailsCache");
 
 const session = { serverUrl: "https://silo.example.com", profileId: "p" } as Session;
 const length = 1800 * 10_000_000;
@@ -50,6 +51,7 @@ describe("what a card's Play starts (#439)", () => {
       2: [episode(2, 1, seen), episode(2, 2, { UserData: { PlaybackPositionTicks: 600 * 10_000_000 } })]
     };
     getEpisodes.mockImplementation(async (_session: Session, _id: string, number: number) => episodes[number]);
+    getCatalogItem.mockRejectedValue(new Error("down"));
     getSeasons.mockResolvedValue([season(0, 0, 0), season(1, 0, 0), season(2, 1, 1)]);
     expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s2e2" }, startPosition: 600 });
     // Only that season's episodes are read.
@@ -63,5 +65,26 @@ describe("what a card's Play starts (#439)", () => {
     expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s1e1" } });
     getSeasons.mockResolvedValue([]);
     expect(await resolveCardPlay(session, series)).toBeNull();
+  });
+
+  it("plays what the series was last watched at, before the first episode in progress", async () => {
+    const series: SiloItem = { Id: "show", Name: "Show", Type: "Series" };
+    const half = { UserData: { PlaybackPositionTicks: 600 * 10_000_000 } };
+    const episodes: Record<number, SiloItem[]> = { 1: [episode(1, 1, half)], 5: [episode(5, 1, half), episode(5, 2)] };
+    getEpisodes.mockImplementation(async (_session: Session, _id: string, number: number) => episodes[number]);
+    getSeasons.mockResolvedValue([1, 5].map(IndexNumber => ({ IndexNumber, EpisodeCount: 2, SeasonProgress: { watched: 0, inProgress: 1 } })));
+    // No Home rows: the detail's newest in progress.
+    getCatalogItem.mockResolvedValue({ ...series, PlayTarget: { id: "s5e1", season: 5 } });
+    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s5e1" }, startPosition: 600 });
+    // Home's card, with one read.
+    vi.clearAllMocks();
+    const next: SiloItem = { Id: "s5e2", Name: "", Type: "Episode", SeriesId: "show", ParentIndexNumber: 5 };
+    storeHomeRails(session, [{ id: "cw", title: "Continue Watching", sectionType: "continue_watching", items: [next] }]);
+    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s5e2" }, startPosition: 0 });
+    expect(getEpisodes).toHaveBeenCalledTimes(1);
+    expect(getSeasons).not.toHaveBeenCalled();
+    // Watched since on another device, with nothing after it there: Home's card is passed over.
+    episodes[5][1] = episode(5, 2, seen);
+    expect(await resolveCardPlay(session, series)).toMatchObject({ item: { Id: "s5e1" } });
   });
 });

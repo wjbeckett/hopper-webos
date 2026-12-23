@@ -2,7 +2,7 @@ import {
   applyEdit, arrangeBySettings, buildOverrides, editedIds, editLanded, forgetLocalHomeLayout, hasLocalHomeLayout, isEmptyEdit,
   localLayoutEdit, readHomeSectionLayout, readsAgree, type HomeRow, type HomeRowEdit, type RowOverride
 } from "../core/homeSections";
-import { cachedHomeRails, homeRailsKey, storeHomeRails } from "../core/homeRailsCache";
+import { cachedHomeRails, homeRailsKey, updateHomeRails } from "../core/homeRailsCache";
 import type { Session } from "../types";
 import { answeredWith } from "./errors";
 import { requestV2 } from "./silo";
@@ -50,7 +50,7 @@ function inTurn<T>(session: Session, work: () => Promise<T>): Promise<T> {
 /** Home shows the new layout at once; its next refresh brings in the cards of a row shown again. */
 function confirmed(session: Session, rows: HomeRow[]) {
   const cached = cachedHomeRails(session);
-  if (cached) storeHomeRails(session, arrangeBySettings(cached, rows));
+  if (cached) updateHomeRails(session, rails => arrangeBySettings(rails, rows));
 }
 
 /** Servers that answered 404 this launch. */

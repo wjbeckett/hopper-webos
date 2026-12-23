@@ -15,6 +15,26 @@ export function cachedHomeRails(session: Session): HomeRail[] | undefined {
   return cache.get(homeRailsKey(session));
 }
 
+/** When each entry was last read from the server. */
+const readAt = new Map<string, number>();
+/**
+ * How old Home's rows may be to say where the viewer is in a show (core/lastWatched). Home reads
+ * them every 20 s while it shows; this covers a while of browsing elsewhere.
+ */
+export const RECENT_ROWS_MS = 10 * 60_000;
+
+/** The cached rows if they were read recently and nothing has been played on this TV since. */
+export function recentHomeRails(session: Session): HomeRail[] | undefined {
+  const key = homeRailsKey(session);
+  const at = readAt.get(key);
+  return at != null && Date.now() - at < RECENT_ROWS_MS ? cache.get(key) : undefined;
+}
+
+/** Something was played: the rows still show at once on Back, but no longer say where the viewer is. */
+export function outdateHomeRails(session: Session) {
+  readAt.delete(homeRailsKey(session));
+}
+
 /** Stores freshly fetched rows and returns them with unchanged rows and items kept by identity. */
 export function storeHomeRails(session: Session, next: HomeRail[]): HomeRail[] {
   const key = homeRailsKey(session);
@@ -22,6 +42,7 @@ export function storeHomeRails(session: Session, next: HomeRail[]): HomeRail[] {
   if (signedOut.has(accountPrefix(session.serverUrl, session.userId))) return next;
   const merged = keepUnchanged(cache.get(key) ?? [], next);
   cache.set(key, merged);
+  readAt.set(key, Date.now());
   return merged;
 }
 
