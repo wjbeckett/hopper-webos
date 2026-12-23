@@ -4362,6 +4362,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.details-facts > .hero-facts-sources.kept { flex: 0 0 auto; }
 .hero-facts-sources > span + span { margin-left: 14px; }
 .hero-facts-dot {
   color: rgba(255,255,255,.45);
@@ -5835,6 +5836,8 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
    tabs and the episode row stay where they are. */
 .series-copy { width: min(1184px, 76vw); }
 .series-screen .details-facts {
+  /* Wider than the text below it: an episode's facts with two ratings and the time left don't fit there. */
+  width: min(85rem, calc(100vw - 2 * clamp(58px, 6vw, 112px)));
   min-height: 1.5em;
   overflow: hidden;
 }

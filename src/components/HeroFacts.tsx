@@ -39,7 +39,7 @@ const Divider = () => <span className="hero-facts-dot" aria-hidden="true">·</sp
 /**
  * The facts row under a title's name (Android TV's TvFactsRow, tvOS's factsRow): the rating chips,
  * then facts, ratings and source tokens joined by dots. The row never wraps; the source tokens give
- * way first when it runs out of room. `children` (the time-left ring) follows the row's text.
+ * way first when it runs out of room, unless they name the season and episode. `children` (the time-left ring) follows the row's text.
  */
 export function HeroFacts({ chips, facts, children }: { chips: string[]; facts: Facts; children?: ReactNode }) {
   const lead = facts.facts.length + facts.ratings.length;
@@ -53,7 +53,7 @@ export function HeroFacts({ chips, facts, children }: { chips: string[]; facts: 
         <Fragment key={`r${index}`}>{facts.facts.length || index > 0 ? <Divider /> : null}<RatingEntry rating={rating} /></Fragment>
       ))}
       {facts.sources.length ? (
-        <span className="hero-facts-sources">
+        <span className={facts.keepSources ? "hero-facts-sources kept" : "hero-facts-sources"}>
           {facts.sources.map((token, index) => (
             <Fragment key={`s${index}`}>{lead || index > 0 ? <Divider /> : null}<span>{token}</span></Fragment>
           ))}

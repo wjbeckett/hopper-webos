@@ -12,6 +12,8 @@ export type HeroFacts = {
   facts: string[];
   ratings: DisplayRating[];
   sources: string[];
+  /** The source tokens name the season and episode, which are never cut short to fit. */
+  keepSources?: boolean;
 };
 
 /** "8.5": one decimal with a `.` whatever the TV's language, rounding half up (Android's formatOneDecimal). */
@@ -123,5 +125,5 @@ export function seriesEpisodeFacts(episode: SiloItem, showRatings: DisplayRating
     labelsByAirDate(episode.EpisodeLabels) && calendarDay(episode.AirDate) ? ""
       : end != null ? `Episodes ${episode.IndexNumber}–${end}` : episodeNumber(episode)
   ].filter(Boolean);
-  return { facts, ratings: showRatings, sources };
+  return { facts, ratings: showRatings, sources, keepSources: true };
 }

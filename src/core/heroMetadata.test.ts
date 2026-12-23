@@ -77,6 +77,7 @@ describe("seriesEpisodeFacts", () => {
     expect(facts.facts).toHaveLength(2);
     expect(facts.ratings).toBe(ratings);
     expect(facts.sources).toEqual(["Specials", "Episode 3"]);
+    expect(facts.keepSources).toBe(true);
   });
 
   it("leaves out the number of a date-labelled episode", () => {
