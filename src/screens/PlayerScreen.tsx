@@ -11,8 +11,8 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
-import { allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
-import { autoSubtitleIndex, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
+import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
@@ -53,6 +53,11 @@ import { startArtFor } from "../core/startArt";
 import { pauseScreenAllowed, pauseScreenKeyActs } from "../core/pauseScreen";
 import { isUnwatchedEpisode } from "../core/episodeSpoilers";
 import { withSwitchedAudio } from "../core/deliveredFormat";
+import { ChapterPictures } from "../components/player/ChapterPictures";
+import { EpisodePictures } from "../components/player/EpisodePictures";
+import { FilmEnding, FilmEndingOffer } from "../components/player/FilmEnding";
+import { useFilmEnding } from "../components/player/useFilmEnding";
+import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
@@ -64,6 +69,9 @@ import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
 import { forgetLeftRanges, SKIP_PROMPT_SECONDS, skipOfferAt } from "../core/skipPill";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
+import { chapterAt, chaptersHavePictures, chapterTitle } from "../core/chapters";
+import { endsWithPage } from "../core/filmEnding";
+import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
@@ -197,7 +205,7 @@ function runtimeLabel(seconds: number) {
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-type HudTab = "Info" | "Stats" | "Video" | "Audio" | "Subtitles" | "Chapters";
+type HudTab = "Info" | "Stats" | "Video" | "Audio" | "Subtitles" | "Chapters" | "Episodes";
 type PillKind = "intro" | "credits" | "recap";
 /** A skip offer for one marker range (`start`..`end`); each occurrence has its own `key` (#166). */
 type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: number | null; undo?: boolean; start: number; end: number };
@@ -266,7 +274,7 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string };
 
-export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
+export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
   useEffect(() => { interruptThemeMusic(); }, []);
   // A Watch Party (#329): the room plays, pauses and seeks this player (see playerWatchParty).
   const partyRef = useRef(party);
@@ -637,6 +645,15 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [hideUnwatchedImages, setHideUnwatchedImages] = useState(false);
   const hidesArt = (candidate: SiloItem) => hideUnwatchedImages && candidate.UserData?.Played !== true && (candidate.UserData?.PlaybackPositionTicks ?? 0) <= 0;
   const nextUpBackdrop = (upNext && !hidesArt(upNext) ? artUrl(session, upNext) : "") || onDeckItems.map(candidate => hidesArt(candidate) ? "" : artUrl(session, candidate)).find(Boolean) || "";
+  // The page a film ends on (#446), and its offer during the credits.
+  const filmEnding = useFilmEnding({
+    session, item, playing, position, duration,
+    enabled: endsWithPage(item, { party: party != null, shuffle: shuffle != null }) && onPlayOnDeck != null && onOpenTitle != null,
+    creditsStart: autoSkipCredits ? undefined : upNextStart(markerRanges(markers)),
+    busy: pill?.secondsRemaining != null || panel != null || scrubPreview != null || cleanSeek != null || failure != null
+  });
+  const filmEndingRef = useRef(filmEnding);
+  filmEndingRef.current = filmEnding;
   const upNextHandled = useRef(false);
   const upNextPendingEnd = useRef<boolean | null>(null);
   const upNextStartedAtEnd = useRef(false);
@@ -652,10 +669,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // The key handler binds once and reads this snapshot, so it always sees the
   // current render's values.
   const ui = useRef<UiSnapshot>({ upNextOpen: false, upNextEnded: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
-  ui.current = { upNextOpen: upNextCard != null, upNextEnded: upNextCard?.videoEnded === true, hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
+  ui.current = { upNextOpen: upNextCard != null || filmEnding.page != null, upNextEnded: upNextCard?.videoEnded === true || filmEnding.page === "ended", hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
 
-  /** The failure dialog is on screen. It waits behind Up Next, whose card still has somewhere to go. */
-  const failedShown = failure != null && upNextCard == null;
+  /** The failure dialog is on screen. It waits behind Up Next and a film's ending, which still have somewhere to go. */
+  const failedShown = failure != null && upNextCard == null && filmEnding.page == null;
   const failedRef = useRef(failedShown);
   failedRef.current = failedShown;
   const failedDialog = useRef<HTMLDivElement>(null);
@@ -795,7 +812,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
       ...(next.plan.stream.headers ?? {})
     };
-    void attachSidecarSubtitle(video, next.plan, session, sidecarHeaders, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; }).catch(() => undefined);
+    void attachSidecarSubtitle(video, next.plan, session, sidecarHeaders, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
     hlsRef.current?.destroy();
     hlsRef.current = null;
     console.info("[Hopper] installing playback-v3 plan", {
@@ -1018,7 +1035,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   }, [session, sourcePosition, bufferQuality.controller]);
 
   useEffect(() => {
-    if (!upNextCard) { setUpNextRect(null); return; }
+    if (!upNextCard && filmEnding.page !== "playing") { setUpNextRect(null); return; }
     const measure = () => {
       const rect = upNextPane.current?.getBoundingClientRect();
       if (rect && rect.width > 0) setUpNextRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
@@ -1026,7 +1043,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [upNextCard != null]);
+  }, [upNextCard != null, filmEnding.page]);
 
   const advanceToNext = useCallback((nextCount: number) => {
     if (!upNext) return;
@@ -1079,14 +1096,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       onApproachingEnd(true);
       return;
     }
+    // Closed here, not when the page is left: the position is saved, and the server's session doesn't wait on it.
     const stopped = closePlayback(false);
-    onEnded?.({ stopped });
+    const leave = () => onEnded?.({ stopped });
+    if (!filmEndingRef.current.filmEnded(stopped, leave)) leave();
   }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
     setUpNextCountdown(null);
     setUpNextCard(null);
+    filmEndingRef.current.close();
   }, []);
 
   const toggleAutoPlayNext = useCallback(() => {
@@ -1480,13 +1500,27 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
   }, []);
 
+  // Subtitles for a moment after a short skip back (#444).
+  const skipBackSubtitles = useSkipBackSubtitles({
+    session,
+    video: () => videoRef.current,
+    plan: () => stateRef.current?.plan,
+    forcedTrack: () => stateRef.current?.plan.selected_tracks.subtitle ? sidecarTrack.current : null,
+    allowed: () => !partyRef.current && !secondarySubtitleId,
+    audioLanguage: () => currentAudioTrack(playingFile?.audio_tracks ?? [], Number(stateRef.current?.plan.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]), playingFile?.effective_audio_track_index)?.language,
+    profileLanguage: () => detail ? profileSubtitleLanguage(session, detail) : null,
+    delayMs: () => subtitleDelayRef.current
+  }, plan, hud && cueAppearance?.position !== "top");
+
   /** Seek the negotiated stream to a source-timeline position (re-anchors when the server demands it). */
   /** `onFailed`: the server refused a re-anchoring seek, so the video stayed where it was. */
   /** `afterInPlace`: the same skip was tried in place and didn't play, so only a new stream will do. */
   const seekToPosition = useCallback((target: number, onFailed?: () => void, afterInPlace = false) => {
     const video = videoRef.current;
     const active = stateRef.current;
-    if (!video || !active) return;
+    if (!video || !active || filmEndingRef.current.hasEnded()) return;
+    // Trying the same skip again isn't another one.
+    if (!afterInPlace) skipBackSubtitles.onSeek(sourcePosition(), target);
     const offset = active.plan.timeline.timeline_offset_seconds;
     // As Android decides (src/core/seekPolicy): a direct-played file seeks in place within its own
     // seekable range, rather than having Silo open it again at the target (#351), and an HLS stream
@@ -1863,37 +1897,39 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   // Sheet thumbnails: preload the wanted sheet (and the next, so a forward
   // scrub rarely waits), cropped to one tile with cover math.
-  const [, bumpSheets] = useState(0);
+  const [sheetsVersion, bumpSheets] = useState(0);
   const sheetImages = useRef(new Map<number, HTMLImageElement>());
   const sheetLoads = useRef(new Map<number, "loading" | "ready" | "failed">());
   const previewSeconds = scrubPreview ?? tapPreview;
   // A hold-seek with the controls hidden previews its own position.
   const tileSeconds = cleanSeek?.preview ?? previewSeconds;
   const wantedTile = trickplay && tileSeconds != null ? trickplayTileAt(trickplay, tileSeconds) : null;
+  function loadSheet(index: number) {
+    if (!trickplay || index >= trickplay.sheets.length || sheetLoads.current.has(index)) return;
+    sheetLoads.current.set(index, "loading");
+    const image = new Image();
+    image.onload = () => {
+      sheetLoads.current.set(index, "ready");
+      sheetImages.current.set(index, image);
+      bumpSheets(version => version + 1);
+    };
+    image.onerror = () => {
+      // A refused sheet usually means the URLs expired: re-read the
+      // manifest once (30s backoff), like Android's renewal path.
+      sheetLoads.current.set(index, "failed");
+      if (Date.now() - trickplayReadAt.current > 30_000) {
+        trickplayReadAt.current = Date.now();
+        sheetLoads.current.clear();
+        const fileId = playingFile?.file_id;
+        // A renewal that returns after the file changed belongs to the old file: drop it.
+        getTrickplay(session, item.Id, fileId).then(result => { if (trickplayFile.current === fileId) setTrickplay(result); }).catch(() => { if (trickplayFile.current === fileId) setTrickplay(null); });
+      }
+    };
+    image.src = sheetUrl(session, item.Id, trickplay.sheets[index].url);
+  }
   if (wantedTile) {
-    for (const index of [wantedTile.sheet, wantedTile.sheet + 1]) {
-      if (index >= trickplay!.sheets.length || sheetLoads.current.has(index)) continue;
-      sheetLoads.current.set(index, "loading");
-      const image = new Image();
-      image.onload = () => {
-        sheetLoads.current.set(index, "ready");
-        sheetImages.current.set(index, image);
-        bumpSheets(version => version + 1);
-      };
-      image.onerror = () => {
-        // A refused sheet usually means the URLs expired: re-read the
-        // manifest once (30s backoff), like Android's renewal path.
-        sheetLoads.current.set(index, "failed");
-        if (Date.now() - trickplayReadAt.current > 30_000) {
-          trickplayReadAt.current = Date.now();
-          sheetLoads.current.clear();
-          const fileId = playingFile?.file_id;
-          // A renewal that returns after the file changed belongs to the old file: drop it.
-          getTrickplay(session, item.Id, fileId).then(result => { if (trickplayFile.current === fileId) setTrickplay(result); }).catch(() => { if (trickplayFile.current === fileId) setTrickplay(null); });
-        }
-      };
-      image.src = sheetUrl(session, item.Id, trickplay!.sheets[index].url);
-    }
+    loadSheet(wantedTile.sheet);
+    loadSheet(wantedTile.sheet + 1);
   }
   if (sheetImages.current.size > 12) {
     for (const index of Array.from(sheetImages.current.keys())) {
@@ -1905,16 +1941,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   }
 
-  function tileBackground(displayWidth: number, displayHeight: number) {
-    if (!trickplay || !wantedTile || sheetLoads.current.get(wantedTile.sheet) !== "ready") return null;
-    const scale = Math.max(displayWidth / wantedTile.width, displayHeight / wantedTile.height);
-    const offsetX = (displayWidth - wantedTile.width * scale) / 2;
-    const offsetY = (displayHeight - wantedTile.height * scale) / 2;
+  function tileBackground(displayWidth: number, displayHeight: number, tile = wantedTile) {
+    if (!trickplay || !tile || sheetLoads.current.get(tile.sheet) !== "ready") return null;
+    const scale = Math.max(displayWidth / tile.width, displayHeight / tile.height);
+    const offsetX = (displayWidth - tile.width * scale) / 2;
+    const offsetY = (displayHeight - tile.height * scale) / 2;
     return {
-      backgroundImage: `url(${sheetUrl(session, item.Id, trickplay.sheets[wantedTile.sheet].url)})`,
-      backgroundSize: `${trickplay.tile_columns * wantedTile.width * scale}px ${trickplay.tile_rows * wantedTile.height * scale}px`,
-      backgroundPosition: `${offsetX - wantedTile.x * scale}px ${offsetY - wantedTile.y * scale}px`
+      backgroundImage: `url(${sheetUrl(session, item.Id, trickplay.sheets[tile.sheet].url)})`,
+      backgroundSize: `${trickplay.tile_columns * tile.width * scale}px ${trickplay.tile_rows * tile.height * scale}px`,
+      backgroundPosition: `${offsetX - tile.x * scale}px ${offsetY - tile.y * scale}px`
     };
+  }
+
+  /** A chapter's picture from the seek previews (#449): asks for its sheet, and null until that is here. */
+  function chapterPreview(seconds: number) {
+    const tile = trickplay ? trickplayTileAt(trickplay, seconds) : null;
+    if (!tile) return null;
+    loadSheet(tile.sheet);
+    return tileBackground(320, 180, tile);
   }
 
   /** `capKbps` replaces the session's cap (a quality pick, #330); left out, the replan keeps it. */
@@ -1982,6 +2026,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     void replan("track_change", qualityRef.current, audio, plan?.selected_tracks.subtitle);
   }
   function selectSubtitle(track?: SubtitleInventory) {
+    skipBackSubtitles.end();
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
     void replan("track_change", qualityRef.current, plan?.selected_tracks.audio, track ? { id: track.track_id, index: track.combined_index } : undefined);
   }
@@ -2095,7 +2140,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const video = videoRef.current;
     if (!active || !video || active.plan.subtitle.inventory.find(track => track.track_id === active.plan.selected_tracks.subtitle?.id)?.sync_key !== key) return;
     const headers = { Authorization: `Bearer ${session.accessToken}`, ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}), ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}), ...(active.plan.stream.headers ?? {}) };
-    void attachSidecarSubtitle(video, active.plan, session, headers, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; }).catch(() => undefined);
+    void attachSidecarSubtitle(video, active.plan, session, headers, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
   };
   useEffect(() => {
     if (aiFileId == null) return;
@@ -2158,7 +2203,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** Plays; during the TV player's start, undoes a pause the viewer made while it loaded. */
   function playVideo() {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || filmEndingRef.current.hasEnded()) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
     pausedBeforeStart.current = false;
     if (awaitingStart.current) {
@@ -2248,10 +2293,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     focusHudEntry(target, name === "audio" ? "[data-audio-current]" : undefined);
   }
 
-  /** From the Playback menu into one of its views (Chapters, Info, Stats); Back returns to its row. */
-  function openPlaybackView(view: "Chapters" | "Info" | "Stats") {
+  /** From the Playback menu into one of its views (Chapters, Episodes, Info, Stats); Back returns to its row. */
+  function openPlaybackView(view: "Chapters" | "Episodes" | "Info" | "Stats") {
     setHudTab(view);
-    focusHudEntry(view);
+    focusHudEntry(view, view === "Chapters" ? "[data-chapter-current]" : view === "Episodes" ? ".player-picture-card[data-row-entry]" : undefined);
   }
 
   function closePanel() {
@@ -2266,6 +2311,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (origin?.isConnected) origin.focus();
     else focusTransport();
   }
+
+  // For callbacks that outlive a render.
+  const closePanelRef = useRef(closePanel);
+  closePanelRef.current = closePanel;
+  const playOnDeckRef = useRef(playOnDeck);
+  playOnDeckRef.current = playOnDeck;
 
   const hasSidecarSubtitle = Boolean(plan && sidecarSubtitleArtifact(plan));
   const timingActions = timingActionsFor(syncUi, plan?.subtitle.inventory.find(track => track.track_id === plan.selected_tracks.subtitle?.id)?.sync_key);
@@ -2335,6 +2386,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function exitPlayer(notice?: string) {
     stopAutoSeek();
     stopCleanSeek();
+    // From the page after a film, or while it is on its way: as the end of a film leaves.
+    if (filmEndingRef.current.leave()) return;
     // The title's position, not the stream's clock: a resumed stream starts its clock near 0.
     // Read it before closing: destroying hls.js detaches the video, which can reset its clock.
     const position = savedPosition();
@@ -2344,12 +2397,24 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
 
-  /** On Deck (#431): leaves this title as Back does, its position saved, and starts the pick on its own. */
+  /** On Deck (#431), the next film in a box set (#446), another episode (#454): leaves this title as Back does, its position saved, and starts the pick on its own. */
   function playOnDeck(pick: SiloItem) {
-    const ended = upNextCard?.videoEnded === true;
+    const ended = upNextCard?.videoEnded === true || filmEnding.page === "ended";
     setUpNextCard(null);
     const position = savedPosition();
-    onPlayOnDeck?.(pick, position, ended, { stopped: closePlayback(false) });
+    onPlayOnDeck?.(pick, position, ended, { stopped: filmEnding.release() ?? closePlayback(false) });
+  }
+
+  /** A similar title from the page after a film (#446): its own page, never playback. */
+  function openTitle(pick: SiloItem) {
+    const ended = filmEnding.page === "ended";
+    const position = savedPosition();
+    onOpenTitle?.(pick, position, ended, { stopped: filmEnding.release() ?? closePlayback(false) });
+  }
+
+  function openFilmEnding() {
+    filmEndingRef.current.open();
+    setHud(false);
   }
 
   // The room left this selection (#329): back to the lobby, out of an ended party, or on to the
@@ -2679,7 +2744,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         seeking: ui.current.cleanSeek != null || ui.current.scrubPreview != null,
         bufferingPill: bufferQuality.controller.pill.kind !== "hidden",
         skipPill: ui.current.pill?.secondsRemaining != null,
-        qualityOffer: qualityOfferRef.current != null,
+        qualityOffer: qualityOfferRef.current != null || filmEndingRef.current.offered,
         controls: ui.current.hud,
         paused: viewerPaused(),
         started: hasPlayed.current && !connectionLostRef.current,
@@ -2714,6 +2779,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
+          if (movePictureRows(event.key)) return;
           const modal = document.querySelector<HTMLElement>(".player-next-up");
           const rows = Array.from(modal?.querySelectorAll<HTMLElement>("[data-tv-focusable='true']:not([disabled])") ?? []);
           const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -2766,7 +2832,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (isBackKey(event)) {
           event.preventDefault(); event.stopPropagation();
           if (snapshot.panel === "quality" && snapshot.hudTab !== "Video") {
-            const row = snapshot.hudTab === "Chapters" ? "detail-chapters" : snapshot.hudTab === "Info" ? "detail-info" : "stats";
+            const row = snapshot.hudTab === "Chapters" ? "detail-chapters" : snapshot.hudTab === "Episodes" ? "detail-episodes" : snapshot.hudTab === "Info" ? "detail-info" : "stats";
             setHudTab("Video");
             requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${row}"]`)?.focus());
             return;
@@ -2783,6 +2849,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           return;
         }
         if (snapshot.hudTab === "Info" && event.key.startsWith("Arrow") && moveInCast(event.key, event.repeat)) {
+          event.preventDefault(); event.stopPropagation();
+          return;
+        }
+        // Along a row of pictures a held arrow keeps going, as in the app's other rows.
+        if (event.key.startsWith("Arrow") && movePictureRows(event.key)) {
           event.preventDefault(); event.stopPropagation();
           return;
         }
@@ -2875,7 +2946,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (event.repeat) return;
         if (back === "seek") { if (snapshot.cleanSeek) stopCleanSeek(); else cancelScrub(); }
         else if (back === "skipPill") dismissPill();
-        else if (back === "qualityOffer") setQualityOfferDismissed(true);
+        else if (back === "qualityOffer") { setQualityOfferDismissed(true); filmEndingRef.current.dismissOffer(); }
         else if (back === "controls") hideHud();
         // In a party, Back opens the lobby over the player, as on Android TV and tvOS (#329).
         else if (back === "lobby") openPartyLobby();
@@ -2904,6 +2975,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (!snapshot.hud && !onPill && !snapshot.cleanSeek) revealHud("transport");
         else if (onTransportButton) scrubberRef.current?.focus();
         else if (onScrubber && snapshot.pill) pillRef.current?.focus();
+        else if (onScrubber || onPill) document.querySelector<HTMLElement>(".player-ending-offer")?.focus();
         return;
       }
 
@@ -2970,6 +3042,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // OK acts on keyup (commit semantics), so keydown only claims the press.
       if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
         event.preventDefault(); event.stopPropagation();
+        if (!event.repeat) filmEndingRef.current.pressBegan();
         return;
       }
 
@@ -2998,6 +3071,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (partyLobbyRef.current) return;
       // A key pressed before the failure dialog came up does nothing when it is let go.
       if (failedRef.current) { event.preventDefault(); event.stopPropagation(); return; }
+      // Nor one pressed before Up Next, or the page after a film, which both act on the key-down.
+      if (ui.current.upNextOpen) { event.preventDefault(); event.stopPropagation(); return; }
       const bufferingCard = bufferingPillRef.current;
       if (bufferingCard && document.activeElement instanceof HTMLElement && bufferingCard.contains(document.activeElement) && (event.key === "Enter" || event.key === "OK" || event.key === " ")) {
         event.preventDefault(); event.stopPropagation();
@@ -3026,6 +3101,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (snapshot.pill?.secondsRemaining != null && !(document.activeElement === scrubberRef.current || transportRef.current?.contains(document.activeElement))) { selectPill(); return; }
         // The Watch Party quality offer takes OK while the controls are hidden.
         if (!snapshot.hud && qualityOfferRef.current) { takeQualityOffer(); return; }
+        // So does the offer during a film's credits, or while the pointer or Up has put focus on it.
+        if ((!snapshot.hud || document.activeElement?.closest(".player-ending-offer")) && filmEndingRef.current.pressTakesOffer()) { openFilmEnding(); return; }
         if (!snapshot.hud) {
           togglePlayPause();
           revealHud("transport");
@@ -3143,8 +3220,21 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const subtitles = plan?.subtitle.inventory ?? [];
   const qualities = plan?.available_qualities ?? [];
   const chapters = playingFile?.chapters ?? [];
-  const currentChapterIndex = chapters.reduce((found, chapter, i) => chapter.start_seconds <= position ? i : found, -1);
-  const currentChapterTitle = currentChapterIndex >= 0 ? chapters[currentChapterIndex].title || `Chapter ${currentChapterIndex + 1}` : null;
+  const currentChapterIndex = chapterAt(chapters, position);
+  const currentChapterTitle = currentChapterIndex >= 0 ? chapterTitle(chapters[currentChapterIndex], currentChapterIndex) : null;
+  // The series whose episodes the Playback menu lists (#454). A Watch Party chooses together, in its lobby.
+  const episodesSeriesId = item.Type === "Episode" && !party && onPlayOnDeck ? item.SeriesId ?? detail?.series_id : undefined;
+  /** Another episode: a start of its own, like an On Deck pick, once this one's position is saved. */
+  const pickEpisode = useCallback((episode: SiloItem) => {
+    if (episode.Id === item.Id || episode.SpannedEpisodes?.some(part => part.Id === item.Id)) {
+      // The press ends here: its release would reach the player under the menu, and pause it.
+      pressBegan.current = null;
+      closePanelRef.current();
+      return;
+    }
+    playOnDeckRef.current({ ...episode, SeriesId: episode.SeriesId ?? item.SeriesId, SeriesName: episode.SeriesName ?? item.SeriesName });
+  }, [item]);
+  const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); closePanel(); };
   // Brightness for the range on screen (#262); the TV's own caption style is drawn at full brightness.
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
@@ -3206,6 +3296,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     command: (command) => {
       const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
+      if (filmEnding.hasEnded() && command.name !== "stop") return refused("The film has ended.");
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
       if (failure != null && command.name !== "stop" && command.name !== "play_next") {
@@ -3269,9 +3360,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     audioOnly,
     controls: hud,
     menu: Boolean(panel || hudPicker || subtitleSearch || aiDialog || partyLobby),
-    upNext: upNextCard != null,
+    upNext: upNextCard != null || filmEnding.page != null,
     trouble: Boolean(error) || connectionLost || busy || buffering,
-    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null,
+    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null || filmEnding.offered,
     seeking: cleanSeek != null || scrubPreview != null || tapPreview != null || skipFeedback != null
   });
   const pauseShown = usePauseScreen(pauseAllowed);
@@ -3314,6 +3405,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         releaseReachedSeek(event.currentTarget);
         setPosition(sourcePosition());
         const video = event.currentTarget;
+        skipBackSubtitles.onTime(sourcePosition(), pendingSeekTarget.current == null && !reanchoring.current && startingAt.current == null && !video.seeking);
         setDuration(playingFile?.duration ?? video.duration ?? 0);
         setBufferedAhead(Math.max(0, video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0));
       }}
@@ -3500,6 +3592,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       {onDeckItems.length ? <div className="player-on-deck"><h3>On Deck</h3><div className="player-on-deck-row" data-slide="true"><div className="rail-strip">{onDeckItems.map(candidate => <button key={candidate.Id} data-tv-focusable="true" className="player-on-deck-card" onClick={() => playOnDeck(candidate)}><span className="player-on-deck-art">{!hidesArt(candidate) && artUrl(session, candidate) ? <img src={artUrl(session, candidate)} alt="" /> : null}</span><strong>{candidate.SeriesName || candidate.Name}</strong><small>{candidate.ParentIndexNumber != null && candidate.IndexNumber != null ? `${episodeLabel(candidate.EpisodeLabels, candidate.AirDate, `S${candidate.ParentIndexNumber}·E${candidate.IndexNumber}`)} — ${candidate.Name}` : candidate.ProductionYear ?? ""}</small></button>)}</div></div></div> : null}
     </section> : null}
 
+    {filmEnding.offered && filmEnding.content ? <FilmEndingOffer session={session} content={filmEnding.content} controls={hud} onTake={openFilmEnding} /> : null}
+    {filmEnding.page && filmEnding.content ? <FilmEnding session={session} film={item} content={filmEnding.content} ended={filmEnding.page === "ended"} pane={upNextPane} onPlay={playOnDeck} onOpen={openTitle} onKeepWatching={keepWatching} onExit={() => exitPlayer()} /> : null}
+
     {subtitleSearch ? <SubtitleSearchDialog session={session} mediaFileId={subtitleSearch.fileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
     {aiDialog && aiStatus && aiStore.current ? <AiTranslateDialog store={aiStore.current.store} status={aiStatus} defaultTargetLanguage={aiDialog.language} onClose={closeAiTranslate}
       subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
@@ -3542,6 +3637,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         {hudTab === "Video" ? <div className="player-hud-video-grid">
           <div>
             {chapters.length ? <button data-tv-focusable="true" data-hud-row="detail-chapters" className="option-row" onClick={() => openPlaybackView("Chapters")}><span>Chapters</span><small>{currentChapterTitle ?? ""}</small></button> : null}
+            {episodesSeriesId ? <button data-tv-focusable="true" data-hud-row="detail-episodes" className="option-row" onClick={() => openPlaybackView("Episodes")}><span>Episodes</span><small>{episodeCode}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="detail-info" className="option-row" onClick={() => openPlaybackView("Info")}><span>Info</span></button>
             <div className="player-hud-eyebrow">Picture</div>
             {qualities.length ? <button data-tv-focusable="true" data-hud-row="quality" className="option-row" onClick={() => presentHudPicker("Quality", [{ label: "Auto", value: "auto" }, ...qualities.map(quality => ({ label: quality.preserves_source ? `Original${quality.height ? ` · ${quality.height}p` : playingFile?.resolution ? ` · ${playingFile.resolution}` : ""}` : quality.label, value: quality.label }))], qualityRef.current, "quality", value => selectQuality({ label: value }))}><span>Quality</span><small>{qualityRef.current === "auto" ? "Auto" : qualityRef.current}</small></button> : null}
@@ -3566,7 +3662,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
           {timingActions.inProgress && timingActions.percent != null ? <div className="player-hud-sync"><div className="ai-translate-bar"><div style={{ width: `${timingActions.percent}%` }} /></div>{timingActions.phaseLabel ? <p className="player-hud-note">{timingActions.phaseLabel}</p> : null}</div> : null}
           {(() => { const text = timingActions.forbidden ? FORBIDDEN_MESSAGE : timingActions.error ?? timingActions.result?.text ?? timingActions.note; const color = timingActions.forbidden ? undefined : timingActions.error ? "#FCA5A5" : timingActions.result?.warning ? "#FDE68A" : undefined; return text ? <p className="player-hud-note" style={color ? { color } : undefined}>{text}</p> : null; })()}
         </> : null}</> : appearance && styleView === "list" ? <>{SUBTITLE_APPEARANCE_FIELDS.map(([key, label]) => <button key={key} data-tv-focusable="true" data-style-key={key} className="option-row" onClick={() => openStyleView(key)}><span>{label}</span><small>{subtitleChoiceLabel(key, appearance[key])}</small></button>)}<div className="subtitle-settings-preview" style={{ color: appearance.fontColor, opacity: appearance.textOpacity / 100, fontFamily: appearance.fontFamily }}>Subtitle preview</div></> : appearance && styleView && styleView !== "list" ? SUBTITLE_APPEARANCE_CHOICES[styleView].map(choice => <button key={String(choice.value)} data-tv-focusable="true" data-style-choice={choice.value === appearance[styleView] ? "current" : ""} className="option-row" onClick={() => changeAppearance(styleView, choice.value)}><span>{choice.label}</span>{choice.value === appearance[styleView] ? <small>Current</small> : null}</button>) : null}</div> : null}
-        {hudTab === "Chapters" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" className="option-row" key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => { userSeek(chapter.start_seconds); closePanel(); }}><span>{chapter.title || `Chapter ${i + 1}`}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
+        {hudTab === "Episodes" && episodesSeriesId ? <><div className="player-hud-eyebrow over-pictures">{seriesLine || "Episodes"}</div>
+          <EpisodePictures session={session} playing={item} seriesId={episodesSeriesId} hideImages={hideUnwatchedImages} onPick={pickEpisode} />
+        </> : null}
+        {hudTab === "Chapters" ? chaptersHavePictures(chapters, trickplay) ? <><div className="player-hud-eyebrow over-pictures">Chapters</div>
+          <ChapterPictures session={session} chapters={chapters} current={currentChapterIndex} hideAhead={hideUnwatchedImages && item.Type === "Episode" && item.UserData?.Played !== true} previewAt={chapterPreview} previews={trickplay} previewVersion={sheetsVersion} clock={formatClock} onPick={pickChapter} />
+        </> : <div className="player-hud-list"><div className="player-hud-eyebrow">Chapters</div>{chapters.map((chapter, i) => <button data-tv-focusable="true" data-chapter-current={i === Math.max(0, currentChapterIndex) ? "" : undefined} className={`option-row${i === currentChapterIndex ? " selected" : ""}`} key={`${chapter.index}-${chapter.start_seconds}`} onClick={() => pickChapter(chapter)}><span>{chapterTitle(chapter, i)}</span><small>{formatClock(chapter.start_seconds)}</small></button>)}</div> : null}
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}
     </section> : null}

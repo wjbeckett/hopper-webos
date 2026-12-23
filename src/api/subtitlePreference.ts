@@ -120,6 +120,11 @@ export function autoSubtitleIndex(session: Session, detail: WatchDetail, version
   return pick ? pick.selectionIndex : -1;
 }
 
+/** The subtitle language the profile's settings come to for this title; null when none is set. */
+export function profileSubtitleLanguage(session: Session, detail: WatchDetail): string | null {
+  return subtitleContext(session, detail)?.preferredLanguage || null;
+}
+
 const prefsPath = (seriesId: string) => `/subtitle-prefs/${encodeURIComponent(seriesId)}`;
 
 /**

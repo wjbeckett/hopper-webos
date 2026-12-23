@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { mainCast, PAUSE_SCREEN_DELAY_MS, pauseFacts, pauseRest, pauseTimeLeft } from "../../core/pauseScreen";
+import { childsApp } from "../../core/childProfile";
 import { loadPlayerTitle, type PlayerTitle } from "../../core/playerTitle";
 import type { Session, SiloItem } from "../../types";
 
@@ -79,7 +80,7 @@ export function PauseScreen({ allowed, shown, session, item, seriesId, name, epi
 
   if (!mounted && !allowed) return null;
   const rest = pauseRest(shown ? now - shownAt.current : 0);
-  const facts = pauseFacts(title?.item ?? item, duration);
+  const facts = pauseFacts(title?.item ?? item, duration, childsApp(session));
   const cast = mainCast(title?.cast ?? []);
   const left = pauseTimeLeft(position, duration, new Date(now));
   return (

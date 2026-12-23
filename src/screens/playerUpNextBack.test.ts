@@ -98,4 +98,17 @@ describe("Back on the Up Next card (#428)", () => {
     expect(onBack.mock.calls[0][1].landOn?.Id).toBe(landOn);
     expect(onPlayNext).not.toHaveBeenCalled();
   });
+
+  it("ignores the release of an OK pressed before the card came up", async () => {
+    await show();
+    const ok = (type: "keydown" | "keyup") => act(async () => { document.body.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, cancelable: true })); });
+    await ok("keydown");
+    await end();
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    play.mockClear();
+    await ok("keyup");
+    expect(card()).not.toBeNull();
+    expect(play).not.toHaveBeenCalled();
+    expect(onPlayNext).not.toHaveBeenCalled();
+  });
 });

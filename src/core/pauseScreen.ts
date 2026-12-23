@@ -44,10 +44,11 @@ export function pauseRest(ms: number): { dimmed: boolean; x: number; y: number }
   return { dimmed: ms >= PAUSE_REST_AFTER_MS, x, y };
 }
 
-/** "PG-13", "2025", "1h 58m", "Drama", "Mystery": the facts, joined by dots on screen. */
-export function pauseFacts(item: SiloItem, durationSeconds: number): string[] {
+/** "PG-13", "2025", "1h 58m", "Drama", "Mystery": the facts, joined by dots on screen. For a child's profile the certificate and the length only, as on its title pages (#450). */
+export function pauseFacts(item: SiloItem, durationSeconds: number, child = false): string[] {
   const when = item.Type === "Episode" ? abbreviatedDate(item.AirDate ?? item.ReleaseDate) : item.ProductionYear ? String(item.ProductionYear) : "";
   const runtime = runtimeText(durationSeconds > 0 ? Math.round(durationSeconds / 60) : item.RuntimeMinutes);
+  if (child) return [item.ContentRating?.trim() ?? "", runtime].filter(Boolean);
   const genres = (item.Genres ?? []).map(genre => genre.trim()).filter(Boolean).slice(0, 2);
   return [item.ContentRating?.trim() ?? "", when, runtime, ...genres].filter(Boolean);
 }

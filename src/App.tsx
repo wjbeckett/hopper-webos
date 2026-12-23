@@ -1506,6 +1506,13 @@ export default function App() {
           settleAfterPlayer(route, exit.stopped);
           setRoute({ name: "player", ...onDeckStart(pick), borrowed });
         }}
+        onOpenTitle={(pick, position, ended, exit) => {
+          // A similar title after a film (#446), as from More Like This on that film's page: Back returns there.
+          const shown = leftForOnDeck(route.item, position, ended);
+          publishOwn(shown);
+          settleAfterPlayer(route, exit.stopped);
+          openSimilar(route.back?.name === "details" && route.back.item.Id === route.item.Id ? { ...route.back, item: shown } : { name: "details", item: shown, back: route.back }, pick);
+        }}
         onBack={(position, exit) => {
           const shown = applyResumeState(route.item, position);
           publishOwn(shown);

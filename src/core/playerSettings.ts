@@ -81,6 +81,9 @@ export function setLocalDolbyVisionEnabled(value: boolean) {
   writeLocal("player.dolby_vision_enabled", value);
 }
 
+/** Show After Skipping Back (#444): subtitles for a moment after a short skip back. On this TV only. */
+export const localSubtitlesAfterSkipBack = () => readLocalSetting("player.subtitles_after_skip_back") !== false;
+export const setLocalSubtitlesAfterSkipBack = (value: boolean) => writeLocal("player.subtitles_after_skip_back", value);
 
 function clampedMs(key: string, limit: number) {
   const value = Number(readLocalSetting(key));

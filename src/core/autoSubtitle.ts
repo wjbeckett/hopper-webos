@@ -65,7 +65,7 @@ const isHearingImpaired = (track: AutoSubtitleCandidate) => hearingImpaired(trac
 const signatureHearingImpaired = (signature: SubtitleTrackSignature) => hearingImpaired(signature.hearing_impaired, signature.label);
 
 /** A word starting with "comment", but not the French "comment" ("how"), which starts many file names. */
-const namesCommentary = (label: string | null | undefined) => /(^|[^a-z0-9])comment[a-z]/i.test(label ?? "");
+export const namesCommentary = (label: string | null | undefined) => /(^|[^a-z0-9])comment[a-z]/i.test(label ?? "");
 
 /** Hopper shows no image subtitles itself, so Silo burns every one of them into the picture. */
 const needsBurnIn = (track: AutoSubtitleCandidate) => /pgs|vobsub|dvd_?sub|dvb_?sub/i.test(track.codec ?? "");

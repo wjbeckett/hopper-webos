@@ -39,7 +39,7 @@ import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session } from "../types";
-import { LOCAL_SETTINGS_STORAGE } from "../core/playerSettings";
+import { LOCAL_SETTINGS_STORAGE, localSubtitlesAfterSkipBack, setLocalSubtitlesAfterSkipBack } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
@@ -431,6 +431,7 @@ export function SettingsScreen({
   const refocusAfterLoad = useRef(false);
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
+  const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
   const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -1603,6 +1604,16 @@ export function SettingsScreen({
     });
   }
 
+  /** Subtitles for a moment after skipping back (#444). Kept on this TV. */
+  function renderSkipBackSubtitles() {
+    return (
+      <section className="settings-group">
+        <h3>While Watching</h3>
+        {toggleRow("subtitles-after-skip-back", "Show After Skipping Back", afterSkipBack, () => { setAfterSkipBack(!afterSkipBack); setLocalSubtitlesAfterSkipBack(!afterSkipBack); })}
+      </section>
+    );
+  }
+
   /**
    * The caption bar's line for a row (#334): what the focused control does, as Android TV shows it under
    * the pane. Rows without one show the category's description. Status lines (a failed reset, a speed
@@ -1612,6 +1623,7 @@ export function SettingsScreen({
     if (!key) return undefined;
     const group = [...keysByCategory.general, ...keysByCategory.subtitles].find(entry => entry.keys.includes(key));
     if (group?.footer) return group.footer;
+    if (key === "subtitles-after-skip-back") return "With subtitles off, a skip back of up to 30 seconds shows them until you're past where you were. Kept on this TV.";
     if (key === "subtitle-match-device") return "Uses this TV's own caption settings instead of the appearance below. Kept on this TV.";
     if (key === "subtitle-device-only") return subtitleDeviceOnly || brightness?.deviceOnly ? "Style and brightness stay on this device." : "Shared across your devices.";
     if (key === "subtitle-appearance-reset") return "Restores font, color, background, position, and brightness to defaults.";
@@ -1695,7 +1707,7 @@ export function SettingsScreen({
       </section>
     ) : <LoadingState />;
   } else if (category === "subtitles") {
-    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSubtitleAppearance()}</>;
+    pane = <>{renderGroups(keysByCategory.subtitles)}{renderSkipBackSubtitles()}{renderSubtitleAppearance()}</>;
   } else if (category === "general") {
     pane = <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderScreensaver()}</>;
   } else if (category === "appearance") {

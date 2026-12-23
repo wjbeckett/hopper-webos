@@ -1,4 +1,4 @@
-import { playbackUrl, type PlaybackPlan } from "../api/playback";
+import { playbackUrl, type PlaybackPlan, type SubtitleInventory } from "../api/playback";
 import type { Session } from "../types";
 
 function srtToVtt(text: string) {
@@ -78,25 +78,58 @@ export async function attachSidecarSubtitle(video: HTMLVideoElement, plan: Playb
   return loadCueTrack(video, session, headers, artifact.url, artifact.format, sidecarCueShift(plan), "Sidecar", delayMs);
 }
 
-async function loadCueTrack(video: HTMLVideoElement, session: Session, headers: Record<string, string>, url: string, format: string | undefined, shift: number, label: string, delayMs: number): Promise<TextTrack | null> {
-  const response = await fetch(playbackUrl(session, url), { headers });
+async function fetchCues(session: Session, headers: Record<string, string>, url: string, format: string | undefined, signal?: AbortSignal) {
+  const response = await fetch(playbackUrl(session, url), { headers, signal });
   if (!response.ok) return null;
   let text = await response.text();
   if (!/webvtt/i.test(format ?? "") && (format ?? "").toLowerCase() !== "vtt" && !text.trimStart().startsWith("WEBVTT")) {
     text = srtToVtt(text);
   }
-  const cues = placeSidecarCues(parseSubtitleCues(text), shift);
-  if (!cues.length) return null;
-  const track = video.addTextTrack("subtitles", label, "");
-  track.mode = "showing";
-  for (const cue of cues) {
+  return parseSubtitleCues(text);
+}
+
+/** Adds cues timed from the start of the file to `track`, on the video's clock (see sidecarCueShift). */
+export function addSidecarCues(track: TextTrack, cues: Array<{ start: number; end: number; text: string }>, shift: number, delayMs: number) {
+  for (const cue of placeSidecarCues(cues, shift)) {
     const base: [number, number] = [cue.start, cue.end];
     const [start, end] = delayedCueTimes(base, delayMs);
     const vtt = new VTTCue(start, end, cue.text);
     cueBase.set(vtt, base);
     track.addCue(vtt);
   }
+}
+
+async function loadCueTrack(video: HTMLVideoElement, session: Session, headers: Record<string, string>, url: string, format: string | undefined, shift: number, label: string, delayMs: number): Promise<TextTrack | null> {
+  const cues = await fetchCues(session, headers, url, format);
+  if (!cues?.length) return null;
+  const track = video.addTextTrack("subtitles", label, "");
+  track.mode = "showing";
+  addSidecarCues(track, cues, shift, delayMs);
   return track;
+}
+
+/**
+ * The cues of `track` around one part of the title, timed from the start of the file. For a track
+ * inside the media file Silo reads only that part (`position` and `duration`): the whole track can
+ * mean reading the whole film, and its words come in order from the start. A subtitle file is small
+ * and comes whole; `whole` says so. Null when it can't be read.
+ */
+export async function loadSidecarWindow(session: Session, headers: Record<string, string>, track: SubtitleInventory, from: number, to: number, signal?: AbortSignal) {
+  if (!track.url) return null;
+  const whole = track.source.trim().toLowerCase() !== "embedded";
+  const url = whole ? track.url : `${track.url}${track.url.includes("?") ? "&" : "?"}position=${from}&duration=${to - from}`;
+  const cues = await fetchCues(session, headers, url, track.codec, signal);
+  return cues && { cues, whole };
+}
+
+/** The headers a sidecar is fetched with: the sign-in's, the profile's and the stream's own. */
+export function sidecarHeaders(session: Session, plan: Pick<PlaybackPlan, "stream">): Record<string, string> {
+  return {
+    Authorization: `Bearer ${session.accessToken}`,
+    ...(session.profileId ? { "X-Profile-Id": session.profileId } : {}),
+    ...(session.profileToken ? { "X-Profile-Token": session.profileToken } : {}),
+    ...(plan.stream.headers ?? {})
+  };
 }
 
 /** Image subtitles can't be drawn as text, and styled ASS/SSA needs a renderer Hopper doesn't have. */

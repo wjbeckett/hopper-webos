@@ -41,6 +41,7 @@ describe("the pause screen's text (#445)", () => {
   it("lists a film's facts, and an episode's air date in place of the year", () => {
     const film = { Id: "m", Name: "F", Type: "Movie", ContentRating: "PG-13", ProductionYear: 2025, Genres: ["Drama", "Mystery", "War"] } as SiloItem;
     expect(pauseFacts(film, 7080)).toEqual(["PG-13", "2025", "1h 58m", "Drama", "Mystery"]);
+    expect(pauseFacts(film, 7080, true)).toEqual(["PG-13", "1h 58m"]);
     const facts = pauseFacts({ ...film, Type: "Episode", AirDate: "2025-11-04", ContentRating: undefined, RuntimeMinutes: 45 }, 0);
     expect(facts[0]).toMatch(/2025/);
     expect(facts[0]).not.toBe("2025");
