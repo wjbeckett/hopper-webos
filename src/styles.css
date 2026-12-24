@@ -319,6 +319,8 @@ textarea:hover:not(:focus) {
   background-position: center;
   background-size: cover;
   transform: scale(1.03);
+  filter: none;
+  opacity: .72;
 }
 
 .spoiler-hidden-image { filter: blur(22px); transform: scale(1.08); }
@@ -3754,11 +3756,6 @@ textarea:hover:not(:focus) {
 
 .compact-empty-state {
   min-height: 180px;
-}
-
-.details-backdrop {
-  filter: none;
-  opacity: .72;
 }
 
 .details-scrim {
