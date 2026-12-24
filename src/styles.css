@@ -2950,7 +2950,7 @@ textarea:hover:not(:focus) {
 }
 
 /* The grid keeps 16 px inside its scroller for the focus ring, so its cards start at the edge. */
-.content-screen.library-screen:not(.home-screen) { padding-left: calc(var(--edge) - var(--space-16)); padding-right: calc(var(--edge) - var(--space-16)); }
+.content-screen.library-screen:not(.home-screen), .content-screen.library-collections-screen:not(.home-screen) { padding-left: calc(var(--edge) - var(--space-16)); padding-right: calc(var(--edge) - var(--space-16)); }
 
 .content-screen.profile-selection-screen {
   display: flex;
