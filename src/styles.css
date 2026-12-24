@@ -2949,6 +2949,9 @@ textarea:hover:not(:focus) {
   background: transparent;
 }
 
+/* The grid keeps 16 px inside its scroller for the focus ring, so its cards start at the edge. */
+.content-screen.library-screen:not(.home-screen) { padding-left: calc(var(--edge) - var(--space-16)); padding-right: calc(var(--edge) - var(--space-16)); }
+
 .content-screen.profile-selection-screen {
   display: flex;
   flex-direction: column;
@@ -2956,7 +2959,7 @@ textarea:hover:not(:focus) {
   justify-content: center;
   /* The picker is always shown without the top bar, so it fills the screen. */
   min-height: 100vh;
-  padding: 22px clamp(28px, 5vw, 72px) 30px;
+  padding: 22px var(--edge) 30px;
   background:
     radial-gradient(ellipse at 50% 34%, rgba(116, 128, 164, .2), transparent 48%),
     radial-gradient(ellipse at 18% 82%, rgba(75, 96, 142, .12), transparent 45%),
