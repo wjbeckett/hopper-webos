@@ -5437,7 +5437,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   will-change: transform;
   transition: transform 110ms ease-out;
 }
-.home-rails { position: absolute; z-index: 4; top: auto; right: 0; bottom: 0; left: 0; height: var(--home-band, 60%); isolation: isolate; overscroll-behavior: contain; padding: 20px var(--edge) 36vh; scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px); overflow: hidden; }
+.home-rails { position: absolute; z-index: 4; top: auto; right: 0; bottom: 0; left: 0; height: var(--home-band, 60%); isolation: isolate; overscroll-behavior: contain; padding: 20px var(--space-64) 36vh var(--edge); scrollbar-width: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px); overflow: hidden; }
 .home-rails-inner {
   position: relative;
   will-change: transform;
