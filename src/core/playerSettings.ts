@@ -122,6 +122,14 @@ export function endShowsNextUp({ cardOpen, shuffled, enabled, episode }: { cardO
 }
 
 /**
+ * The title has ended with the Up Next card over it: leaving shows it watched, and Play doesn't start it
+ * again behind the card. A video can also read as ended with no card (between the parts of a book).
+ */
+export function endedOnNextUp(cardOpen: boolean, videoEnded: boolean) {
+  return cardOpen && videoEnded;
+}
+
+/**
  * Back on the Up Next card (#428): while the title still plays it closes the card and playback carries on,
  * as on Apple TV; once it has ended it leaves the player. The same with no countdown, in a shuffle and
  * with no next title.

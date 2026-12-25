@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself, endShowsNextUp } from "./playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself, endShowsNextUp, endedOnNextUp } from "./playerSettings";
 
 describe("when Up Next opens (#233)", () => {
   it("opens on crossing the chosen point before the end of the file", () => {
@@ -53,5 +53,14 @@ describe("the end of the media", () => {
     expect(endShowsNextUp(end)).toBe(true);
     expect(endShowsNextUp({ ...end, episode: false, shuffled: true })).toBe(true);
     expect(endShowsNextUp({ ...end, episode: false })).toBe(false);
+  });
+});
+
+describe("an ended title under the Up Next card", () => {
+  it("counts as ended only with the card open", () => {
+    expect(endedOnNextUp(true, true)).toBe(true);
+    // Between the parts of a book, or a Watch Party's last frame.
+    expect(endedOnNextUp(false, true)).toBe(false);
+    expect(endedOnNextUp(true, false)).toBe(false);
   });
 });

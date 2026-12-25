@@ -80,7 +80,7 @@ import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../cor
 import { endsWithPage } from "../core/filmEnding";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -586,7 +586,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [nextUpSeconds, setNextUpSeconds] = useState(DEFAULT_NEXT_UP_PROMPT_SECONDS);
   // `playback.next_up_enabled` (server settings revision 33; silo-apple #1219): Off plays an episode to
-  // the end with no Up Next, then closes. A server without the key leaves it on. Shuffle keeps its queue.
+  // the end with no Up Next, then closes (a card the viewer opened stays). A server without the key leaves it on. Shuffle keeps its queue.
   const [nextUpSetting, setNextUpSetting] = useState<unknown>(true);
   const nextUpEnabled = nextUpOpensItself(nextUpSetting, shuffle != null);
   const [upNext, setUpNext] = useState<SiloItem | null>(null);
@@ -1276,6 +1276,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (!nextUpEnabled) setUpNextCountdown(null);
   }, [nextUpEnabled]);
+
+  // Keep Watching goes at the end; if focus was on it, it moves to the card's first button.
+  useEffect(() => {
+    if (!upNextCard?.videoEnded || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector<HTMLElement>(".player-next-up-panel [data-tv-focusable='true']")?.focus({ preventScroll: true });
+  }, [upNextCard?.videoEnded]);
 
   // Audio Guidance turned on while the card was counting: the count stops, and the viewer chooses (#459).
   const listening = useSyncExternalStore(subscribeAudioGuidance, audioGuidanceOn);
@@ -2265,7 +2271,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** Plays; during the TV player's start, undoes a pause the viewer made while it loaded. */
   function playVideo() {
     const video = videoRef.current;
-    if (!video || filmEndingRef.current.hasEnded()) return;
+    if (!video || filmEndingRef.current.hasEnded() || endedOnNextUp(ui.current.upNextOpen, video.ended)) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
@@ -2459,7 +2465,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // Read it before closing: destroying hls.js detaches the video, which can reset its clock.
     const position = savedPosition();
     // Left from the card after the end: the title shows as watched, not stopped at its last second.
-    const ended = videoRef.current?.ended === true;
+    const ended = endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true);
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
