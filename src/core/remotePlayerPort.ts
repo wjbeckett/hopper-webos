@@ -115,7 +115,7 @@ export type RemotePlayerState = {
 export type SeekResult = { kind: "landed"; position: number } | { kind: "failed" } | { kind: "replaced" };
 
 /**
- * The player as the remote engine drives it. None of these brings the controls up, and the actions
+ * The player as the remote engine drives it. None of these brings the controls up unless `byViewer`, and the actions
  * answer false, having done nothing, when the player can't do them (a Watch Party, a failure on
  * screen, no stream).
  */
@@ -125,8 +125,9 @@ export interface RemotePlayerPort {
   position(): number | null;
   /** Every change of the video's clock, while subscribed. Returns the unsubscribe. */
   watch(listener: (sample: PlayerSample) => void): () => void;
-  play(): boolean;
-  pause(): boolean;
+  /** `byViewer`: the viewer at this TV asked for it through their group, so it acts as their press does. */
+  play(byViewer?: boolean): boolean;
+  pause(byViewer?: boolean): boolean;
   /** Stops the picture to wait for another screen. The player still shows itself as playing. */
   hold(): boolean;
   /**
@@ -135,7 +136,7 @@ export interface RemotePlayerPort {
    */
   release(): boolean;
   /** Seeks without changing whether it plays. Resolves once the picture is there, or can't get there. */
-  seek(seconds: number): Promise<SeekResult>;
+  seek(seconds: number, byViewer?: boolean): Promise<SeekResult>;
   /**
    * Leaves the player, or only waits if it has closed already. True once the server has accepted the
    * stop of everything it started, a start still under way included; false when it didn't, and in a

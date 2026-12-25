@@ -71,6 +71,8 @@ server is up to its operator. For the Silo server software, see
 - **Silo Control through your server:** where your server supports it, Hopper tells the server the
   TV's name while a profile is open and, during a film or episode, what is playing and where it
   has got to, so that other devices signed in to the same profile can see the TV and send it titles.
+  When the TV plays in a group with other screens, your play, pause and seek presses go to the
+  server too, so that it can pass them on.
   This goes only to your server.
 - **Phone remote:** while you're signed in, Hopper announces itself on your home network (mDNS)
   so the Silo phone app can find the TV and control playback. The announcement carries the TV's

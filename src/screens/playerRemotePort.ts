@@ -28,8 +28,11 @@ export type RemotePortHost = {
   /** The player's own Play and Pause. */
   play(): void;
   pause(): void;
-  /** The player's own seek, false when it can't. `onFailed`: Silo refused the new stream it needed. */
-  seek(seconds: number, onFailed: () => void): boolean;
+  /**
+   * The player's own seek, false when it can't. `onFailed`: Silo refused the new stream it needed.
+   * `byViewer`: the viewer at this TV asked for it through their group.
+   */
+  seek(seconds: number, onFailed: () => void, byViewer?: boolean): boolean;
   /** Leaves as Back does, then as `stopped`. */
   exit(): Promise<boolean>;
   /** Whether the server accepted the stops of everything this player started. */
@@ -134,19 +137,19 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
         watchTimer = undefined;
       };
     },
-    play() {
+    play(byViewer) {
       const video = host().video();
       if (!video || !acts()) return false;
       // A stopped video plays, now or when its stream is ready: that event is ours.
-      if (video.paused) quiet.expect("play", "remote");
+      if (video.paused && !byViewer) quiet.expect("play", "remote");
       host().play();
       return true;
     },
-    pause() {
+    pause(byViewer) {
       const video = host().video();
       if (!video || !acts()) return false;
       // A held video is stopped already, so no event comes; the player's Pause sets its state.
-      if (!video.paused && !host().starting()) quiet.expect("pause", "remote");
+      if (!byViewer && !video.paused && !host().starting()) quiet.expect("pause", "remote");
       host().pause();
       still = true;
       return true;
@@ -168,7 +171,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
       return true;
     },
     release,
-    seek(seconds) {
+    seek(seconds, byViewer) {
       const video = host().video();
       if (!video || !acts() || !Number.isFinite(seconds)) return Promise.resolve({ kind: "failed" });
       seeking?.finish({ kind: "replaced" });
@@ -188,7 +191,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
         const landing = new SeekLanding(performance.now());
         const duration = host().state().duration;
         const target = Math.max(0, duration > 0 ? Math.min(seconds, duration) : seconds);
-        if (!host().seek(target, () => mine.finish({ kind: "failed" }))) { mine.finish({ kind: "failed" }); return; }
+        if (!host().seek(target, () => mine.finish({ kind: "failed" }), byViewer)) { mine.finish({ kind: "failed" }); return; }
         timer = window.setInterval(() => {
           const element = host().video();
           if (!element || !acts()) { mine.finish({ kind: "failed" }); return; }

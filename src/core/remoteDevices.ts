@@ -5,16 +5,19 @@
  * and stop it. The answer rules follow Android's `RemoteDevices.kt`; the poll's own rules are in
  * `core/remoteRoster.ts`, the player's side in `core/remotePlayerPort.ts`.
  *
- * Not built: group timing, so an `add` is declined, and the TV's own room picker.
+ * In a group, the viewer's own Play, Pause and seeks go to it (`core/remoteGroupControl.ts`).
+ *
+ * Not built: keeping in step, so an `add` is declined, and the TV's own room picker.
  */
 import {
-  getRemoteSupport, remoteDisabled, respondRemotePlayback, syncRemotePlayback,
-  type RemoteCommand, type RemoteResponseRequest, type RemoteSnapshot, type RemoteSupport, type RemoteSyncRequest
+  getRemoteSupport, remoteDisabled, requestRemotePlayback, respondRemotePlayback, syncRemotePlayback,
+  type RemoteCommand, type RemoteOperationRequest, type RemoteResponseRequest, type RemoteSnapshot, type RemoteSupport, type RemoteSyncRequest
 } from "../api/remotePlayback";
 import { ApiError, mayPass } from "../api/errors";
 import { tvName } from "../platform/tvName";
 import type { Session } from "../types";
 import { showAppNotice } from "./appNotice";
+import { createGroupControls, registerGroupControls } from "./remoteGroupControl";
 import {
   remotePlayerPort, remoteStartTitle, subscribeRemotePlayerPort,
   type RemotePlayerPort, type RemoteStartOutcome, type RemoteStartRequest
@@ -56,6 +59,7 @@ export type RemoteDevicesDeps = {
   capabilities(signal: AbortSignal): Promise<RemoteSupport>;
   sync(request: RemoteSyncRequest, signal: AbortSignal): Promise<RemoteSnapshot>;
   respond(response: RemoteResponseRequest, signal: AbortSignal): Promise<RemoteSnapshot>;
+  operate(request: RemoteOperationRequest, signal: AbortSignal): Promise<RemoteSnapshot>;
   name(): Promise<string>;
   host: RemoteDevicesHost;
   /** `performance.now()`. */
@@ -133,6 +137,22 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   let seen: (Reading & { paused: boolean }) | null = null;
   let ticker: number | undefined;
   let unsubscribe: (() => void) | undefined;
+  let unregisterControls: (() => void) | undefined;
+
+  const controls = createGroupControls({
+    snapshot: () => running ? roster?.snapshot ?? null : null,
+    operate: (request, signal) => deps.operate(request, signal).catch(cause => {
+      if (remoteDisabled(cause)) suspend();
+      throw cause;
+    }),
+    receive: snapshot => { if (running) receive(snapshot, "reply"); },
+    refresh: () => {
+      dirty = true;
+      waiting?.abort();
+      signal();
+    },
+    failed: () => showAppNotice(FAILED_NOTICE)
+  });
 
   const signal = () => [...waiters].forEach(check => check());
   /** Resolves once `test` holds (looked at on every signal), after `ms`, or when the loop ends. */
@@ -253,10 +273,12 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       command = null;
       ledger.clear();
       clock.reset();
+      controls.forget();
       dropStart();
     }
     roster = { snapshot, observedAtMs: clock.observedAt(snapshot.server_ms, deps.now()) };
     signal();
+    controls.observe(snapshot);
     dispatch();
     return order;
   }
@@ -477,11 +499,16 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const port = remotePlayerPort();
     if (!live(cmd) || !port || !port.state().ready || !matches(cmd, port)) return failed;
     const applied: RemoteResponseRequest = { command_id: cmd.id, result: "applied", session_id: cmd.session_id };
+    // A control this viewer asked the group for acts as their press does: controls and pause screen.
+    const own = controls.own(cmd.operation_id);
     if (cmd.action === "seek") {
       if (!(cmd.position >= 0)) return failed;
-      return commit(cmd, port.seek(cmd.position).then(result => result.kind === "failed" ? failed : applied), SEEK_REFUSAL_MS, applied);
+      const landed = port.seek(cmd.position, own);
+      controls.carriedOut(cmd.operation_id);
+      return commit(cmd, landed.then(result => result.kind === "failed" ? failed : applied), SEEK_REFUSAL_MS, applied);
     }
-    if (!(cmd.action === "play" ? port.play() : port.pause())) return failed;
+    if (!(cmd.action === "play" ? port.play(own) : port.pause(own))) return failed;
+    controls.carriedOut(cmd.operation_id);
     committed = Promise.resolve(applied);
     const read = await readPosition(port);
     return read ? { ...applied, position: Math.max(0, read.position), ...sampledAt(serverNow()) } : applied;
@@ -591,6 +618,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     clock.reset();
     roster = null;
     seen = null;
+    unregisterControls = registerGroupControls(controls);
     void poll(mine).catch(cause => log("the poll ended", { reason: String(cause) }));
   }
 
@@ -606,6 +634,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     command = null;
     committed = null;
     dropStart();
+    unregisterControls?.();
+    controls.forget();
     unwatchPlayer();
     waiting?.abort();
     waiting = null;
@@ -648,6 +678,7 @@ export function startRemoteDevices(getSession: () => Session | null, host: Remot
     capabilities: async signal => getRemoteSupport(session(), signal),
     sync: async (request, signal) => syncRemotePlayback(session(), request, signal),
     respond: async (response, signal) => respondRemotePlayback(session(), response, signal),
+    operate: async (request, signal) => requestRemotePlayback(session(), request, signal),
     name: tvName,
     host,
     now: () => performance.now()

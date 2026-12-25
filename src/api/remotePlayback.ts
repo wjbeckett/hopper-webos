@@ -262,8 +262,8 @@ export function syncRemotePlayback(session: Session, request: RemoteSyncRequest,
 }
 
 /** Asks for a move, a group change, a shared control or a saved group. A 200 can still mean pending. */
-export function requestRemotePlayback(session: Session, request: RemoteOperationRequest): Promise<RemoteSnapshot> {
-  return snapshotFrom(session, "/operations", request);
+export function requestRemotePlayback(session: Session, request: RemoteOperationRequest, signal?: AbortSignal): Promise<RemoteSnapshot> {
+  return snapshotFrom(session, "/operations", request, signal);
 }
 
 /** Answers a command this screen received. A retry sends the same answer again. */
