@@ -94,6 +94,12 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
   function release() {
     const video = host().video();
     if (!video || !held || !acts()) return false;
+    // The sleep timer ran out: a Play here would end it, so the hold ends with the TV paused.
+    if (host().state().asleep) {
+      host().pause();
+      still = true;
+      return true;
+    }
     endHold();
     still = false;
     if (video.paused) quiet.expect("play", "hold");

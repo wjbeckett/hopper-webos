@@ -17,3 +17,9 @@ export function subscribeRemoteStatus(listener: (text: string | null) => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+
+/** The playback attempt this TV is opening to come into a group, while the server still lists the command. */
+let joining: string | null = null;
+
+export const setJoiningAttempt = (attemptId: string | null) => { joining = attemptId; };
+export const joiningAttempt = () => joining;

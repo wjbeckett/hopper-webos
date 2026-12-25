@@ -240,7 +240,8 @@ export class PositionTracker {
 
   /** The picture is about to be stopped. */
   freeze(raw: number | null, nowMs: number) {
-    this.frozen = this.playing(nowMs) ?? raw;
+    // Stopped already: what was read then is better than the clock now.
+    this.frozen = this.playing(nowMs) ?? this.frozen ?? raw;
     this.previous = this.last = null;
   }
 

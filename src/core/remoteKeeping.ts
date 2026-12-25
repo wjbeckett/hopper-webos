@@ -137,7 +137,8 @@ export function createKeeper(deps: KeeperDeps) {
     let first = true;
     unwatch = wanted.watch(sample => {
       if (first) first = false;
-      else tracker.add(sample);
+      // A clock still catching up with a hold says nothing about where the picture plays.
+      else if (!wanted.state().held) tracker.add(sample);
     });
   }
 
@@ -200,6 +201,12 @@ export function createKeeper(deps: KeeperDeps) {
 
   // -------------------------------------------------------------------------
   // Holds
+
+  /** The picture is about to be paused: keep where it is, which the clock shows up to 200 ms late. */
+  function pausing() {
+    const port = remotePlayerPort();
+    if (port) tracker.freeze(port.position(), deps.now());
+  }
 
   function hold(port: RemotePlayerPort): boolean {
     tracker.freeze(port.position(), deps.now());
@@ -422,7 +429,7 @@ export function createKeeper(deps: KeeperDeps) {
       gap.clear();
       if (catchUpOnly || drift.commandSettling(now)) return;
       stopCorrecting();
-      if (leader.paused) { tracker.freeze(port.position(), now); port.pause(); }
+      if (leader.paused) { pausing(); port.pause(); }
       else port.play();
       return;
     }
@@ -535,7 +542,7 @@ export function createKeeper(deps: KeeperDeps) {
     if (!port || !grouped(port)) return null;
     let behind = 0;
     if (followed() && port.state().paused) {
-      const at = port.position();
+      const at = here(port);
       const off = at === null ? 0 : command.position - at;
       if (Math.abs(off) <= MAX_HEAD_START_SECONDS) behind = off;
     }
@@ -546,7 +553,7 @@ export function createKeeper(deps: KeeperDeps) {
   function timeResume() {
     const port = remotePlayerPort();
     if (!port || !grouped(port) || !port.state().paused) return;
-    const from = port.position();
+    const from = here(port);
     if (from === null) return;
     const mine: Job = { cancelled: false, port };
     const began = deps.now();
@@ -561,9 +568,11 @@ export function createKeeper(deps: KeeperDeps) {
   function park(to: number, byViewer = false): Promise<SeekResult> | null {
     const port = remotePlayerPort();
     const state = port?.state();
-    if (!port || !state || !followed() || state.paused || state.duration > 0 && to + PARK_SECONDS + timings.seek >= state.duration) return null;
+    if (!port || !state || !followed() || state.paused) return null;
     const short = shortfalls.of(state.fileId);
     const playing = short > SHORT_SECONDS;
+    // No room to aim past the target without reaching the end, which would finish the title.
+    if (state.duration > 0 && to + PARK_SECONDS + timings.seek + (playing ? short : 0) >= state.duration - END_MARGIN_SECONDS) return null;
     title = state.contentId;
     if (!playing) hold(port);
     else port.correcting();
@@ -624,7 +633,8 @@ export function createKeeper(deps: KeeperDeps) {
     try {
       // Somebody at this TV may press Play first. Then nothing holds it any longer.
       const cue = () => port.state().paused ? leader() : null;
-      const end = await release(mine, START_SEEK_MARGIN_SECONDS, () => { port.play(); }, cue);
+      // Nor does it end a sleep timer that ran out, which a Play here would.
+      const end = await release(mine, START_SEEK_MARGIN_SECONDS, () => { if (!port.state().asleep) port.play(); }, cue);
       // Wait beside it. The server tells this screen when to play.
       if (end === "leader-paused") {
         const lead = leader();
@@ -683,7 +693,7 @@ export function createKeeper(deps: KeeperDeps) {
   }
 
   return {
-    observe, look, realign, report, begin, end, aim, applied, playEarlyMs, timeResume, park, opening, join, joinEnded, reset,
+    observe, look, realign, report, pausing, begin, end, aim, applied, playEarlyMs, timeResume, park, opening, join, joinEnded, reset,
     grouped: () => grouped(),
     follows: () => followed() !== null,
     pausedHere: () => { pausedHere = true; }

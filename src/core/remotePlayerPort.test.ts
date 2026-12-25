@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RemoteCommand } from "../api/remotePlayback";
-import { QuietMedia, registerRemotePlayerPort, remotePlayerPort, remoteStartChoices, remoteStartTitle, SEEK_LANDING_TIMEOUT_MS, SeekLanding, subscribeRemotePlayerPort, type RemotePlayerPort } from "./remotePlayerPort";
+import { joinStart, QuietMedia, registerRemotePlayerPort, remotePlayerPort, remoteStartChoices, remoteStartTitle, SEEK_LANDING_TIMEOUT_MS, SeekLanding, subscribeRemotePlayerPort, type RemotePlayerPort } from "./remotePlayerPort";
 
 const attempt = "11111111-2222-3333-4444-555555555555";
 const command: RemoteCommand = { id: "c", operation_id: "o", operation_action: "launch", action: "start", expires_at_ms: 1, content_id: "m1", file_id: "42", playback_attempt_id: attempt, position: 90, paused: false, audio_track_id: "file:42:audio:1", subtitle_track_id: "file:42:subtitle:0" };
@@ -96,4 +96,13 @@ it("keeps the newest player's port", () => {
   expect(remotePlayerPort()).toBeNull();
   expect(listener).toHaveBeenCalledTimes(3);
   stop();
+});
+
+describe("joinStart", () => {
+  it("opens no closer to the end than 2 s", () => {
+    expect(joinStart(100, 6000)).toBe(100);
+    expect(joinStart(6003, 6000)).toBe(5998);
+    expect(joinStart(10, 1)).toBe(0);
+    expect(joinStart(6003, undefined)).toBe(6003);
+  });
 });

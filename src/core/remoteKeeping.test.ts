@@ -19,6 +19,8 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
     short: over.short ?? 0,
     seekMs: 300,
     seeking: false,
+    /** The last step a stopped clock shows. */
+    stale: null as number | null,
     /** The target a stopped picture reports until it plays. */
     claimed: null as number | null,
     calls: [] as string[],
@@ -28,10 +30,14 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
     moving: () => !tv.paused && !tv.held && !tv.seeking,
     clock() {
       if (tv.claimed !== null && !tv.moving()) return tv.claimed;
-      return tv.moving() ? tv.base + Math.floor(Math.max(0, Date.now() - tv.since) / 200) * 0.2 : tv.base;
+      return tv.moving() ? tv.base + Math.floor(Math.max(0, Date.now() - tv.since) / 200) * 0.2 : tv.stale ?? tv.base;
     },
-    stop() { tv.base = tv.at(); },
-    go() { tv.since = Date.now() + 100; tv.claimed = null; },
+    stop() {
+      if (!tv.moving()) return;
+      tv.stale = tv.clock();
+      tv.base = tv.at();
+    },
+    go() { tv.since = Date.now() + 100; tv.claimed = tv.stale = null; },
     port: null as unknown as RemotePlayerPort
   };
   tv.port = {
@@ -63,6 +69,7 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
           tv.seeking = false;
           tv.base = seconds - tv.short;
           tv.since = Date.now();
+          tv.stale = null;
           tv.claimed = tv.moving() ? null : seconds;
           resolve({ kind: "landed", position: tv.moving() ? tv.base : seconds });
         }, tv.seekMs);
@@ -260,6 +267,32 @@ describe("a leader", () => {
     const { keeper } = setup(tv, server);
     await pass(2_150);
     expect(keeper.report()!.position).toBeCloseTo(tv.at(), 1);
+  });
+});
+
+describe("a commanded pause", () => {
+  it("says where the picture stopped, not where the clock last stepped", async () => {
+    const server = world({ leads: false });
+    const tv = fakeTv({ position: 100 });
+    const { keeper } = setup(tv, server);
+    await pass(2_190);
+    keeper.pausing();
+    tv.port.pause();
+    await pass(500);
+    expect(tv.clock()).toBeLessThan(tv.base - 0.1);
+    expect(keeper.report()!.position).toBeCloseTo(tv.base, 2);
+  });
+});
+
+describe("a shared seek near the end", () => {
+  it("isn't aimed past the target when that would finish the title", async () => {
+    const server = world();
+    const tv = fakeTv({ position: 98, short: 3 });
+    const { keeper } = setup(tv, server);
+    // Long enough to learn that this file lands short.
+    await pass(30_000);
+    expect(keeper.park(5_995)).toBeNull();
+    expect(keeper.park(5_900)).not.toBeNull();
   });
 });
 

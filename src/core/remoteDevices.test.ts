@@ -6,7 +6,7 @@ import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, JOINING_STATUS,
 import { currentAppNotice } from "./appNotice";
 import { groupControls } from "./remoteGroupControl";
 import { registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
-import { currentRemoteStatus } from "./remoteStatus";
+import { currentRemoteStatus, joiningAttempt } from "./remoteStatus";
 
 const ATTEMPT = "11111111-2222-3333-4444-555555555555";
 
@@ -312,6 +312,45 @@ describe("a start", () => {
     await pass(5_000);
     expect(results()).toEqual(["started"]);
     expect(currentRemoteStatus()).toBeNull();
+  });
+
+  /** A phone that plays on at 600 s, and an `add` or `next` that this TV is opening. */
+  async function joiningBesideAPhone(operation: "add" | "next") {
+    const phone = { id: "phone", name: "Phone", platform: "android", leader: false, session_id: "S9", content_id: "m1", file_id: "7", position: 600, paused: false };
+    const began = Date.now();
+    const snapshot = server.snapshot;
+    server.snapshot = () => ({ ...snapshot(), devices: [{ ...phone, position: 600 + (Date.now() - began) / 1000 }] });
+    await begin();
+    await deliver([startCommand({ operation_action: operation })]);
+    const player = fakePlayer({ paused: true });
+    player.at = opened[0].position;
+    opened[0].outcome({ kind: "started", sessionId: "S1", attemptId: ATTEMPT, position: player.at, paused: true });
+    await pass(1_000);
+    return player;
+  }
+
+  it("says nothing failed when Back leaves a title while it joins", async () => {
+    const player = await joiningBesideAPhone("add");
+    player.unregister();
+    await pass(2_000);
+    expect(results()).toEqual(["failed"]);
+    expect(currentAppNotice()).toBeFalsy();
+  });
+
+  it("comes into a group's next episode as it does for an add", async () => {
+    await joiningBesideAPhone("next");
+    expect(opened[0]).toMatchObject({ paused: true, joining: true });
+    expect(opened[0].position).toBeGreaterThan(605);
+  });
+
+  it("is joining until the server has taken `started`", async () => {
+    const player = await joiningBesideAPhone("add");
+    expect(joiningAttempt()).toBe(ATTEMPT);
+    await pass(15_000);
+    player.at += 1;
+    await pass(5_000);
+    expect(results()).toEqual(["started"]);
+    expect(joiningAttempt()).toBeNull();
   });
 
   it("opens the player and answers started once, with the first frame's position", async () => {

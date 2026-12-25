@@ -617,6 +617,29 @@ describe("the viewer's presses in a group (#526)", () => {
     }
   });
 
+  it("ends a hold without playing once the sleep timer has run out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      const click = (selector: string, text?: string) => act(async () => {
+        Array.from(host!.querySelectorAll<HTMLElement>(selector)).find(element => text == null || element.textContent?.startsWith(text))!.click();
+      });
+      await act(async () => { port().hold(); });
+      await click("button[aria-label='Playback']");
+      await click("button", "Sleep timer");
+      await click("button", "15m");
+      vi.setSystemTime(Date.now() + 15 * 60_000);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      // A correction is called off the moment the timer runs out.
+      const plays = media.plays;
+      await act(async () => { port().release(); });
+      expect([media.plays, media.paused, port().state().held, port().state().asleep]).toEqual([plays, true, false, true]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(media.paused).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does another device's command here without asking", async () => {
     await run(() => port().pause());
     await run(() => void port().seek(50));

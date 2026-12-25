@@ -123,6 +123,15 @@ describe("PositionTracker", () => {
     expect(tracker.position(60, false, 1_250)).toBeNull();
   });
 
+  it("keeps the reading from the first stop", () => {
+    const tracker = new PositionTracker();
+    tracker.add(sample(10, 1_000));
+    tracker.add(sample(10.2, 1_200));
+    tracker.freeze(10.2, 1_350);
+    tracker.freeze(10.2, 1_900);
+    expect(tracker.position(10.2, true, 2_000)).toBeCloseTo(10.35);
+  });
+
   it("puts a stopped picture where it was told to stop", () => {
     const tracker = new PositionTracker();
     tracker.add(sample(10, 1_000));

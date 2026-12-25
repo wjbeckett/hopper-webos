@@ -68,10 +68,10 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
-import { remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
+import { joinStart, remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
 import { useRemotePlayerPort } from "./playerRemotePort";
 import { groupControls, type GroupAction } from "../core/remoteGroupControl";
-import { currentRemoteStatus } from "../core/remoteStatus";
+import { joiningAttempt } from "../core/remoteStatus";
 import { nextUpBack } from "../core/playerSettings";
 import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
@@ -1589,7 +1589,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
       // A party starts at the room's position exactly; the room's commands correct the rest.
       // So does a remote start (#526): exactly where the other device says, with no rewind.
-      const playbackStart = remote ? remote.position : party ? startPosition ?? 0 : startPosition === 0
+      const playbackStart = remote ? remote.joining ? joinStart(remote.position, selectedVersion.duration) : remote.position : party ? startPosition ?? 0 : startPosition === 0
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
       // A book of several files (#285): the position is the book's, so start the part it falls in,
@@ -2206,7 +2206,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const bounds = { start: offer.range.start, end: offer.range.end };
     // A party or a group never skips on its own: each screen would seek alone. The pill asks instead.
     // Nor does a screen still coming in to one, which isn't listed as in it yet.
-    const joining = Boolean(remote?.joining && currentRemoteStatus());
+    const joining = remote != null && joiningAttempt() === remote.attemptId;
     const action = partyRef.current || inGroup() || joining ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
     if (action === "skip") {
       if (!autoSkippedMarkers.current.has(key)) {

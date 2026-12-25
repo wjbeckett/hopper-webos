@@ -29,7 +29,7 @@ import {
   CommandLedger, commandLive, commandRemainingMs, POLL_START, pollFailed, pollSucceeded, pollWaitMs, presence, promptReply,
   RemoteClock, remoteEligible, snapshotOrder, type RemoteSample, type Roster, type SnapshotOrder
 } from "./remoteRoster";
-import { setRemoteStatus } from "./remoteStatus";
+import { setJoiningAttempt, setRemoteStatus } from "./remoteStatus";
 
 /** The app, as far as a remote start needs it. */
 export type RemoteDevicesHost = {
@@ -310,6 +310,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       dropStart();
     }
     roster = { snapshot, observedAtMs: clock.observedAt(snapshot.server_ms, deps.now()) };
+    // Listed until the server has taken `started`, which is when this TV shows as in the group.
+    setJoiningAttempt(snapshot.commands.find(entry => entry.operation_action === "add" || entry.operation_action === "next")?.playback_attempt_id ?? null);
     signal();
     controls.observe(snapshot);
     keeper.observe(snapshot);
@@ -451,6 +453,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   async function startTitle(cmd: RemoteCommand): Promise<RemoteResponseRequest | null> {
     const failed: RemoteResponseRequest = { command_id: cmd.id, result: "failed" };
     const adds = cmd.operation_action === "add";
+    // As Android's `joinsGroup`: a group's next episode is come into the same way.
+    const joins = adds || cmd.operation_action === "next";
     // With `direct_start` an add comes with no offer, so this TV says now whether it is free.
     const unasked = adds && cmd.action === "start" && !asked.delete(cmd.operation_id);
     if (unasked && remotePlayerPort()) return { command_id: cmd.id, result: "declined" };
@@ -464,14 +468,14 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (!deps.host.canOpen()) return unasked ? { command_id: cmd.id, result: "declined" } : failed;
     let outcome: RemoteStartOutcome | null = null;
     let outcomeAt = 0;
-    const cue = adds ? keeper.opening(cmd, serverNow) : null;
+    const cue = joins ? keeper.opening(cmd, serverNow) : null;
     const request: RemoteStartRequest = {
       ...title,
       ...cue?.open,
       outcome: result => { outcome = result; outcomeAt = serverNow(); signal(); }
     };
     start = request;
-    setRemoteStatus(cmd.operation_action === "move" ? MOVING_STATUS : adds || cmd.operation_action === "next" ? JOINING_STATUS : STARTING_STATUS);
+    setRemoteStatus(cmd.operation_action === "move" ? MOVING_STATUS : joins ? JOINING_STATUS : STARTING_STATUS);
     const mine = run;
     const opened = deps.now();
     deps.host.open(request);
@@ -484,7 +488,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       const gone = () => mine !== run || start !== request || !offered(cmd) || deps.now() >= opened + budget || !remotePlayerPort() || remotePlayerPort()!.state().failed;
       const joined = await keeper.join(cue.leader, gone);
       if (mine !== run || start !== request) return null;
-      if (!joined) result = { kind: "failed", reason: "did not come in beside the group" };
+      // A player that has gone meanwhile was closed here, with Back.
+      if (!joined) result = { kind: "failed", reason: remotePlayerPort() ? "did not come in beside the group" : "closed" };
     }
     setRemoteStatus(null);
     if (result?.kind === "started" && live(cmd)) {
@@ -585,10 +590,14 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       return done(told && told.serverMs !== null ? { ...applied, position: Math.max(0, told.position), sampled_at_ms: told.serverMs } : applied);
     }
     if (shared && cmd.action === "play") keeper.timeResume();
+    if (shared && cmd.action === "pause") keeper.pausing();
     if (!(cmd.action === "play" ? port.play(own) : port.pause(own))) return failed;
     controls.carriedOut(cmd.operation_id);
     committed = Promise.resolve(applied);
     if (shared && keeper.follows()) return done(applied);
+    // A paused leader says where it stopped, which its clock may not show yet.
+    const told = shared && cmd.action === "pause" ? keeper.report() : null;
+    if (told && told.serverMs !== null) return done({ ...applied, position: Math.max(0, told.position), sampled_at_ms: told.serverMs });
     const read = await readPosition(port);
     return done(read ? { ...applied, position: Math.max(0, read.position), ...sampledAt(serverNow()) } : applied);
   }
@@ -750,6 +759,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     waiting?.abort();
     waiting = null;
     roster = null;
+    setJoiningAttempt(null);
     lastPort = null;
     lastSample = null;
     signal();

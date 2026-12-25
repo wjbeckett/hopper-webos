@@ -78,6 +78,14 @@ export function remoteStartTitle(command: RemoteCommand): RemoteStartTitle | nul
   };
 }
 
+/**
+ * A screen joining a group opens ahead of the others, which near the end of a title could be past it
+ * and finish it: this far before the end at most.
+ */
+export function joinStart(position: number, duration: number | undefined): number {
+  return duration && duration > 0 ? Math.min(position, Math.max(0, duration - 2)) : position;
+}
+
 /** The start as the player's own choices: this file, and the tracks named. */
 export function remoteStartChoices(start: RemoteStartTitle): PlaybackChoices {
   return {
