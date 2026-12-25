@@ -11,7 +11,7 @@ import { invalidateWatchDetail, PlaybackRefused } from "../api/playback";
 
 const server = vi.hoisted(() => ({
   starts: [] as unknown[][],
-  replans: [] as Array<{ position: number; answer: () => void; fail: () => void }>,
+  replans: [] as Array<{ position: number; tracks: unknown; answer: () => void; fail: () => void }>,
   stops: [] as string[],
   refuseStop: false,
   /** The next start's failure. */
@@ -20,13 +20,15 @@ const server = vi.hoisted(() => ({
   holdStarts: false,
   answerStart: undefined as undefined | (() => void),
   protocol: "http",
-  delivery: "remux"
+  delivery: "remux",
+  /** The plan's subtitle tracks. */
+  inventory: [] as unknown[]
 }));
 /** hls.js, as far as the player uses it: the test says when the manifest is parsed. */
 const hls = vi.hoisted(() => ({ parsed: [] as Array<() => void> }));
 
 function plan(id: string, position: number) {
-  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: "S1", delivery: server.delivery, stream: { url: `/s/${id}.mp4`, protocol: server.protocol }, timeline: { source_start_seconds: position, player_start_seconds: 0, timeline_offset_seconds: position, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: position, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: [] }, available_qualities: [] };
+  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: "S1", delivery: server.delivery, stream: { url: `/s/${id}.mp4`, protocol: server.protocol }, timeline: { source_start_seconds: position, player_start_seconds: 0, timeline_offset_seconds: position, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: position, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: server.inventory }, available_qualities: [] };
 }
 
 vi.mock("hls.js", () => ({
@@ -57,8 +59,8 @@ vi.mock("../api/playback", async original => ({
     if (!server.holdStarts) return Promise.resolve(answer);
     return new Promise(resolve => { server.answerStart = () => resolve(answer); });
   }),
-  replanPlaybackV3: vi.fn((_session: unknown, _state: unknown, _operation: string, position: number) => new Promise((resolve, reject) => {
-    server.replans.push({ position, fail: () => reject(new Error("refused")), answer: () => resolve({ plan: plan("moved", position), playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
+  replanPlaybackV3: vi.fn((_session: unknown, _state: unknown, _operation: string, position: number, _quality: string, tracks: unknown) => new Promise((resolve, reject) => {
+    server.replans.push({ position, tracks, fail: () => reject(new Error("refused")), answer: () => resolve({ plan: plan("moved", position), playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
   })),
   stopPlayback: vi.fn((_session: unknown, id: string) => { server.stops.push(id); return server.refuseStop ? Promise.reject(new Error("refused")) : Promise.resolve(); })
 }));
@@ -91,7 +93,7 @@ async function open(remote?: Partial<RemoteStartRequest>) {
   localStorage.clear();
   invalidateWatchDetail();
   server.starts.length = server.replans.length = server.stops.length = 0;
-  Object.assign(server, { refuseStop: false, holdStarts: false, answerStart: undefined, protocol: "http", delivery: "remux", ...setup });
+  Object.assign(server, { refuseStop: false, holdStarts: false, answerStart: undefined, protocol: "http", delivery: "remux", inventory: [], ...setup });
   setup = {};
   hls.parsed.length = 0;
   Object.assign(media, { paused: true, time: 0, plays: 0 });
@@ -278,19 +280,27 @@ describe("the port", () => {
 describe("the server's attempt id is used once (#526)", () => {
   const sentAttempts = () => server.starts.map(args => (args[10] as { attemptId?: string }).attemptId);
 
-  it("does not retry a refused start without Auto's subtitle", async () => {
+  it("starts without Auto's subtitle, and adds it after the first frame", async () => {
     const plain = { ...watch };
-    // Auto picks the English track: subtitles always, in English.
     Object.assign(watch, { effective_subtitle_language: "en", effective_subtitle_mode: "always", versions: [{ ...file(1), subtitle_tracks: [{ index: 0, codec: "srt", language: "en" }] }] });
-    setup = { startError: new PlaybackRefused("No.", "subtitle_codec_unsupported") };
-    await open({});
-    // The start waits up to a second for the profile's subtitle settings.
-    await vi.waitFor(() => expect(outcome).toHaveBeenCalled(), { timeout: 3000 });
-    await settle();
-    Object.assign(watch, plain);
-    expect(server.starts.map(args => args[5])).toEqual([0]);
-    expect(outcome.mock.calls).toHaveLength(1);
-    expect(outcome.mock.calls[0][0]).toMatchObject({ kind: "failed" });
+    try {
+      setup = { inventory: [{ track_id: "file:1:subtitle:0", combined_index: 0, codec: "srt", language: "en" }] };
+      await open({});
+      await vi.waitFor(() => expect(server.starts).toHaveLength(1), { timeout: 3000 });
+      await settle();
+      // Silo takes the attempt id once, so nothing it could refuse goes in the start.
+      expect(server.starts.map(args => args[5])).toEqual([-1]);
+      expect(server.replans).toHaveLength(0);
+      await load();
+      expect(outcome.mock.calls[0][0]).toMatchObject({ kind: "started" });
+      expect(server.replans.map(replan => replan.tracks)).toEqual([expect.objectContaining({ subtitle: { id: "file:1:subtitle:0", index: 0 } })]);
+      await run(() => server.replans[0].answer());
+      // The controls were not up for the start's sake, and the change brings up nothing new.
+      await load();
+      expect(server.replans).toHaveLength(1);
+    } finally {
+      Object.assign(watch, plain);
+    }
   });
 
   it("starts Try Again as a new attempt", async () => {
@@ -312,7 +322,7 @@ describe("the server's attempt id is used once (#526)", () => {
     await run(() => Array.from(host!.querySelectorAll("button")).find(button => button.textContent === "Try Again")!.click());
     await vi.waitFor(() => expect(server.starts).toHaveLength(3), { timeout: 3000 });
     Object.assign(watch, plain);
-    expect(server.starts.map(args => args[5])).toEqual([0, 0, -1]);
+    expect(server.starts.map(args => args[5])).toEqual([-1, 0, -1]);
     expect(sentAttempts()).toEqual([attemptId, undefined, undefined]);
   });
 

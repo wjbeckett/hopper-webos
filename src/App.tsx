@@ -49,6 +49,8 @@ import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
+import { startRemoteDevices, type RemoteDevicesHost } from "./core/remoteDevices";
+import type { RemoteStartRequest } from "./core/remotePlayerPort";
 import type { LaunchIntent } from "./control/protocol";
 import { showRemoteNotice } from "./components/remoteNotice";
 import { scheduleBandwidthProbe } from "./core/bandwidthProbe";
@@ -64,7 +66,7 @@ import { ServerSetupScreen } from "./screens/ServerSetupScreen";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
-import { leavePartyUnlessOwnedBy } from "./core/watchParty";
+import { currentParty, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
 import { childsApp, hiddenFromChild } from "./core/childProfile";
 import { askHouseholdPin, onPinForgotten, withdrawPinRequest } from "./core/pinPrompt";
@@ -136,7 +138,7 @@ type DetailRoute =
   | { name: "watch-party"; back: DetailRoute }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback };
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -419,6 +421,59 @@ export default function App() {
   }, [session?.serverUrl, session?.userId]);
   useEffect(() => configureRemoteControl(remoteProfile, leavingNeedsPin(sessionRef.current)), [remoteProfile?.id, remoteProfile?.name]);
 
+  // Silo's remote devices (#526): this TV registers with the server while a profile is open, and
+  // another device of that profile can send it a title.
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  /** The start whose title is being read, before its player opens. */
+  const remoteOpening = useRef<RemoteStartRequest | null>(null);
+  const wakeScreensaver = useRef<() => void>(() => undefined);
+  const freeForRemote = () => Boolean(remoteProfileRef.current) && document.visibilityState === "visible" &&
+    routeRef.current.name !== "player" && routeRef.current.name !== "watch-party" && !currentParty() &&
+    !(routeRef.current.name === "main" && sectionRef.current === "profiles") &&
+    !document.querySelector('.player-shell, [data-modal="true"]');
+  const remoteHost = useRef<RemoteDevicesHost>(undefined!);
+  remoteHost.current = {
+    canOpen: freeForRemote,
+    wake: () => wakeScreensaver.current(),
+    open: request => {
+      const current = sessionRef.current;
+      const failed = () => {
+        if (remoteOpening.current !== request) return;
+        remoteOpening.current = null;
+        request.outcome({ kind: "failed", reason: "open" });
+      };
+      remoteOpening.current = request;
+      if (!current) { failed(); return; }
+      void getCatalogItem(current, request.contentId).then(item => {
+        if (remoteOpening.current !== request) return;
+        if (sessionRef.current?.profileId !== current.profileId || !freeForRemote()) { failed(); return; }
+        remoteOpening.current = null;
+        const returnTo = item.Type === "Episode" && item.SeriesId
+          ? { series: { Id: item.SeriesId, Name: item.SeriesName ?? "Series", Type: "Series" }, selectedEpisode: item }
+          : undefined;
+        setRoute({ name: "player", item, startPosition: request.position, returnTo, remoteLaunch: Date.now(), remote: request });
+      }).catch(failed);
+    },
+    showing: request => routeRef.current.name === "player" && routeRef.current.remote === request,
+    cancel: request => {
+      if (remoteOpening.current === request) remoteOpening.current = null;
+      setRoute(current => current.name === "player" && current.remote === request ? safeBrowsingRoute(current) : current);
+    }
+  };
+  useEffect(() => {
+    if (!session?.profileId || !profileHydrated || profileError || session.temporary) return;
+    return startRemoteDevices(() => sessionRef.current, {
+      canOpen: () => remoteHost.current.canOpen(),
+      wake: () => remoteHost.current.wake(),
+      open: request => remoteHost.current.open(request),
+      showing: request => remoteHost.current.showing(request),
+      cancel: request => remoteHost.current.cancel(request)
+    });
+  }, [session?.serverUrl, session?.userId, session?.profileId, profileHydrated, profileError]);
+
   useEffect(() => {
     if (!session || profileHydrated) return;
     let alive = true;
@@ -593,6 +648,7 @@ export default function App() {
       event.stopImmediatePropagation();
     };
     const onPointer = () => { wake(); arm(); };
+    wakeScreensaver.current = () => { if (wake()) arm(); };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("pointermove", onPointer, true);
@@ -602,6 +658,7 @@ export default function App() {
     arm();
     return () => {
       window.clearTimeout(timer);
+      wakeScreensaver.current = () => undefined;
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("pointermove", onPointer, true);
@@ -1517,6 +1574,7 @@ export default function App() {
           resumeSaved={route.resumeSaved}
           choices={route.choices}
           party={route.party}
+          remote={route.remote}
           onPartySelection={room => {
             // The room moved to another title or file: play it, or back to the lobby if it can't be read.
             const back = route.back ?? { name: "main" as const };

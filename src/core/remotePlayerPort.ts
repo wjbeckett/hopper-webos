@@ -121,6 +121,8 @@ export type SeekResult = { kind: "landed"; position: number } | { kind: "failed"
  */
 export interface RemotePlayerPort {
   state(): RemotePlayerState;
+  /** Where the picture is now, or null while the clock says nothing. `watch` is the accurate reading. */
+  position(): number | null;
   /** Every change of the video's clock, while subscribed. Returns the unsubscribe. */
   watch(listener: (sample: PlayerSample) => void): () => void;
   play(): boolean;

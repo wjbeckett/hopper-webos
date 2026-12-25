@@ -799,6 +799,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const leftForRemoteStop = useRef(false);
   /** The server takes its attempt id once: any later start of this player is another attempt. */
   const remoteAttemptSent = useRef(false);
+  /**
+   * Auto's subtitle for a remote start (#526), added once there is a picture. A start Silo refuses for
+   * it could not be sent again: the server takes its attempt id once.
+   */
+  const lateSubtitle = useRef<number>(undefined);
   /** hls.js is loading a stream and hasn't been told to play it. */
   const hlsLoading = useRef(false);
   /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
@@ -1538,6 +1543,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (!alive) return;
         subtitleIndex = autoSubtitleIndex(session, watch, startVersion, choices?.audioIndex);
       }
+      lateSubtitle.current = undefined;
+      // Only under the server's attempt id: a later start of this player retries as any other does.
+      if (remote && !remoteAttemptSent.current && automaticSubtitle && subtitleIndex != null && subtitleIndex >= 0) {
+        lateSubtitle.current = subtitleIndex;
+        subtitleIndex = -1;
+      }
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
       const attempt = remote && !remoteAttemptSent.current ? remote.attemptId : undefined;
       if (remote) remoteAttemptSent.current = true;
@@ -2231,7 +2242,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   /** `capKbps` replaces the session's cap (a quality pick, #330); left out, the replan keeps it. */
   /** Resolves true once the new plan is installed, false when the change didn't happen. */
-  async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null): Promise<boolean> {
+  /** `quiet`: nobody at this TV asked, so the controls stay as they are and a refusal is only logged. */
+  async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null, quiet = false): Promise<boolean> {
     const active = stateRef.current;
     if (!active) return false;
     setBusy(true); clearError();
@@ -2256,6 +2268,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // In a party the room's stall count and reload pacing start over with the new quality.
       if (pick) partyPlayback.binding.current?.onQualityChanged();
       installReplacement(replacement, next);
+      if (quiet) return true;
       if (panel && hudTab !== "Audio") {
         // A subtitle row is found by its own track, not by the "current" marker: React may not have
         // moved that marker to the new track by the next frame, which put focus back on the
@@ -2274,7 +2287,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
       if (!stillReplaces(replacement)) return false;
       clientDiagnostic("playback change failed", { operation, code: playerErrorCode(reason), reason: String(reason) });
-      setPassingError(playerErrorText("change", reason));
+      if (!quiet) setPassingError(playerErrorText("change", reason));
       return false;
     }
     // dropReplacement takes the spinner down, and leaves it for anything still on its way.
@@ -2306,6 +2319,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }
   function selectSubtitle(track?: SubtitleInventory) {
     skipBackSubtitles.end();
+    lateSubtitle.current = undefined;
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
     void replan("track_change", qualityRef.current, plan?.selected_tracks.audio, track ? { id: track.track_id, index: track.combined_index } : undefined);
   }
@@ -3738,7 +3752,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   function notePresented() {
     const active = stateRef.current;
     // Not while the TV's player is still to be told what to do with the stream.
-    if (active && !awaitingStart.current) remotePort.presented(active.plan.session_id, active.playbackAttemptId);
+    if (!active || awaitingStart.current) return;
+    remotePort.presented(active.plan.session_id, active.playbackAttemptId);
+    const index = lateSubtitle.current;
+    if (index === undefined) return;
+    lateSubtitle.current = undefined;
+    const track = active.plan.subtitle.inventory.find(candidate => candidate.combined_index === index);
+    if (track) void replan("track_change", qualityRef.current, active.plan.selected_tracks.audio, { id: track.track_id, index }, undefined, true);
   }
 
   // Music and audiobooks: cover art, title and progress where the picture would be (#253). The

@@ -117,6 +117,10 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
 
   const port: RemotePlayerPort = {
     state: () => ({ ...host().state(), held, ready: ready && !closed }),
+    position() {
+      const video = host().video();
+      return video && acts() && ready && !video.seeking && !host().moving() ? host().position(video) : null;
+    },
     watch(listener) {
       if (closed) return () => undefined;
       watchers.add(listener);

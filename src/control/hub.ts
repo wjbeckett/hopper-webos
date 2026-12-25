@@ -9,11 +9,11 @@ import { getServerIdentity, settleTemporaryRefresh } from "../api/silo";
 import { allowPhone, forgetAllPhones, forgetPhone, isPhoneAllowed } from "../core/allowedPhones";
 import { serverRegistry } from "../core/serverRegistry";
 import { getDeviceId } from "../platform/device";
-import { lunaCall } from "../platform/luna";
 import {
   closeControlConnection, remoteControlAvailable, sendControlMessage, startControlService, stopControlService,
   subscribeControlEvents, updateControlService, type ControlServiceEvent
 } from "../platform/remoteControl";
+import { FALLBACK_TV_NAME, tvName } from "../platform/tvName";
 import type { Session, TemporaryLane } from "../types";
 import { HandoffManager, type Identity } from "./handoff";
 import {
@@ -26,7 +26,6 @@ import { ControlReceiver, type ReceiverConfig } from "./receiver";
 const STATE_INTERVAL_MS = 500;
 /** A launch that hasn't reached the player by then no longer blocks the next one. */
 const LAUNCH_WAIT_MS = 20000;
-const FALLBACK_NAME = "LG webOS TV";
 /** A request to allow a phone that nobody answers is withdrawn after this long. */
 const ASK_TIMEOUT_MS = 2 * 60 * 1000;
 
@@ -154,20 +153,6 @@ function randomToken() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/**
- * The TV's name as the viewer set it (Settings → General → Devices → TV name), else a generic one.
- * Asked of `com.webos.settingsservice`, the name LG's ACG list gives `settings.query` for (#272),
- * then of `com.webos.service.settings`, the name this call used before, which the list doesn't have.
- */
-async function tvName(): Promise<string> {
-  const parameters = { category: "network", keys: ["deviceName"] };
-  let reply = await lunaCall("luna://com.webos.settingsservice/getSystemSettings", parameters);
-  if (reply?.returnValue === false) reply = await lunaCall("luna://com.webos.service.settings/getSystemSettings", parameters);
-  const settings = reply?.settings as { deviceName?: unknown } | undefined;
-  const name = typeof settings?.deviceName === "string" ? settings.deviceName.trim() : "";
-  return (name || FALLBACK_NAME).slice(0, 120);
 }
 
 function hostOf(url: string) {
@@ -300,7 +285,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     options, config,
     receiver: null as unknown as ControlReceiver,
     handoff: null as unknown as HandoffManager,
-    identity: { deviceName: FALLBACK_NAME, deviceId: getDeviceId(), serverId: serverIdOf(origin), serverName },
+    identity: { deviceName: FALLBACK_TV_NAME, deviceId: getDeviceId(), serverId: serverIdOf(origin), serverName },
     started: false, unsubscribe: () => undefined, timer: null, lastIdle: "", launch: null
   };
   state.receiver = new ControlReceiver({
