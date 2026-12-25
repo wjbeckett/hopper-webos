@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard } from "./playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, upNextHeading } from "./playerSettings";
 
 describe("when Up Next opens (#233)", () => {
   it("opens on crossing the chosen point before the end of the file", () => {
@@ -53,6 +53,24 @@ describe("the end of the media", () => {
     expect(endShowsNextUp(end)).toBe(true);
     expect(endShowsNextUp({ ...end, episode: false, shuffled: true })).toBe(true);
     expect(endShowsNextUp({ ...end, episode: false })).toBe(false);
+  });
+});
+
+describe("the Up Next card's heading (#568)", () => {
+  const card = { hasNext: true, shuffled: false, videoEnded: true, counting: true };
+
+  it("says Playing Next only when the ended title has a countdown to the next", () => {
+    expect(upNextHeading(card)).toBe("Playing Next");
+    // Auto-play off, Next episode Off, the sleep timer or the pass-out limit: nothing counts.
+    expect(upNextHeading({ ...card, counting: false })).toBe("Up Next");
+    expect(upNextHeading({ ...card, videoEnded: false })).toBe("Up Next");
+  });
+
+  it("keeps the shuffle's and the no-next headings", () => {
+    expect(upNextHeading({ ...card, shuffled: true })).toBe("Up Next at Random");
+    expect(upNextHeading({ ...card, shuffled: true, counting: false })).toBe("Up Next at Random");
+    expect(upNextHeading({ ...card, hasNext: false })).toBe("Finished");
+    expect(upNextHeading({ ...card, hasNext: false, videoEnded: false })).toBe("More To Watch");
   });
 });
 
