@@ -930,6 +930,12 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
 }
 
 /**
+ * What a start for another device changes (#526): the server's own `playback_attempt_id`, and the
+ * requested file or none. Passed with the call, so Watch Party's `pinMediaFile` is left alone.
+ */
+export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean };
+
+/**
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
  * whole start for -1 (422 "subtitle_track_index is invalid"). Leaving the index out is how a start
  * asks for off, so -1 is never sent. Android's client does the same.
@@ -941,10 +947,10 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * video, and none for a file with no video. The result carries it, and every replan of the session
  * sends it again, because Silo replaces the session's cap with each replan's own.
  */
-export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality: string = startQuality(version), audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null) {
+export async function startPlaybackV3(session: Session, detail: WatchDetail, version: FileVersion, quality: string = startQuality(version), audioIndex?: number, subtitleIndex?: number, startPosition?: number, bandwidthEstimateKbps?: number | null, progress: "server" | "client" = "server", capKbps?: number | null, remote?: RemoteStartOverrides) {
   const cap = capKbps !== undefined ? capKbps : isAudioOnlyFile(version) ? null : savedCapKbps;
   if (!session.profileId) throw new Error("A Silo profile is required for playback.");
-  const playbackAttemptId = uuid("webos");
+  const playbackAttemptId = remote?.attemptId ?? uuid("webos");
   const subtitle = subtitleIndex != null && subtitleIndex >= 0
     ? { subtitle_track_id: `file:${version.file_id}:subtitle:${subtitleIndex}`, subtitle_track_index: subtitleIndex }
     : {};
@@ -972,7 +978,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);

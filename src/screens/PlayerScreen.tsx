@@ -1,6 +1,6 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice } from "../platform/captions";
 import { interruptThemeMusic } from "../core/themeMusic";
-import { useCallback, useEffect, useRef, useContext, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { answeredWith, PlainError } from "../api/errors";
@@ -68,6 +68,8 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
+import { remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
+import { useRemotePlayerPort } from "./playerRemotePort";
 import { nextUpBack } from "../core/playerSettings";
 import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
@@ -276,8 +278,10 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string; ended?: boolean };
 
-export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest }) {
   useEffect(() => { interruptThemeMusic(); }, []);
+  // A start another device asked for (#526): its exact file and tracks, in place of the route's.
+  const choices = useMemo(() => remote ? remoteStartChoices(remote) : routeChoices, [remote, routeChoices]);
   // A Watch Party (#329): the room plays, pauses and seeks this player (see playerWatchParty).
   const partyRef = useRef(party);
   /**
@@ -358,7 +362,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // `version` is the file Hopper asked for; Silo may play another (#275, #277). Tracks, chapters,
   // seek previews, track ids and restarts follow the one playing.
   const playingFile = playingVersion(detail?.versions, plan, version);
-  const [hud, setHud] = useState(true);
+  // A remote start that begins paused shows the picture, not the controls (#526).
+  const [hud, setHud] = useState(!remote?.paused);
   /** The Watch Party lobby over this player (#329): Back opens it, and the player steps aside while it shows. */
   const [partyLobby, setPartyLobby] = useState(false);
   const partyLobbyRef = useRef(false);
@@ -785,6 +790,70 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     return true;
   }, []);
 
+  // What the remote devices engine drives (#526). Its functions are read from here at call time.
+  /** The stop last sent for this player: whether the server accepted it. */
+  const lastStop = useRef<Promise<boolean>>(undefined);
+  /** Start requests under way, each resolving to whether nothing it started is left on the server. */
+  const startsUnderWay = useRef(new Set<Promise<boolean>>());
+  /** Another device stopped this player, which may not have unmounted yet. */
+  const leftForRemoteStop = useRef(false);
+  /** The server takes its attempt id once: any later start of this player is another attempt. */
+  const remoteAttemptSent = useRef(false);
+  /** hls.js is loading a stream and hasn't been told to play it. */
+  const hlsLoading = useRef(false);
+  /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
+  const portSeek = useRef(false);
+  const heldSeekFailed = useRef<() => void>(undefined);
+  function noteStart() {
+    let done!: (nothingLeft: boolean) => void;
+    const start = new Promise<boolean>(resolve => { done = resolve; });
+    startsUnderWay.current.add(start);
+    // One that left something behind stays, so a later stop still says so: after a NetworkError on a
+    // start, `stop()` resolves false for the rest of this player's life.
+    void start.then(nothingLeft => { if (nothingLeft) startsUnderWay.current.delete(start); });
+    return done;
+  }
+  /** A session that arrived after the player had moved on. */
+  const stopLate = (sessionId: string) => stopPlayback(session, sessionId).then(() => true, () => false);
+  const stopsDone = () => Promise.all([lastStop.current ?? true, ...startsUnderWay.current]).then(results => results.every(Boolean));
+  const remoteStateRef = useRef<() => Omit<RemotePlayerState, "held" | "ready">>(undefined!);
+  const remotePort = useRemotePlayerPort(remote, {
+    video: () => videoRef.current,
+    state: () => remoteStateRef.current(),
+    position: video => video.currentTime + (stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0),
+    moving: () => awaitingStart.current || hlsLoading.current || reanchoring.current !== 0 || replacementSeeks.current.held != null || seekStep.current != null && !videoRef.current?.paused,
+    usable: () => !partyRef.current && failedAt.current == null && stateRef.current != null && !closedSessions.current.has(stateRef.current.plan.session_id)
+      && !filmEndingRef.current.hasEnded() && !endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true),
+    party: () => partyRef.current != null,
+    starting: () => awaitingStart.current || hlsLoading.current,
+    park: parked => {
+      pausedBeforeStart.current = parked;
+      if (tvHlsPlayer.current) bufferQuality.noteStarting(!parked);
+    },
+    play: () => {
+      playVideo();
+      if (hlsLoading.current) setPlaying(true);
+    },
+    pause: () => {
+      const was = remoteStateRef.current().paused;
+      pauseVideo();
+      if (hlsLoading.current) { pausedBeforeStart.current = true; setPlaying(false); }
+      // Paused from elsewhere, so no pause screen; a hold or a start under way sends no event to say so.
+      if (!was) setPausedHere(false);
+    },
+    seek: (seconds, onFailed) => {
+      portSeek.current = true;
+      try { userSeek(seconds, onFailed); } finally { portSeek.current = false; }
+      return true;
+    },
+    exit: () => {
+      leftForRemoteStop.current = true;
+      exitPlayer();
+      return stopsDone();
+    },
+    stopped: stopsDone
+  });
+
   /**
    * Playback stopped and nothing is left to try by itself: `message` is for the viewer, `code` and
    * `detail` for the log and Report a Problem. The first report of a failure is the one kept.
@@ -802,6 +871,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (!partyRef.current) videoRef.current?.pause();
     setPassing("");
     setFailure(message);
+    remotePort.failed(code);
   }, [session, sourcePosition]);
 
   const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
@@ -820,7 +890,13 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // The sleep timer ran out before this stream was ready: it doesn't play by itself (#534).
       pausedBeforeStart.current = true;
       setPlaying(false);
+    } else if (remotePort.parks()) {
+      // Paused or held for another device (#526): the new stream waits on its first frame too.
+      pausedBeforeStart.current = true;
+      if (!remotePort.holding()) setPlaying(false);
     }
+    remotePort.installed(pausedBeforeStart.current);
+    hlsLoading.current = false;
     tvHlsPlayer.current = false;
     seekStep.current = null;
     skipWatch.current = null;
@@ -890,9 +966,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         if (chosen != null && chosen !== fileDefault && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
       }
       // Paused by the viewer while it loaded (#357): stay on the first frame, with the controls up.
+      // Another device's pause or hold (#526) leaves them as they are.
       if (pausedBeforeStart.current) {
         pausedBeforeStart.current = false;
-        setHud(true);
+        if (!remotePort.parks()) setHud(true);
         return;
       }
       void video.play().catch(reason => {
@@ -903,7 +980,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // The TV's own player loads the stream; beginNative plays it once it reports its metadata.
     const awaitStart = () => {
       awaitingStart.current = true;
-      setPlaying(!pausedBeforeStart.current);
+      setPlaying(!pausedBeforeStart.current || remotePort.holding());
       video.onloadedmetadata = beginNative;
     };
     const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
@@ -924,12 +1001,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         return;
       }
       tvHlsPlayer.current = false;
+      hlsLoading.current = true;
       void import("hls.js").then(({ default: HlsPlayer }) => {
         if (stateRef.current?.plan.plan_id !== next.plan.plan_id) return;
         if (!HlsPlayer.isSupported()) {
           if (!nativeHls) { failPlayback(playerErrorText("decode"), "no HLS player"); return; }
           video.src = streamUrl;
           video.load();
+          hlsLoading.current = false;
           awaitStart();
           return;
         }
@@ -976,8 +1055,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         });
         hlsRef.current = hls;
         hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
+          hlsLoading.current = false;
           // A pause made during a start the TV's player didn't finish (#357) holds here too.
-          if (pausedBeforeStart.current) { pausedBeforeStart.current = false; setPlaying(false); setHud(true); return; }
+          if (pausedBeforeStart.current) {
+            pausedBeforeStart.current = false;
+            if (!remotePort.holding()) setPlaying(false);
+            if (!remotePort.parks()) setHud(true);
+            return;
+          }
           void video.play().catch(() => setHud(true));
         });
         hls.on(HlsPlayer.Events.ERROR, (_event, data) => {
@@ -1053,9 +1138,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // report and then a stop (#255).
     const final = preparingParty.current ? undefined : { position: currentPosition, paused: true };
     if (keepalive) {
-      void stopPlaybackKeepalive(session, active.plan.session_id, final).catch(() => undefined);
+      lastStop.current = stopPlaybackKeepalive(session, active.plan.session_id, final).then(response => response.ok, () => false);
     } else {
-      stopped = stopPlayback(session, active.plan.session_id, final).then(() => undefined, () => undefined);
+      lastStop.current = stopPlayback(session, active.plan.session_id, final).then(() => true, () => false);
+      stopped = lastStop.current.then(() => undefined);
     }
     video?.pause();
     hlsRef.current?.destroy();
@@ -1422,14 +1508,17 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     getWatchDetail(session, item).then(async (watch) => {
       if (!alive) return;
       // The same rule Details used to show this file (#197).
-      const selectedVersion = party ? watch.versions.find(candidate => Number(candidate.file_id) === party.fileId) : selectPlaybackVersion(watch, choices);
+      // A remote start plays the file it names or nothing (#526).
+      const fixedFileId = party?.fileId ?? remote?.fileId;
+      const selectedVersion = fixedFileId != null ? watch.versions.find(candidate => Number(candidate.file_id) === fixedFileId) : selectPlaybackVersion(watch, choices);
       if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
       if (!selectedVersion) throw new PlainError(party ? "The Watch Party's version of this title isn't available to this profile." : "There's no file to play for this title.");
       setDetail(watch);
       const saved = watch.user_data?.position_seconds;
       const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
       // A party starts at the room's position exactly; the room's commands correct the rest.
-      const playbackStart = party ? startPosition ?? 0 : startPosition === 0
+      // So does a remote start (#526): exactly where the other device says, with no rewind.
+      const playbackStart = remote ? remote.position : party ? startPosition ?? 0 : startPosition === 0
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
       // A book of several files (#285): the position is the book's, so start the part it falls in,
@@ -1450,18 +1539,28 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         subtitleIndex = autoSubtitleIndex(session, watch, startVersion, choices?.audioIndex);
       }
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
-      const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current ? "client" : "server");
+      const attempt = remote && !remoteAttemptSent.current ? remote.attemptId : undefined;
+      if (remote) remoteAttemptSent.current = true;
+      const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current ? "client" : "server", undefined, remote ? { attemptId: attempt, fixedFile: true } : undefined);
+      const landed = noteStart();
       const started = await start(subtitleIndex).catch(reason => {
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
         // without it. Any other refusal is the answer, at once: a party acts on it.
-        if (!alive || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) throw reason;
+        // Not under another device's attempt id (#526): the server has taken it, and takes no other.
+        if (!alive || attempt !== undefined || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
+          // Unanswered, the request may have opened a session nobody can name.
+          landed(!(reason instanceof NetworkError));
+          throw reason;
+        }
         clientDiagnostic("start refused with Auto's subtitle; starting without it", { reason: reason.reason });
-        return start(-1);
+        return start(-1).catch(again => { landed(!(again instanceof NetworkError)); throw again; });
       });
-      if (!alive) { void stopPlayback(session, started.plan.session_id); return; }
+      if (!alive || leftForRemoteStop.current) { void stopLate(started.plan.session_id).then(landed); return; }
+      landed(true);
       qualityRef.current = started.quality;
       qualityFromSettings.current = true;
-      installPlan({ ...started, attemptedKeys: [] }, PLAY_THROUGH_RESUME_SECONDS);
+      // A remote start is a position other screens share: don't begin far ahead of it.
+      installPlan({ ...started, attemptedKeys: [] }, remote ? PLAY_THROUGH_SEEK_SECONDS : PLAY_THROUGH_RESUME_SECONDS);
     }).catch((reason) => {
       if (!alive) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
@@ -1490,7 +1589,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const video = videoRef.current;
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
-      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused).catch(reason => { serverEnded.current(reason); });
+      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused && !remotePort.holding()).catch(reason => { serverEnded.current(reason); });
       // A book of several files saves its own position: the server only knows the playing file (#285).
       const current = book.current;
       if (current && active && video && !closedSessions.current.has(active.plan.session_id) && !video.paused) void syncProgress(session, current.itemId, savedPosition(), current.length).catch(() => undefined);
@@ -1612,7 +1711,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     if (!video || !active || filmEndingRef.current.hasEnded()) return;
     // Trying the same skip again isn't another one.
-    if (!afterInPlace) skipBackSubtitles.onSeek(sourcePosition(), target);
+    // Another device's correction is not the viewer skipping back (#526).
+    if (!afterInPlace) { if (portSeek.current) skipBackSubtitles.end(); else skipBackSubtitles.onSeek(sourcePosition(), target); }
     const offset = active.plan.timeline.timeline_offset_seconds;
     // As Android decides (src/core/seekPolicy): a direct-played file seeks in place within its own
     // seekable range, rather than having Silo open it again at the target (#351), and an HLS stream
@@ -1646,6 +1746,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
     skipWatch.current = null;
+    heldSeekFailed.current = held && portSeek.current ? onFailed : undefined;
     if (held) {
       clientDiagnostic("skip: waiting for the new stream", { target });
       seekStep.current = null;
@@ -1737,7 +1838,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (restartId.current && restartId.current === recovery.current?.id && recovery.current.order < replacement.order) restartId.current = 0;
     if (target != null) clearPendingSeek();
     installPlan(state);
-    if (seekAfter != null) seekToPosition(seekAfter);
+    if (seekAfter != null) seekToPosition(seekAfter, heldSeekFailed.current);
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
     // A seek carried into this change has no release timer of its own (beginReplacement stopped it).
@@ -1758,7 +1859,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (held == null || unmounted.current || leftForServerEnd.current || failedAt.current != null) return;
     clearPendingSeek();
     const ended = videoRef.current?.ended;
-    seekToPosition(held);
+    const failed = heldSeekFailed.current;
+    portSeek.current = failed != null;
+    try { seekToPosition(held, failed); } finally { portSeek.current = false; }
     // The old stream ran out while the seek waited: one in place has to be played again.
     if (ended && !reanchoring.current) playVideo();
   }, [clearPendingSeek, seekToPosition]);
@@ -2371,6 +2474,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   function pauseVideo() {
     const video = videoRef.current;
     if (!video) return;
+    // A held video is stopped already (#526), so no pause event will set this.
+    if (remotePort.holding()) setPlaying(false);
+    remotePort.released();
+    remotePort.paused();
     if (awaitingStart.current) {
       pausedBeforeStart.current = true;
       bufferQuality.noteStarting(false);
@@ -2387,6 +2494,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
+    remotePort.released();
     if (awaitingStart.current) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
       setPlaying(true);
@@ -2397,6 +2505,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   /** Paused as the viewer sees it: during the TV player's start, whether they paused it. */
   function viewerPaused() {
+    // Held for another screen (#526) is still playing to the viewer.
+    if (remotePort.holding()) return false;
     return awaitingStart.current ? pausedBeforeStart.current : videoRef.current?.paused ?? true;
   }
 
@@ -2634,6 +2744,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** Starts the stream again where it stopped, once the server answers. */
   async function resumeAfterOutage(at: number) {
     if (filmEndingRef.current.hasEnded()) return;
+    // A restart before the first frame is another attempt than another device asked for (#526).
+    remotePort.failed("restarted");
     const active = stateRef.current;
     if (!active || !detail || !version) {
       // Nothing had started: run the start-up again.
@@ -2658,6 +2770,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       clearPendingSeek();
       return held;
     };
+    const landed = noteStart();
     try {
       // Subtitles the viewer turned off stay off: -1, which startPlaybackV3 sends as no index.
       const subtitleIndex = subtitle ? subtitle.index : -1;
@@ -2668,14 +2781,16 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const quality = qualityFromSettings.current ? startQuality(file) : qualityRef.current;
       // A rung picked on this file keeps the cap it played at; anything else takes Maximum Bitrate (#330).
       const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
-      const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap);
-      if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
-      if (!stillReplaces(replacement, true)) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
+      const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap, remote ? { fixedFile: true } : undefined);
+      if (unmounted.current || leftForRemoteStop.current || restartId.current !== id) { void stopLate(started.plan.session_id).then(landed); return; }
+      if (!stillReplaces(replacement, true)) { void stopLate(started.plan.session_id).then(landed); return; }
+      landed(true);
       if (file !== version) setVersion(file);
       qualityRef.current = started.quality;
       installReplacement(replacement, { ...started, attemptedKeys: [] });
       setOutage(false);
     } catch (reason) {
+      landed(!(reason instanceof NetworkError));
       if (unmounted.current || restartId.current !== id) return;
       if (reason instanceof NetworkError) {
         // Lost again before the stream started: keep waiting.
@@ -2721,6 +2836,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (outageWait.current) return true;
     if (outageRestarts.current >= MAX_OUTAGE_RESTARTS) return false;
     const at = sourcePosition();
+    // No answer before the first frame: another device is not kept waiting (#526).
+    remotePort.failed("network");
     setOutage(true);
     clearError();
     reportNetworkFailure(session.serverUrl);
@@ -2828,7 +2945,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       currentTime: video.currentTime,
       bufferedEnd,
       // A party seeks its members while they wait, paused: one stuck on the way there still counts.
-      expected: (!viewerPaused() && !partyHolds || partyRef.current != null && skip.inPlace != null && video.seeking) && !outageWait.current && connectionStatus() !== "unreachable"
+      expected: (!viewerPaused() && !remotePort.holding() && !partyHolds || partyRef.current != null && skip.inPlace != null && video.seeking) && !outageWait.current && connectionStatus() !== "unreachable"
     });
     if (!outcome) return;
     skipWatch.current = null;
@@ -3589,6 +3706,41 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
   };
 
+  remoteStateRef.current = () => {
+    const active = stateRef.current;
+    const tracks = active?.plan.selected_tracks;
+    const file = playingVersion(detail?.versions, active?.plan, version);
+    const type = item.Type?.toLowerCase();
+    return {
+      kind: {
+        type: type === "movie" ? "movie" : type === "episode" ? "episode" : "other",
+        extra: false,
+        multipart: (file?.presentation_part_total ?? 0) > 1,
+        clientProgress: book.current != null,
+        watchParty: partyRef.current != null,
+        shuffle: shuffle != null,
+        temporarySignIn: Boolean(session.temporary)
+      },
+      contentId: detail?.content_id ?? item.Id,
+      fileId: file ? Number(file.file_id) : undefined,
+      sessionId: active?.plan.session_id,
+      attemptId: active?.playbackAttemptId,
+      // While hls.js loads, the empty video reads as paused: what was asked for is what counts.
+      paused: hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused(),
+      failed: failedAt.current != null,
+      duration: playingFile?.duration ?? 0,
+      audioIndex: tracks?.audio?.index,
+      // A plan without a subtitle track shows none.
+      subtitleIndex: tracks ? tracks.subtitle?.index ?? -1 : undefined
+    };
+  };
+  /** The stream has a frame: what a remote start waits for (#526). */
+  function notePresented() {
+    const active = stateRef.current;
+    // Not while the TV's player is still to be told what to do with the stream.
+    if (active && !awaitingStart.current) remotePort.presented(active.plan.session_id, active.playbackAttemptId);
+  }
+
   // Music and audiobooks: cover art, title and progress where the picture would be (#253). The
   // backdrop is the poster's ThumbHash scaled up, which is soft without a CSS blur.
   const audioOnly = isAudioOnly(item.Type, version);
@@ -3628,15 +3780,32 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       // Focus stays where it was: a press on the picture would drop it.
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
-      onPlay={() => { wakeFromSleep(); setPlaying(true); revealHudForMedia(); }}
-      onPause={() => { setPlaying(false); setPausedHere(!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS); revealHudForMedia(); }}
+      onPlay={() => {
+        setPlaying(true);
+        // Another device's play, seek or end of a hold (#526): the controls stay as they are, but
+        // ones already up still get their auto-hide.
+        if (remotePort.quiet("play") && !(ui.current.hud && hideTimer.current === undefined)) return;
+        wakeFromSleep();
+        revealHudForMedia();
+      }}
+      onPause={() => {
+        const quiet = remotePort.quiet("pause");
+        // A hold is no pause: the Play state, the controls and the pause screen are left alone (#526).
+        if (quiet === "hold") return;
+        setPlaying(false);
+        setPausedHere(!quiet && (!partyRef.current || performance.now() - partyPauseAsked.current < PARTY_PAUSE_ANSWER_MS));
+        if (!quiet) revealHudForMedia();
+      }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; }}
+      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; notePresented(); }}
       onCanPlay={event => {
         setBuffering(false);
         // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
-        if (event.currentTarget.paused) setStarted(true);
+        if (event.currentTarget.paused) {
+          setStarted(true);
+          notePresented();
+        }
       }}
       onEnded={handleMediaEnded}
       onSeeked={event => {
