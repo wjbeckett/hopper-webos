@@ -2156,6 +2156,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     } catch (reason) {
       if (pick) bufferQuality.controller.onQualityPickRefused();
       if (serverEnded.current(reason)) return false;
+      // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
+      if (!stillReplaces(replacement)) return false;
       clientDiagnostic("playback change failed", { operation, code: playerErrorCode(reason), reason: String(reason) });
       setPassingError(playerErrorText("change", reason));
       return false;

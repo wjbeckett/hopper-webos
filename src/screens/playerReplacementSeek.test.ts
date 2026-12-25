@@ -172,6 +172,17 @@ describe("a replan that is never answered", () => {
     expect(replans()[2]).toMatchObject({ operation: "seek_reanchor", position: 3000 });
   });
 
+  it("shows no error when it fails after a restart has replaced its stream", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await fail(1);
+    await fail(0);
+    expect(video().getAttribute("src")).toContain("/s/start2.mp4");
+    expect(host.textContent).not.toContain("Couldn't change playback");
+  });
+
   it("is given up, and the seek held behind it goes to the stream on screen", async () => {
     await open();
     vi.useFakeTimers({ shouldAdvanceTime: true });
