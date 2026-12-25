@@ -808,7 +808,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     let done!: (nothingLeft: boolean) => void;
     const start = new Promise<boolean>(resolve => { done = resolve; });
     startsUnderWay.current.add(start);
-    // One that left something behind stays, so a later stop still says so.
+    // One that left something behind stays, so a later stop still says so: after a NetworkError on a
+    // start, `stop()` resolves false for the rest of this player's life.
     void start.then(nothingLeft => { if (nothingLeft) startsUnderWay.current.delete(start); });
     return done;
   }
@@ -1545,8 +1546,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const started = await start(subtitleIndex).catch(reason => {
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
         // without it. Any other refusal is the answer, at once: a party acts on it.
-        // Not for another device (#526): the server has taken its attempt id, and takes no other.
-        if (!alive || remote || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
+        // Not under another device's attempt id (#526): the server has taken it, and takes no other.
+        if (!alive || attempt !== undefined || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
           // Unanswered, the request may have opened a session nobody can name.
           landed(!(reason instanceof NetworkError));
           throw reason;

@@ -301,6 +301,21 @@ describe("the server's attempt id is used once (#526)", () => {
     expect(sentAttempts()).toEqual([attemptId, undefined]);
   });
 
+  it("retries without Auto's subtitle once the attempt id is the player's own", async () => {
+    const plain = { ...watch };
+    Object.assign(watch, { effective_subtitle_language: "en", effective_subtitle_mode: "always", versions: [{ ...file(1), subtitle_tracks: [{ index: 0, codec: "srt", language: "en" }] }] });
+    setup = { startError: new PlaybackRefused("No.", "file_missing") };
+    await open({});
+    await vi.waitFor(() => expect(outcome).toHaveBeenCalled(), { timeout: 3000 });
+    await settle();
+    server.startError = new PlaybackRefused("No.", "subtitle_codec_unsupported");
+    await run(() => Array.from(host!.querySelectorAll("button")).find(button => button.textContent === "Try Again")!.click());
+    await vi.waitFor(() => expect(server.starts).toHaveLength(3), { timeout: 3000 });
+    Object.assign(watch, plain);
+    expect(server.starts.map(args => args[5])).toEqual([0, 0, -1]);
+    expect(sentAttempts()).toEqual([attemptId, undefined, undefined]);
+  });
+
   it("reports a server that doesn't answer as failed at once", async () => {
     setup = { startError: new NetworkError() };
     await open({});
@@ -406,6 +421,26 @@ describe("the port's edges", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ends a hold whose time runs out during a restart", async () => {
+    setup = { delivery: "original_http" };
+    await playing();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => { port().hold(); });
+      server.holdStarts = true;
+      Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+      await act(async () => { video().dispatchEvent(new Event("error")); });
+      expect(port().release()).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(HOLD_LIMIT_MS); });
+      expect(port().state().held).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    await run(() => server.answerStart!());
+    await load();
+    expect(media.paused).toBe(false);
   });
 
   it("fails a held seek whose new stream is refused", async () => {

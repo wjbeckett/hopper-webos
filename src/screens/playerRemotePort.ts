@@ -97,6 +97,14 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     return true;
   }
 
+  /** The hold's time is up. It ends even while the player can't act, or nothing would ever end it. */
+  function expireHold() {
+    if (release()) return;
+    endHold();
+    still = false;
+    if (!closed && host().starting()) host().park(false);
+  }
+
   function read() {
     const video = host().video();
     // Not during a restart, which leaves the old session's offset on an empty video.
@@ -145,7 +153,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
       if (held) return true;
       if (host().state().paused) return false;
       held = true;
-      holdTimer = window.setTimeout(release, HOLD_LIMIT_MS);
+      holdTimer = window.setTimeout(expireHold, HOLD_LIMIT_MS);
       if (host().starting()) {
         quiet.drop("play");
         host().park(true);
