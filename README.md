@@ -47,7 +47,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Phone pairing: the TV advertises itself on your network over mDNS. In the Silo phone app, choose "Sign in on TV" and pick the TV. The phone sends the server and approves the sign-in, so there's nothing to type with the remote. It can send several accounts in one go, on one server or several; Hopper then asks which one to open. This is the first screen whenever the TV is signed out; a button on it leads to code sign-in.
 - Sign in with a QR code or a code on another device, or with a username and password. If your server allows it, create an account on the TV with an invite code.
 - First-run setup for a brand-new Silo server.
-- Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Account & Server signs out of any of them. Sign Out always asks first. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
+- Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Account & Server signs out of any of them. Switching to a saved account or server asks who's watching. Sign Out always asks first. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
