@@ -517,6 +517,23 @@ describe("the viewer's own controls in a group", () => {
     expect(here).not.toHaveBeenCalled();
   });
 
+  it("sends the next press after its own answer, while others still owe theirs", async () => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    fakePlayer();
+    await begin();
+    const order: string[] = [];
+    const operate = server.operate.bind(server);
+    const respond = server.respond.bind(server);
+    vi.spyOn(server, "operate").mockImplementation(request => { order.push(request.action); return operate(request); });
+    vi.spyOn(server, "respond").mockImplementation(response => { order.push(response.result); return respond(response); });
+    groupControls()!.press("S1", { action: "pause", here: vi.fn() });
+    groupControls()!.press("S1", { action: "play", here: vi.fn() });
+    expect(order).toEqual(["pause"]);
+    // No receipt: the phone hasn't answered.
+    await deliver([mounted("pause", { operation_id: server.operations[0].id })]);
+    expect(order).toEqual(["pause", "applied", "play"]);
+  });
+
   it("leaves the player to itself while the app is hidden", async () => {
     server.devices = [screen("tv", true), screen("phone", false)];
     fakePlayer();

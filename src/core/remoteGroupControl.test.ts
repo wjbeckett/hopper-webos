@@ -283,6 +283,54 @@ describe("a press in a group", () => {
     expect(carried).toEqual(["seek20"]);
   });
 
+  it("sends the next press once this TV has done and answered the last, once", async () => {
+    press("pause");
+    press("seek", 20);
+    press("play");
+    calls[0].answer();
+    await pass();
+    controls.carriedOut(calls[0].request.id);
+    expect(asked()).toEqual(["pause"]);
+    controls.answered(calls[0].request.id);
+    expect(asked()).toEqual(["pause", "seek20"]);
+    // The old control's receipt, later and more than once: nothing more goes, and nothing is said.
+    const later = (status: string) => controls.observe(group([
+      { id: calls[0].request.id, action: "pause", status },
+      { id: calls[1].request.id, action: "seek", status: "pending" }
+    ]));
+    later("pending");
+    later("failed");
+    later("completed");
+    controls.answered(calls[0].request.id);
+    expect(asked()).toEqual(["pause", "seek20"]);
+    expect(failed).not.toHaveBeenCalled();
+    settle(1);
+    expect(asked()).toEqual(["pause", "seek20", "play"]);
+  });
+
+  it.each([["answer", false], ["failure", true]])("ignores the old request's %s when it comes after", async (_name, fails) => {
+    press("pause");
+    press("play");
+    controls.answered(calls[0].request.id);
+    if (fails) calls[0].fail(new NetworkError());
+    else calls[0].answer();
+    await pass(REACH_MS - 1);
+    expect(asked()).toEqual(["pause", "play"]);
+    expect(carried).toEqual([]);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it.each([404, 408, 429])("carries it out here when the server answers %i", async status => {
+    press("pause");
+    press("seek", 20);
+    calls[0].fail(new ApiError({ path: "/o", status }));
+    await pass(REACH_MS);
+    expect([...carried].sort()).toEqual(["pause", "seek20"]);
+    expect(refused).toEqual([]);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+  });
+
   it("forgets everything with the player", async () => {
     press("pause");
     press("seek", 20);

@@ -363,6 +363,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     log("answering a command", { action: cmd.action, result: response.result });
     ledger.answered(response);
     await send(response);
+    if (response.result === "applied") controls.answered(cmd.operation_id);
     if (!gone()) dispatch();
   }
 

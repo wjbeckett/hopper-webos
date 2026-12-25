@@ -6,8 +6,9 @@
  * server at a time, at most one Play or Pause and one seek wait behind it, and a TV that can't reach
  * the server carries the press out on itself. `core/remoteDevices.ts` runs one of these.
  *
- * One difference in bookkeeping: a control this TV has carried out no longer counts as pending here,
- * although the server may wait for other screens. The player says where it is from then on.
+ * Two differences from Android (`docs/DECISIONS.md`). The next control goes once this TV has carried
+ * out and answered the current one, without waiting for the other screens' answers. And a control
+ * answered with 404, 408 or 429 is carried out on this TV.
  */
 import { remoteDisabled, type RemoteDevice, type RemoteOperationRequest, type RemoteSnapshot } from "../api/remotePlayback";
 import { randomUuid } from "../api/playback";
@@ -19,7 +20,7 @@ export type GroupPress = {
   action: GroupAction;
   /** For a seek: seconds on the file's own timeline. */
   position?: number;
-  /** Carry it out on this TV alone: the server can't be reached. */
+  /** Carry it out on this TV alone: the server can't be reached, or didn't take it. */
   here(): void;
   /** The server turned it down, so nothing comes of it. */
   refused?(): void;
@@ -120,7 +121,7 @@ export function createGroupControls(deps: GroupControlDeps) {
     window.clearTimeout(reach);
     deps.failed();
     const asked = [entry, ...rest];
-    if (unreachable(cause)) carryOutHere(asked);
+    if (unreachable(cause) || notTaken(cause)) carryOutHere(asked);
     else asked.forEach(item => item.press.refused?.());
   }
 
@@ -217,9 +218,19 @@ export function createGroupControls(deps: GroupControlDeps) {
     },
     /** A command for a control the viewer at this TV asked for. */
     own: (operationId: string) => own.includes(operationId),
-    /** This TV has done what `operationId` asked of it. */
+    /** This TV has done what `operationId` asked of it, so the player says where it is from now on. */
     carriedOut(operationId: string) {
       if (sent?.id === operationId) sent.applied = true;
+    },
+    /**
+     * And has told the server, or tried to: the next press goes now, whatever the other screens still
+     * owe. Not before the answer, which a control of the same kind sent first would make the server
+     * drop. What the server says about the old one later no longer matters.
+     */
+    answered(operationId: string) {
+      if (sent?.id !== operationId) return;
+      drop(sent);
+      pump();
     },
     observe(snapshot: RemoteSnapshot) {
       seen++;
@@ -241,6 +252,11 @@ export function createGroupControls(deps: GroupControlDeps) {
     /** The player, the sign-in or the app is gone: nothing asked so far is carried out here. */
     forget
   };
+}
+
+/** The playback named is gone, or the server is too busy: no refusal of what was asked. */
+function notTaken(cause: unknown) {
+  return cause instanceof ApiError && [404, 408, 429].includes(cause.status);
 }
 
 /** The server didn't answer, or broke: not a refusal. */
