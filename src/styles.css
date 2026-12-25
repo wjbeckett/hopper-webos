@@ -4672,11 +4672,11 @@ textarea:hover:not(:focus) {
 .episode-gap-chip svg { width: 1rem; height: 1rem; flex: 0 0 auto; }
 .episode-gap:focus .episode-gap-chip { background: #fff; color: #0b0c10; }
 /* A folded run: two edges under its card, taking their height from the caption's gap. */
-.episode-stack-edges { display: block; height: 10px; margin-bottom: -7px; }
+.episode-stack-edges { display: block; height: 7px; margin-bottom: -7px; }
 .episode-stack-edges i {
   display: block;
   width: 92%;
-  height: 5px;
+  height: 3.5px;
   margin: 0 auto;
   border: 1px solid rgba(245,158,11,.8);
   border-top: 0;
@@ -4694,7 +4694,7 @@ textarea:hover:not(:focus) {
 .episode-fold-words em { font-style: normal; }
 /* The ring takes the edge's place. */
 .episode-gap:not(.fold):focus .episode-gap-veil { border-color: transparent; }
-.episode-gap:focus .episode-tile-art { box-shadow: 0 0 0 4px #fff, 0 0 26px rgba(255,255,255,.34), 0 10px 24px rgba(0,0,0,.46); }
+.episode-tile.episode-gap:focus .episode-tile-art { box-shadow: 0 0 0 4px #fff, 0 0 26px rgba(255,255,255,.34), 0 10px 24px rgba(0,0,0,.46); }
 .episode-gap strong { color: rgba(255,255,255,.6); }
 .episode-gap:focus strong { color: rgba(255,255,255,.85); }
 /* The app turns synthesis off, and Inter has no italic face. Chrome before 97 has neither rule. */

@@ -746,9 +746,9 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
             <MoreRow innerRef={!shuffleKinds.includes("series") && !canShuffleSeason ? moreFirstRef : undefined} onClick={() => void toggleFavorite()}>
               {favorite ? "Remove from Favorites" : "Add to Favorites"}
             </MoreRow>
-            <MoreRow onClick={() => target && void markWatched(target.Id, !isWatched(target))}>
+            {heroGap ? null : <MoreRow onClick={() => target && void markWatched(target.Id, !isWatched(target))}>
               {target ? (isWatched(target) ? "Mark Episode Unwatched" : "Mark Episode Watched") : "Mark Episode Watched"}
-            </MoreRow>
+            </MoreRow>}
             <MoreRow onClick={() => void markWatched(series.Id, !seriesWatched)}>
               {seriesWatched ? "Mark Series Unwatched" : "Mark Series Watched"}
             </MoreRow>
@@ -758,8 +758,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               </MoreRow>
             ) : null}
             {child ? null : <button ref={addToCollectionRef} type="button" data-tv-focusable="true" className="browse-panel-row" onClick={() => setCollectionsOpen(true)}><span>Add to Collection</span></button>}
-            {/* The episode Play would start, as on Android TV. */}
-            {onWatchParty && target ? <WatchPartyMoreRow session={session} item={{ ...target, LibraryId: target.LibraryId ?? series.LibraryId }} onOpenParty={() => { closeMore(); onWatchParty(); }} /> : null}
+            {/* The episode Play would start, as on Android TV. Neither this nor its watched mark while the header shows an upcoming or missing one, as on tvOS. */}
+            {onWatchParty && target && !heroGap ? <WatchPartyMoreRow session={session} item={{ ...target, LibraryId: target.LibraryId ?? series.LibraryId }} onOpenParty={() => { closeMore(); onWatchParty(); }} /> : null}
             </>}
           </div>
         </div>
