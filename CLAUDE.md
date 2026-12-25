@@ -30,7 +30,7 @@ GitHub issues are the only list of work. Do not keep to-do lists in docs.
 | v1.2 | Released as 1.2.670 (closed 20 December 2026) |
 | v1.3 | Released as 1.3.0: picture and sound (closed 21 December 2026) |
 | v1.4 | Released as 1.4.0: Watch Party and the Theatre Glass settings redesign (closed 22 December 2026) |
-| v1.5 | Subtitle settings applied at the start, faster launch, starts and skips, and several accounts from one phone, plus the next LG store update (#259), which waits for LG's answer on 1.0.518 |
+| v1.5 | Released as 1.5.0: subtitles applied from the start, faster launch and skips, and several accounts from one phone (closed 25 December 2026) |
 | v1.6 | The release after 1.5.0: what the Silo review of 2026-12-24 found that can wait, and the tidy-up of text sizes and spacing (#451) |
 | After store release | Features and improvements not yet planned for a release |
 | Waiting | Work that can't go ahead yet: it waits on Silo, on LG or on a TV nobody has |
@@ -47,8 +47,8 @@ gh api 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_pa
 
 - **Working an issue** uses the `fix-issue` skill (`/fix-issue <number>`), for features and verification as well as bugs. The PR says `Fixes #<number>` so merging closes the issue.
 - **Labels:** `maintainer` issues need a decision or action from the maintainer; don't attempt them. `needs: tv` and `needs: live server` issues can't be finished without that hardware or server: do what can be done, say exactly what is left, and leave the issue open. `verification` issues are checks of things already built.
-- **Keeping up with Silo** uses the `silo-watch` skill (`/silo-watch`), run when the maintainer asks. It reports server API contract, Android TV and tvOS changes since the checkpoint in `scripts/silo-watch.json`, files the items worth doing as `upstream` issues (in the earliest open release milestone, v1.5 at present, if they are about picture or sound, otherwise in After store release), and moves the checkpoint in a PR.
-- **Work you find but don't do** becomes a new issue, with area labels: in the open release milestone being worked on (the earliest open one, v1.5 at present) if it is about picture or sound, otherwise in After store release. The maintainer moves it if it belongs elsewhere. Don't leave it as a note in a doc or a code comment.
+- **Keeping up with Silo** uses the `silo-watch` skill (`/silo-watch`), run when the maintainer asks. It reports server API contract, Android TV and tvOS changes since the checkpoint in `scripts/silo-watch.json`, files the items worth doing as `upstream` issues (in the earliest open release milestone, v1.6 at present, if they are about picture or sound, otherwise in After store release), and moves the checkpoint in a PR.
+- **Work you find but don't do** becomes a new issue, with area labels: in the open release milestone being worked on (the earliest open one, v1.6 at present) if it is about picture or sound, otherwise in After store release. The maintainer moves it if it belongs elsewhere. Don't leave it as a note in a doc or a code comment.
 - **Partly done:** if a PR finishes only part of an issue, say `Part of #<number>` and comment on the issue with what is left.
 
 ## Commands
