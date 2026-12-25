@@ -114,6 +114,14 @@ export function nextUpOpensItself(enabledSetting: unknown, shuffled: boolean) {
 }
 
 /**
+ * What an episode's or a shuffled title's end does: the Up Next card, else the player closes. A card the
+ * viewer already has open stays, also with Next episode Off, where nothing counts down on it.
+ */
+export function endShowsNextUp({ cardOpen, shuffled, enabled, episode }: { cardOpen: boolean; shuffled: boolean; enabled: boolean; episode: boolean }) {
+  return cardOpen || shuffled || (enabled && episode);
+}
+
+/**
  * Back on the Up Next card (#428): while the title still plays it closes the card and playback carries on,
  * as on Apple TV; once it has ended it leaves the player. The same with no countdown, in a shuffle and
  * with no next title.
