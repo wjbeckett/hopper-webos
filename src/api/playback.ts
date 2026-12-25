@@ -980,6 +980,14 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
 }
 
 /**
+ * How long a replan may take before it is given up. Silo answers once the new stream's first
+ * manifest is ready: up to three 30 s waits while a transcode falls back from hardware to software,
+ * plus 5 s when another node does it (silo-server's remotePlaybackTransportTimeout). Picks made
+ * meanwhile wait for it, so it can't be left open.
+ */
+export const REPLAN_TIMEOUT_MS = 100_000;
+
+/**
  * `bufferingQuality` is the buffering-quality controller's replan (a lowering or a restore), or
  * null for one the player sends for its own reasons. Either way the kept-estimate rule applies, so
  * a track change or seek after a lowering stays at the lowered quality.
@@ -989,14 +997,6 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
  * a quality the viewer picked in the player (`pickedQualityCap`, #330); the result carries the cap
  * now in force.
  */
-/**
- * How long a replan may take before it is given up. Silo answers once the new stream's first
- * manifest is ready: up to three 30 s waits while a transcode falls back from hardware to software,
- * plus 5 s when another node does it (silo-server's remotePlaybackTransportTimeout). Picks made
- * meanwhile wait for it, so it can't be left open.
- */
-export const REPLAN_TIMEOUT_MS = 100_000;
-
 export function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
