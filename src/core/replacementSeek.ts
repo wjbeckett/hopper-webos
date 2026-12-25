@@ -5,19 +5,20 @@ import { decideSeek, type SeekTimeline } from "./seekPolicy";
  * quality change, a recovery or restart). The new plan was asked for from where the viewer was then,
  * so without this it would start there and undo them (silo-android#1582).
  */
-export type Replacement = { seen: number; holdAll: boolean };
+export type Replacement = { order: number; seen: number; holdAll: boolean; planId: string; sessionId: string };
 
 export class ReplacementSeeks {
   private made = 0;
+  private begun = 0;
   private waiting = new Set<Replacement>();
   /** A seek nothing has carried out yet: the stream on screen wasn't moved, the new one has to be. */
   held: number | null = null;
 
   get idle() { return this.waiting.size === 0; }
 
-  /** A new stream is being asked for. `holdAll`: the one on screen is closed or broken. */
-  begin(holdAll = false): Replacement {
-    const replacement = { seen: this.made, holdAll };
+  /** A new stream is being asked for, to replace `plan`. `holdAll`: the one on screen is closed or broken. */
+  begin(plan: { plan_id: string; session_id: string }, holdAll = false): Replacement {
+    const replacement = { order: ++this.begun, seen: this.made, holdAll, planId: plan.plan_id, sessionId: plan.session_id };
     this.waiting.add(replacement);
     return replacement;
   }
@@ -34,16 +35,32 @@ export class ReplacementSeeks {
     return hold;
   }
 
-  /** Where the new stream should start instead, or null when the viewer hasn't moved since last asked. */
-  take(replacement: Replacement, position: () => number): number | null {
+  /**
+   * A seek sent to Silo before this began, whose answer is now ignored. The request starts from it,
+   * so it only matters if no new stream comes.
+   */
+  carry(target: number) { this.held = target; }
+
+  /** Another request is about to be made for this one, from where the viewer is now. */
+  asked(replacement: Replacement) { replacement.seen = this.made; }
+
+  /**
+   * Where the new stream should start instead, or null when the viewer hasn't moved since it was
+   * asked for. `moved`: the stream on screen already played the seek.
+   */
+  take(replacement: Replacement, position: () => number): ViewerSeek | null {
     if (replacement.seen === this.made) return null;
     replacement.seen = this.made;
-    return this.held ?? position();
+    return this.held == null ? { target: position(), moved: true } : { target: this.held, moved: false };
   }
 
-  /** The new stream is in: nothing is held for it any more. */
-  installed(replacement: Replacement) {
+  /**
+   * The new stream `planId` is in: nothing is held for it any more. A change asked for after it now
+   * replaces that stream; one asked for before is out of date.
+   */
+  installed(replacement: Replacement, planId: string) {
     this.waiting.delete(replacement);
+    for (const other of this.waiting) if (other.order > replacement.order) other.planId = planId;
     this.held = null;
   }
 
@@ -59,38 +76,26 @@ export class ReplacementSeeks {
   }
 }
 
-type Replaced = { plan: { timeline: SeekTimeline & { player_start_seconds: number } }; attemptedKeys: string[] };
-
-/** How many times in a row Silo is asked again because the viewer keeps moving. */
-const MAX_REANCHORS = 4;
+export type ViewerSeek = { target: number; moved: boolean };
 
 /**
- * The new plan, started where the viewer went while it was asked for. A plan that can get there
- * itself has its start moved; otherwise Silo is asked for a stream from there (`reanchor`).
- * `missed` is a position that couldn't be had, for an ordinary seek once the plan is playing.
+ * How far past its start a new stream is trusted to reach without a complete seek window, for a seek
+ * the old stream played in place. Silo's remux runs well ahead of playback.
  */
-export async function startAtViewerSeek<S extends Replaced>(next: S, options: {
-  take: () => number | null;
-  /** The file itself is played, so anywhere after the stream's start can be reached. */
-  direct: (state: S) => boolean;
-  reanchor: (state: S, target: number) => Promise<S>;
-}): Promise<{ state: S; missed: number | null }> {
-  let state = next;
-  for (let asked = 0; ; asked += 1) {
-    const target = options.take();
-    if (target == null) return { state, missed: null };
-    const timeline = state.plan.timeline;
-    const file = options.direct(state) ? { start: timeline.timeline_offset_seconds, end: Infinity } : null;
-    const decision = decideSeek(timeline, target, file);
-    if (decision.kind === "native") {
-      return { state: { ...state, plan: { ...state.plan, timeline: { ...timeline, player_start_seconds: decision.playerSeconds } } }, missed: null };
-    }
-    if (asked === MAX_REANCHORS) return { state, missed: target };
-    try {
-      // The attempted plans stay as they were: this is the same change, not another recovery.
-      state = { ...await options.reanchor(state, target), attemptedKeys: state.attemptedKeys };
-    } catch {
-      return { state, missed: target };
-    }
-  }
+const PLAYED_SEEK_REACH_SECONDS = 60;
+
+/**
+ * The new plan, started at the viewer's seek when it can get there itself. When it can't, `seekAfter`
+ * is the position to seek to once it is installed, as any seek does.
+ */
+export function placeViewerSeek<S extends { plan: { timeline: SeekTimeline & { player_start_seconds: number } } }>(next: S, seek: ViewerSeek | null, direct: boolean): { state: S; target: number | null; seekAfter: number | null } {
+  if (!seek) return { state: next, target: null, seekAfter: null };
+  const { target } = seek;
+  const timeline = next.plan.timeline;
+  const start = timeline.timeline_offset_seconds;
+  // A direct-played file reaches anywhere after the stream's start.
+  const reach = direct ? { start, end: Infinity } : seek.moved ? { start, end: start + PLAYED_SEEK_REACH_SECONDS } : null;
+  const decision = decideSeek(timeline, target, reach);
+  if (decision.kind !== "native") return { state: next, target, seekAfter: target };
+  return { state: { ...next, plan: { ...next.plan, timeline: { ...timeline, player_start_seconds: decision.playerSeconds } } }, target, seekAfter: null };
 }
