@@ -41,6 +41,7 @@ import { ResumeProgress } from "../components/ResumeProgress";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
 import { airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "../core/nextAiring";
+import { upcomingText } from "../core/upcomingEpisode";
 
 type Props = {
   session: Session;
@@ -763,8 +764,8 @@ function GapCard({ session, entry, series, season, request, hideImage, onFocus, 
   const episode = first.episode;
   const still = !hideImage && episode.PosterIsEpisodeStill !== false ? imageUrl(session, episode) : "";
   const art = still || (season ? imageUrl(session, season) : "") || imageUrl(session, series);
-  const dated = airDate(episode);
   let title = captionTitle(episode);
+  const upcoming = entry.type === "gap" && first.kind === "upcoming" ? upcomingText(episode.AirDate, localToday()) : null;
   let meta: string;
   if (entry.type === "stack") {
     const last = entry.run[entry.run.length - 1].episode;
@@ -773,8 +774,8 @@ function GapCard({ session, entry, series, season, request, hideImage, onFocus, 
   } else if (entry.type === "fold") {
     title = "Fold missing episodes";
     meta = `${entry.run.length} episodes`;
-  } else if (first.kind === "upcoming") {
-    meta = dated ? `Airs ${dated}` : "Upcoming";
+  } else if (upcoming) {
+    meta = ["Upcoming", upcoming.pill, upcoming.relative].filter(Boolean).join(". ");
   } else {
     meta = ["Missing", missingAction(request)].filter(Boolean).join(" · ");
   }
@@ -785,12 +786,24 @@ function GapCard({ session, entry, series, season, request, hideImage, onFocus, 
         aria-label={`${title}. ${meta}`} onFocus={onFocus} onClick={onSelect}>
         <div className="episode-tile-art">
           <ArtworkImage url={art} thumbhash={episode.BackdropThumbhash ?? episode.PosterThumbhash} kind="Tv" hideImage={!art} width={640} height={360} />
-          <span className="episode-gap-badge">{entry.type === "gap" ? (first.kind === "upcoming" ? "Upcoming" : "Missing") : entry.type === "stack" ? `+${entry.run.length}` : "Fold"}</span>
+          {upcoming ? (
+            <span className="episode-upcoming-veil">
+              {upcoming.pill ? <span className="episode-upcoming-pill"><CalendarIcon />{upcoming.pill}</span> : null}
+            </span>
+          ) : <span className="episode-gap-badge">{entry.type === "gap" ? "Missing" : entry.type === "stack" ? `+${entry.run.length}` : "Fold"}</span>}
         </div>
         <strong>{title}</strong>
-        <small>{meta || " "}</small>
+        <small>{upcoming ? <><em className="episode-upcoming-tag">Upcoming</em>{upcoming.relative}</> : meta || " "}</small>
       </button>
     </div>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 9v11h14V9zm2 2h2v2H7zm4 0h2v2h-2zm4 0h2v2h-2zm-8 4h2v2H7zm4 0h2v2h-2zm4 0h2v2h-2z" />
+    </svg>
   );
 }
 
