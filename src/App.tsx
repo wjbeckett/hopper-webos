@@ -1025,6 +1025,7 @@ export default function App() {
   function signOut() {
     if (session) signOutAccount(session);
     addingOn.current = undefined;
+    forgetOpenPages();
     releaseChild();
     accountsReturn.current = null;
     viaAccounts.current = false;
