@@ -92,3 +92,14 @@ describe("placeViewerSeek", () => {
     }
   });
 });
+
+it("stops waiting for an older change once a later one is in", () => {
+  const seeks = new ReplacementSeeks();
+  const change = seeks.begin(playing);
+  const restart = seeks.begin(playing, true);
+  seeks.seek(90, true);
+  seeks.installed(restart, "p2");
+  expect(seeks.idle).toBe(true);
+  expect(seeks.held).toBeNull();
+  expect(seeks.drop(change)).toBeNull();
+});

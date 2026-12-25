@@ -6,6 +6,7 @@ import type { Session, SiloItem } from "../types";
 import type { RemotePlayer } from "../control/hub";
 import { registerRemotePlayer } from "../control/hub";
 import { PlayerScreen } from "./PlayerScreen";
+import { REPLAN_TIMEOUT_MS, replanPlaybackV3 } from "../api/playback";
 
 /** Each replan waits here until the test answers it. */
 type Replan = { operation: string; position: number; answer: (planId: string) => void; fail: () => void };
@@ -30,8 +31,11 @@ vi.mock("./playerBufferingQuality", async original => {
     }
   };
 });
+/** The real replan, for the test of its time limit: its request is the stubbed fetch, which never answers. */
+const real = vi.hoisted(() => ({ replan: undefined as unknown }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
+  ...(real.replan = (await original<typeof import("../api/playback")>()).replanPlaybackV3, {}),
   startPlaybackV3: vi.fn((...args: unknown[]) => {
     const position = Number(args[6] ?? 0);
     const count = server.starts.push(position);
@@ -50,6 +54,7 @@ vi.mock("../api/playback", async original => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const actualReplan = (...args: Parameters<typeof replanPlaybackV3>) => (real.replan as typeof replanPlaybackV3)(...args);
 const session = { serverUrl: "http://silo.test", accessToken: "t", userId: "u", profileId: "p", username: "u" } as unknown as Session;
 const watch = { content_id: "m1", title: "A Film", versions: [{ file_id: 1, duration: 6000, resolution: "1080p", codec_video: "h264", codec_audio: "aac", audio_tracks: [], subtitle_tracks: [], chapters: [] }] };
 
@@ -150,4 +155,33 @@ describe("a seek made while the stream is being replaced", () => {
     await settle();
     expect(replans()[1]).toMatchObject({ operation: "failure_recovery", position: 3000 });
   }, 15_000);
+});
+
+describe("a replan that is never answered", () => {
+  const fail = async (index: number) => { await act(async () => replans()[index].fail()); await settle(); };
+
+  it("holds no later seek once a restart has replaced its stream", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    // The stream fails, so does its recovery replan, and the player starts again.
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await fail(1);
+    expect(server.starts).toHaveLength(2);
+    await command({ name: "seek", seconds: 3000 });
+    expect(replans()[2]).toMatchObject({ operation: "seek_reanchor", position: 3000 });
+  });
+
+  it("is given up, and the seek held behind it goes to the stream on screen", async () => {
+    await open();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(replanPlaybackV3).mockImplementationOnce(actualReplan);
+      await command({ name: "set_quality", value: "720p" });
+      await command({ name: "seek", seconds: 3000 });
+      expect(replans()).toHaveLength(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(REPLAN_TIMEOUT_MS + 100); });
+      expect(replans()).toEqual([expect.objectContaining({ operation: "seek_reanchor", position: 3000 })]);
+    } finally { vi.useRealTimers(); }
+  });
 });
