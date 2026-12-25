@@ -183,6 +183,39 @@ describe("a replan that is never answered", () => {
     expect(host.textContent).not.toContain("Couldn't change playback");
   });
 
+  it("starts nothing again when a later change has replaced its stream", async () => {
+    await open();
+    const error = () => act(async () => { video().dispatchEvent(new Event("error")); });
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await error();
+    expect(replans()[0]).toMatchObject({ operation: "failure_recovery" });
+    await command({ name: "set_quality", value: "720p" });
+    await answer(1, "changed");
+    // Later, so the two failures don't count as one problem. The new stream's own is recovered at
+    // once, not taken for the old one.
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + 600_000);
+    await error();
+    expect(replans()[2]).toMatchObject({ operation: "failure_recovery" });
+    await answer(2, "recovered");
+    await fail(0);
+    expect(server.starts).toHaveLength(1);
+    expect(video().getAttribute("src")).toContain("/s/recovered.mp4");
+  });
+
+  it("lets the phone change again once a restart has replaced its stream", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "set_quality", value: "auto" });
+    expect(replans()).toHaveLength(1);
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await fail(1);
+    expect(server.starts).toHaveLength(2);
+    await command({ name: "set_quality", value: "720p" });
+    expect(replans()[2]).toMatchObject({ operation: "quality_change" });
+  });
+
   it("is given up, and the seek held behind it goes to the stream on screen", async () => {
     await open();
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -299,9 +299,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const closedSessions = useRef(new Set<string>());
   const stateRef = useRef<PlaybackState | undefined>(undefined);
   const remoteRef = useRef<RemotePlayer | null>(null);
-  // A track or quality change is on its way to Silo. A phone can send another before it lands, and
-  // that request would carry the old choice for the other track, so the remote waits for it.
-  const replanning = useRef(false);
+  // Track and quality changes on their way to Silo, true for a quality pick. A phone can send another
+  // before one lands, and that request would carry the old choice for the other track, so the remote
+  // waits for one that can still replace the stream.
+  const changes = useRef(new Map<Replacement, boolean>());
+  /** The failure recovery replan asked for last: its restart id and when it was asked for. */
+  const recovery = useRef<{ id: number; order: number }>(undefined);
   useEffect(() => registerRemotePlayer(item.Id, {
     snapshot: () => remoteRef.current!.snapshot(),
     command: command => remoteRef.current!.command(command),
@@ -1729,6 +1732,9 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
     seeks.installed(replacement, state.plan.plan_id);
+    // A recovery asked for before this change is out of date: its answer no longer does anything,
+    // and a failure of the new stream counts as a new one.
+    if (restartId.current && restartId.current === recovery.current?.id && recovery.current.order < replacement.order) restartId.current = 0;
     if (target != null) clearPendingSeek();
     installPlan(state);
     if (seekAfter != null) seekToPosition(seekAfter);
@@ -2116,21 +2122,27 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     return tileBackground(320, 180, tile);
   }
 
+  /** Whether a change other than `except` can still replace the stream; `picks`: a quality pick only. */
+  const changeOnItsWay = (except?: Replacement, picks = false) =>
+    [...changes.current].some(([change, pick]) => change !== except && (pick || !picks) && stillReplaces(change));
+
   /** `capKbps` replaces the session's cap (a quality pick, #330); left out, the replan keeps it. */
   /** Resolves true once the new plan is installed, false when the change didn't happen. */
   async function replan(operation: "track_change" | "quality_change", quality: string, audio?: { id: string; index?: number }, subtitle?: { id: string; index?: number }, capKbps?: number | null): Promise<boolean> {
     const active = stateRef.current;
     if (!active) return false;
-    replanning.current = true;
     setBusy(true); clearError();
     const pick = operation === "quality_change";
     if (pick) bufferQuality.controller.onQualityPickSent();
     const replacement = beginReplacement();
+    changes.current.set(replacement, pick);
+    // Not while a newer pick is on its way: the buffering controller is still waiting for that one.
+    const pickRefused = () => { if (pick && !changeOnItsWay(replacement, true)) bufferQuality.controller.onQualityPickRefused(); };
     try {
       const next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle }, null, undefined, capKbps);
       // Restarted or left meanwhile: this answer is for a stream that is gone.
       if (!stillReplaces(replacement)) {
-        if (pick) bufferQuality.controller.onQualityPickRefused();
+        pickRefused();
         return false;
       }
       qualityRef.current = quality;
@@ -2154,7 +2166,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       }
       return true;
     } catch (reason) {
-      if (pick) bufferQuality.controller.onQualityPickRefused();
+      pickRefused();
       if (serverEnded.current(reason)) return false;
       // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
       if (!stillReplaces(replacement)) return false;
@@ -2162,7 +2174,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setPassingError(playerErrorText("change", reason));
       return false;
     }
-    finally { setBusy(false); replanning.current = false; dropReplacement(replacement); }
+    // dropReplacement takes the spinner down, and leaves it for anything still on its way.
+    finally { changes.current.delete(replacement); dropReplacement(replacement); }
   }
 
   function selectAudio(track: AudioTrack, fallbackIndex?: number) {
@@ -2723,6 +2736,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const id = ++restartIdCounter.current;
     restartId.current = id;
     const replacement = beginReplacement(true);
+    recovery.current = { id, order: replacement.order };
     // Read after: a seek Silo hasn't answered is part of the position again only now.
     const at = sourcePosition();
     try {
@@ -3526,7 +3540,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
-      if (switching && replanning.current) return refused("The TV is still switching. Try again in a moment.");
+      if (switching && changeOnItsWay()) return refused("The TV is still switching. Try again in a moment.");
       if (failure != null && command.name !== "stop" && command.name !== "play_next") {
         if (command.name !== "play" && command.name !== "play_pause") return refused(failure);
         tryAgain();

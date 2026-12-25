@@ -226,3 +226,34 @@ describe("buffering quality (Silo conformance vectors v1)", () => {
     });
   }
 });
+
+it("settles only the adjustment that ended, not a newer plan's", () => {
+  const time = new FakeTime();
+  const pills: string[] = [];
+  const sent: Array<object | null> = [];
+  const controller: BufferingQualityController = new BufferingQualityController({
+    clock: () => time.now,
+    schedule: time.schedule,
+    onReplan: () => sent.push(controller.adjustment),
+    onNotice: () => undefined,
+    onPill: pill => pills.push(pill.kind),
+    planThroughputKbps: () => 1
+  });
+  const plan = (planId: string, deliveredKbps: number) => ({ planId, deliveredKbps, quality: "auto", availableQualities: [{ label: "1080p", bitrateKbps: 8000 }, { label: "720p", bitrateKbps: 3000 }, { label: "480p", bitrateKbps: 1500 }], qualityReductionUnavailable: false, activeQuality: null });
+  const stall = () => {
+    controller.onPlaying();
+    time.advanceTo(time.now + STARTUP_GRACE_MS + 1000);
+    controller.onWaiting("network");
+    time.advanceTo(time.now + LONG_STALL_MS + 100);
+  };
+  controller.setMode("always");
+  controller.onPlanAdopted(plan("a", 8000), false);
+  stall();
+  // A change the controller didn't send replaces the plan, which then asks for its own.
+  controller.onPlanAdopted(plan("b", 8000), false);
+  stall();
+  expect(sent).toHaveLength(2);
+  controller.onReplanFailed(sent[0]);
+  controller.onPlanAdopted(plan("c", 3000), true);
+  expect(pills).toContain("undo");
+});

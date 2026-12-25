@@ -1002,7 +1002,7 @@ export function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; 
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Raced as well as aborted: what comes before the request (the token renewal included) takes no signal.
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => { abort.abort(); reject(new Error("The server didn't answer the playback change in time")); }, REPLAN_TIMEOUT_MS);
+    timer = setTimeout(() => { abort.abort(); reject(new PlainError("The server didn't answer the playback change in time.")); }, REPLAN_TIMEOUT_MS);
   });
   const send = () => sendReplan(abort.signal, session, state, operation, position, quality, selected, bufferingQuality, failure, capKbps);
   return Promise.race([send(), timeout]).finally(() => clearTimeout(timer));

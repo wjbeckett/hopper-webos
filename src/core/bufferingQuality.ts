@@ -473,9 +473,15 @@ export class BufferingQualityController {
 
   get inTransportTrouble() { return this.transportTrouble; }
 
-  /** The controller's last replan failed or will never be adopted. */
-  onReplanFailed() {
-    if (!this.enabled) return;
+  /** The adjustment waiting for its plan. Read it in `onReplan` to name the one being sent. */
+  get adjustment(): object | null { return this.pending; }
+
+  /**
+   * The controller's replan failed or will never be adopted. `sent` names it: one that ends after
+   * another plan or adjustment took its place settles nothing.
+   */
+  onReplanFailed(sent?: object | null) {
+    if (!this.enabled || (sent !== undefined && sent !== this.pending)) return;
     const failed = this.pending;
     if (failed?.kind === "automatic" && failed.from) failed.from.action = failed.actionBefore;
     this.pending = null;

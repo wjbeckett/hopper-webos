@@ -107,7 +107,8 @@ export function usePlayerBufferingQuality(options: {
   const controller = useMemo(() => new BufferingQualityController({
     clock: () => performance.now(),
     onReplan: replan => {
-      void sendRef.current(replan).then(installed => { if (!installed) controller.onReplanFailed(); }, () => controller.onReplanFailed());
+      const sent = controller.adjustment;
+      void sendRef.current(replan).then(installed => { if (!installed) controller.onReplanFailed(sent); }, () => controller.onReplanFailed(sent));
     },
     onNotice: next => {
       setNotice(next);
