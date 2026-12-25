@@ -1076,7 +1076,6 @@ export function SettingsScreen({
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
-          {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
         </section>
         {renderSeekGroup("Video", "video")}
         {renderSeekGroup("Audiobooks", "audiobook")}
@@ -1339,7 +1338,6 @@ export function SettingsScreen({
     const art = definitions.has("ui.title_art");
     const music = renderThemeMusic();
     const advisory = definitions.get(ADVISORY_AGE_KEY);
-    if (!art && !music && !advisory) return null;
     const show = values.get("ui.title_art") !== false;
     const all = sources.get("ui.title_art") === "profile";
     return (
@@ -1354,6 +1352,8 @@ export function SettingsScreen({
           const next = values.get(ADVISORY_AGE_KEY) !== true;
           void save(advisory, next).then(saved => { if (saved) setAdvisoryAgeShown(next); });
         }) : null}
+        {/* Kept on this TV (#304); the official apps always show them. */}
+        {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
       </section>
     );
   }
@@ -1704,7 +1704,7 @@ export function SettingsScreen({
       case "playback.next_up_prompt_seconds": return "How long before the end Next Up appears.";
       case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
       case "player.passout_threshold": return "Episodes played in a row before Silo asks if you're still watching.";
-      case "missing-episodes": return "Lists aired episodes that aren't in your library.";
+      case "missing-episodes": return "On series pages, lists aired episodes and seasons that aren't in your library.";
       case "player.hdr_enabled":
       case "player.dolby_vision_enabled":
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";

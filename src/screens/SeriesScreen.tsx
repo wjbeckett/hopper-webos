@@ -8,7 +8,7 @@ import { focusFromPointer } from "../navigation/pointer";
 import { useReturnedToRow } from "../navigation/rowReturn";
 import { subscribePlaybackSettled } from "../core/watchState";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
-import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableEpisodesCapability, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
+import { backdropUrl, getCatalogItem, getEpisodes, getRequestsFeatureStatus, getSeasonRequestState, getUnavailableEpisodes, getUnavailableSeasons, getUnavailableSupport, requestSeason, setSeriesRequestFollow, requestDescriptionTranslation, getSeasons, getShuffleCapability, getSimilarItems, imageUrl, isFavorite, isInWatchlist, mediaLogoUrl, setFavorite, setWatched, setWatchlist } from "../api/silo";
 import { showAppNotice } from "../core/appNotice";
 import { errorText } from "../api/errors";
 import { CastSection, FactsSection, TrailersSection, factsFor, useDetailExtras } from "../components/DetailSections";
@@ -46,6 +46,7 @@ import { upcomingText } from "../core/upcomingEpisode";
 import { airedText, airsButtonText, asksFirst, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type RequestAction, type SeasonRequest } from "../core/gapCards";
 import { GapIcon, type GapIconName } from "../components/GapIcons";
 import { useLocalDay } from "../core/localDay";
+import { asSeason, seasonEntries, seasonEntryText, type SeasonEntry, type UnavailableSeason } from "../core/seasonPicker";
 import { spokenCaption } from "../core/cardSpeech";
 
 type Props = {
@@ -295,7 +296,28 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   }
 
-  const activeSeason = seasons.find(season => String(seasonNumber(season)) === mode)
+  // What is upcoming, missing or "Tomorrow" turns on the viewer's day, which can change with the page open.
+  const today = useLocalDay();
+  const [showMissing] = useState(showMissingEpisodes);
+  // Seasons the library has no file for (#578), where the server lists them. With missing episodes
+  // off, only the upcoming ones join the picker.
+  const [seasonsOffered, setSeasonsOffered] = useState(false);
+  const [listedSeasons, setListedSeasons] = useState<UnavailableSeason[]>([]);
+  const [unfoldedSeasons, setUnfoldedSeasons] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setListedSeasons([]); setSeasonsOffered(false); setUnfoldedSeasons(new Set()); }, [session, series.Id]);
+  useEffect(() => {
+    if (!seasonsOffered) return;
+    let alive = true;
+    // A failed read leaves the picker as it was.
+    getUnavailableSeasons(session, series.Id, today, series.LibraryId).then(list => { if (alive) setListedSeasons(list); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [seasonsOffered, session, series.Id, today]);
+  const unavailableSeasons = showMissing ? listedSeasons : listedSeasons.filter(season => season.state === "upcoming");
+  const pickerEntries = seasonEntries(seasons, unavailableSeasons, unfoldedSeasons);
+  /** The selected season when it is one with no files: there is nothing in it to play. */
+  const fileless = unavailableSeasons.find(season => String(season.number) === mode && !seasons.some(owned => seasonNumber(owned) === season.number));
+  const filelessSeason = useMemo(() => fileless && asSeason(fileless), [fileless?.id, fileless?.posterUrl]);
+  const activeSeason = filelessSeason ?? seasons.find(season => String(seasonNumber(season)) === mode)
     ?? (initialEpisode ? seasons.find(season => seasonNumber(season) === (initialEpisode.ParentIndexNumber ?? 0)) : undefined)
     ?? resumeSeason(seasons);
   const railSeasonNumber = activeSeason ? seasonNumber(activeSeason) : 0;
@@ -303,7 +325,6 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   // Upcoming and missing episodes (#304), read per season where the server lists them.
   const [gapsAvailable, setGapsAvailable] = useState<boolean | null>(null);
   const [requestsOffered, setRequestsOffered] = useState(false);
-  const [showMissing] = useState(showMissingEpisodes);
   const [unavailableBySeason, setUnavailableBySeason] = useState<Record<number, SiloItem[]>>({});
   /** The seasons whose unavailable episodes have been asked for; a new set for a new session or series drops the old answers. */
   const askedSeasons = useRef(new Set<number>());
@@ -315,7 +336,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     setUnavailableBySeason({});
     askedSeasons.current = new Set();
     setRequestStates({});
-    getUnavailableEpisodesCapability(session).then(answer => { if (alive) setGapsAvailable(answer); }).catch(() => undefined);
+    getUnavailableSupport(session).then(answer => { if (alive) { setGapsAvailable(answer.episodes); setSeasonsOffered(answer.seasons); } }).catch(() => undefined);
     if (!childsApp(session)) getRequestsFeatureStatus(session).then(status => { if (alive) setRequestsOffered(status.requests_enabled && status.allowed !== false); }).catch(() => undefined);
     return () => { alive = false; };
   }, [session, series.Id]);
@@ -325,25 +346,26 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   useEffect(() => {
     if (!gapsAvailable || !railSeasonId) return;
     const asked = askedSeasons.current;
-    for (const season of new Set([...seasons.filter(season => season.Id === railSeasonId), ...airingSeasons(seasons, lastAvailableSeason)])) {
+    for (const season of new Set([...(activeSeason ? [activeSeason] : []), ...airingSeasons(seasons, lastAvailableSeason)])) {
       const number = seasonNumber(season);
       if (asked.has(number)) continue;
       asked.add(number);
       getUnavailableEpisodes(session, season.Id, series.Id, series.LibraryId)
         .then(episodes => { if (askedSeasons.current === asked) setUnavailableBySeason(current => ({ ...current, [number]: episodes })); })
-        .catch(() => { asked.delete(number); });
+        // Asked again when the season is next picked. Until then a season with no files says it has
+        // nothing, rather than loading for good.
+        .catch(() => { asked.delete(number); if (askedSeasons.current === asked) setUnavailableBySeason(current => ({ ...current, [number]: current[number] ?? [] })); });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gapsAvailable, railSeasonId, seasons, lastAvailableSeason, session, series.Id]);
-  // What is upcoming, missing or "Tomorrow" turns on the viewer's day, which can change with the page open.
-  const today = useLocalDay();
   // Air dates become the viewer's days once the series' air time and zone are read.
   const railEntries = useMemo(
     () => seasonRail(railEpisodes, (unavailableBySeason[railSeasonNumber] ?? []).map(episode => onViewersDay(episode, show)), today, unfolded, showMissing),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing, today, show.AirTime, show.AirTimezone]
   );
-  const nextAiring = nextEpisodeText(nextAiringDay(show, airingSeasons(seasons, lastAvailableSeason).flatMap(season => unavailableBySeason[seasonNumber(season)] ?? []), today), today);
+  const nextAiring = nextEpisodeText(nextAiringDay(show, airingSeasons(seasons, lastAvailableSeason).flatMap(season => unavailableBySeason[seasonNumber(season)] ?? [])
+    .concat(listedSeasons.filter(season => season.state === "upcoming").map(season => ({ AirDate: season.firstAirDate } as SiloItem))), today), today);
   // A card that goes at midnight (missing ones are off) mustn't take focus with it.
   const shownDay = useRef(today);
   useEffect(() => {
@@ -408,7 +430,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     if (seasonFromPointer.current) { seasonFromPointer.current = false; return; }
     const tab = seasonTabsRef.current?.querySelector<HTMLElement>(`[data-season-tab="${railSeasonNumber}"]`);
     if (tab) placeRailItem(tab);
-  }, [railSeasonNumber, seasons.length]);
+  }, [railSeasonNumber, seasons.length, unavailableSeasons.length]);
   const focusedEpisode = allEpisodes.find(episode => episode.Id === focusedEpisodeId && episode.ParentIndexNumber === railSeasonNumber);
   /** What Play starts: the episode the viewer is on, else the one they are up to in this season (#474). */
   const target = focusedEpisode ?? offeredEpisode(railEpisodes, activeSeason, lastId);
@@ -527,7 +549,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const machineTranslated = gapHero ? gapHero.machineTranslated : Boolean(synopsis) && (focusedEpisode
     ? hasMachineTranslatedOverview(focusedEpisode.MachineTranslatedFields)
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
-  const showTranslateButton = !heroGap && !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
+  const showTranslateButton = !heroGap && !filelessSeason && !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
   // The facts are those of the episode Play starts, as on tvOS; a show nobody on this profile has
   // started keeps its own (year, seasons, genres) until an episode has focus. The description stays the show's until
@@ -552,6 +574,20 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     const button = playRef.current;
     if (button?.disabled && document.activeElement === button) heroEntry(button.closest(".series-screen"))?.focus({ preventScroll: true });
   }, [gapActionOff]);
+
+  /** Unfolds or folds a run of missing seasons; its first entry keeps the key, so focus stays. */
+  function toggleSeasons(key: string) {
+    const run = key.replace(/:end$/, "");
+    setUnfoldedSeasons(current => {
+      const next = new Set(current);
+      if (!next.delete(run)) next.add(run);
+      return next;
+    });
+    requestAnimationFrame(() => {
+      const tab = seasonTabsRef.current?.querySelector<HTMLElement>(`[data-season-entry="${CSS.escape(run)}"]`);
+      if (tab) { tab.focus({ preventScroll: true }); placeRailItem(tab); }
+    });
+  }
 
   function selectMode(next: string) {
     if (next === mode) return;
@@ -615,7 +651,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     <main className="series-screen" data-last-episode={rememberedEpisodeId ?? targetId ?? ""} data-last-gap={heroGap?.key ?? ""}>
       <div className="series-hero" style={{ backgroundImage: shownBackdrop ? `url("${shownBackdrop}")` : undefined }}>
         <div className="series-hero-scrim" />
-        <div className={heroGap ? "series-copy gap-hero" : "series-copy"}>
+        <div className={heroGap || filelessSeason ? "series-copy gap-hero" : "series-copy"}>
           {logo && !logoFailed ? (
             <img className="details-logo" src={logo} alt={show.Name} onError={() => setLogoFailed(true)} />
           ) : <h1>{show.Name}</h1>}
@@ -639,7 +675,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
             {/* One button for Play and for an upcoming or missing episode's action, so it keeps its
                 place as the remembered button (#235). With no action it goes, and the next takes over. */}
             <button ref={playRef} type="button" data-tv-focusable="true"
-              className={`tv-button series-play ${activeButton === null || activeButton === "play" || gapAction?.icon === "calendar" ? "pin-open" : ""} ${heroGap && !gapAction ? "hero-gone" : ""}`}
+              className={`tv-button series-play ${activeButton === null || activeButton === "play" || gapAction?.icon === "calendar" ? "pin-open" : ""} ${(heroGap ? !gapAction : filelessSeason) ? "hero-gone" : ""}`}
               disabled={heroGap ? gapActionOff : !target} aria-disabled={gapAction && !gapAction.enabled ? true : undefined}
               aria-label={gapAction?.label ?? playLabel} onFocus={() => setActiveButton("play")}
               onClick={() => {
@@ -661,7 +697,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               <span className="tv-button-label">{watchlist ? "In Watchlist" : "Watchlist"}</span>
             </button>
             {displayDetail ? (
-              <button ref={optionsRef} type="button" data-tv-focusable="true" className="tv-button secondary" disabled={Boolean(heroGap)} aria-label="Options" aria-haspopup="dialog" onFocus={() => setActiveButton("options")} onClick={() => setOptionsOpen(true)}>
+              <button ref={optionsRef} type="button" data-tv-focusable="true" className="tv-button secondary" disabled={Boolean(heroGap || filelessSeason)} aria-label="Options" aria-haspopup="dialog" onFocus={() => setActiveButton("options")} onClick={() => setOptionsOpen(true)}>
                 <GearIcon />
                 <span className="tv-button-label">Options</span>
               </button>
@@ -689,21 +725,36 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       <section className="series-body">
         {/* Slides like the other rows: a long run of seasons never scrolls. */}
         <div className="season-tabs" role="tablist" ref={seasonTabsRef} data-slide="true"><div className="rail-strip">
-          {seasons.map(season => {
-            const id = String(seasonNumber(season));
+          {(pickerEntries.length ? pickerEntries : seasons.map((season): SeasonEntry => ({ type: "library", key: season.Id, season }))).map(entry => {
+            if (entry.type === "run" || entry.type === "fold") {
+              const words = seasonEntryText(entry);
+              const holds = entry.type === "run" && entry.seasons.some(season => season.number === railSeasonNumber);
+              return (
+                <button key={entry.key} type="button" role="tab" aria-selected={holds} aria-label={words.spoken} data-tv-focusable="true" data-season-entry={entry.key}
+                  className={`season-tab gap ${entry.type === "run" ? "missing" : "fold"} ${holds ? "active" : ""}`} onClick={() => toggleSeasons(entry.key)}>
+                  <GapIcon name={entry.type === "run" ? "exclamation" : "fold"} /><span>{words.title}</span>
+                </button>
+              );
+            }
+            const number = entry.type === "library" ? seasonNumber(entry.season) : entry.season.number;
+            const words = entry.type === "library" ? null : seasonEntryText(entry);
+            const id = String(number);
             return (
               <button
-                key={id}
+                key={entry.key}
                 type="button"
                 role="tab"
-                aria-selected={railSeasonNumber === seasonNumber(season)}
+                aria-selected={railSeasonNumber === number}
+                aria-label={words?.spoken}
                 data-tv-focusable="true"
                 data-season-tab={id}
-                className={`season-tab ${railSeasonNumber === seasonNumber(season) ? "active" : ""}`}
-                onFocus={() => { seasonFromPointer.current = focusFromPointer() && seasonNumber(season) !== railSeasonNumber; selectMode(id); }}
+                className={`season-tab ${entry.type === "library" ? "" : `gap ${entry.season.state}`} ${railSeasonNumber === number ? "active" : ""}`}
+                onFocus={() => { seasonFromPointer.current = focusFromPointer() && number !== railSeasonNumber; selectMode(id); }}
                 onClick={() => { setFocusedGapKey(undefined); selectMode(id); }}
               >
-                {seasonLabel(season)}
+                {entry.type === "library" ? seasonLabel(entry.season) : (
+                  <><GapIcon name={entry.season.state === "upcoming" ? "calendar" : "exclamation"} /><span>{words!.title}</span>{words!.date ? <small>{words!.date}</small> : null}</>
+                )}
               </button>
             );
           })}
@@ -712,7 +763,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         {loadError && !seasons.length ? (
           <LoadError title="Couldn't load the episodes" cause={loadError} busy={loading} onRetry={() => setReload(value => value + 1)} />
         ) : <div className="episode-rail" ref={railRef} data-slide="true"><div className="rail-strip">
-          {loading ? <LoadingState label="Loading episodes" /> : railEntries.length ? railEntries.map(entry => entry.type !== "episode" ? (
+          {loading || filelessSeason && !unavailableBySeason[railSeasonNumber] ? <LoadingState label="Loading episodes" /> : railEntries.length ? railEntries.map(entry => entry.type !== "episode" ? (
             <GapCard key={entry.key} session={session} entry={entry} series={show} season={activeSeason} request={seasonRequest} today={today}
               hideImage={gapHidesImage(entry, spoilerPreferences)}
               onFocus={() => { setActiveButton(null); setFocusedGapKey(entry.key); }}
@@ -773,7 +824,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
             <MoreRow innerRef={!shuffleKinds.includes("series") && !canShuffleSeason ? moreFirstRef : undefined} onClick={() => void toggleFavorite()}>
               {favorite ? "Remove from Favorites" : "Add to Favorites"}
             </MoreRow>
-            {heroGap ? null : <MoreRow onClick={() => target && void markWatched(target.Id, !isWatched(target))}>
+            {heroGap || filelessSeason ? null : <MoreRow onClick={() => target && void markWatched(target.Id, !isWatched(target))}>
               {target ? (isWatched(target) ? "Mark Episode Unwatched" : "Mark Episode Watched") : "Mark Episode Watched"}
             </MoreRow>}
             <MoreRow onClick={() => void markWatched(series.Id, !seriesWatched)}>

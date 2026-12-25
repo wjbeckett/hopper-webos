@@ -4715,6 +4715,20 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
   text-transform: uppercase;
 }
 
+/* A season the library has no file for (#578): amber and solid for a missing one or a run of
+   them, white and dashed for an upcoming one, dashed amber for Fold. The edge stays when the pill
+   is selected or focused, darker on its white fill. */
+.season-tab.gap { display: flex; align-items: center; gap: var(--space-8); border: 2px solid rgba(245,158,11,.7); padding-top: 9px; padding-bottom: 9px; }
+.season-tab.gap svg { width: 1.25rem; height: 1.25rem; flex: 0 0 auto; color: #f59e0b; }
+.season-tab.gap small { opacity: .7; font-size: var(--text-20); }
+.season-tab.gap.upcoming { border: 2px dashed rgba(255,255,255,.45); }
+.season-tab.gap.upcoming svg { color: inherit; }
+.season-tab.gap.fold { border-style: dashed; }
+.season-tab.gap.active:not(.upcoming), .season-tab.gap:focus:not(.upcoming) { border-color: #b45309; }
+.season-tab.gap.upcoming.active, .season-tab.gap.upcoming:focus { border-color: rgba(0,0,0,.45); }
+.season-tab.gap.missing.active svg, .season-tab.gap:focus svg { color: #92400e; }
+.season-tab.gap.upcoming:focus svg { color: inherit; }
+
 /* The series header while an upcoming or missing card has it (#578): nothing to play, so the
    version, audio and subtitle summary keeps its place unseen and the rows below don't move. */
 .series-copy.gap-hero .playback-summary { visibility: hidden; }
