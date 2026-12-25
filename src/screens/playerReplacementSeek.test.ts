@@ -175,6 +175,19 @@ describe("a second pick made while the first is on its way (#567)", () => {
     expect(host.textContent).not.toContain("Couldn't change playback");
   });
 
+  it("applies a second quality picked in the Quality menu", async () => {
+    await open();
+    const press = async (selector: string) => { await act(async () => host.querySelector<HTMLElement>(selector)!.click()); await settle(); };
+    const choose = async (label: string) => { await press('[data-hud-row="quality"]'); await press(`[data-picker-value="${label}"]`); };
+    await press('[aria-label^="Playback"]');
+    await choose("720p");
+    await choose("auto");
+    // Sent now, it would name the plan the first pick is replacing, and Silo would refuse it (409).
+    expect(replans()).toHaveLength(1);
+    await answer(0, "first");
+    expect(sent()[1]).toMatchObject({ operation: "quality_change", planId: "first", quality: "auto" });
+  });
+
   it("is still made when the first fails", async () => {
     await open();
     await command({ name: "set_quality", value: "720p" });
