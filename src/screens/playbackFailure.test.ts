@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
+import { classifyPlaybackFailure, directFailureStep, recoveryStep } from "./playbackFailure";
 
 describe("classifyPlaybackFailure", () => {
   it("treats media errors 3 and 4 as decoder failures", () => {
@@ -21,6 +21,20 @@ describe("classifyPlaybackFailure", () => {
   it("falls back to player_failure", () => {
     expect(classifyPlaybackFailure({ hlsDetails: "internalException" }).classification).toBe("player_failure");
     expect(classifyPlaybackFailure({}).classification).toBe("player_failure");
+  });
+});
+
+describe("directFailureStep", () => {
+  const node = { fromNode: true, askedMainServer: false, classification: "decoder_failure" };
+
+  it("asks the main server once for a delivery node's file, then goes to HLS", () => {
+    expect(directFailureStep(node)).toBe("main_server");
+    expect(directFailureStep({ ...node, askedMainServer: true })).toBe("hls");
+  });
+
+  it("goes straight to HLS where the main server can't help", () => {
+    expect(directFailureStep({ ...node, fromNode: false })).toBe("hls");
+    expect(directFailureStep({ ...node, classification: "audio_track_unmapped" })).toBe("hls");
   });
 });
 

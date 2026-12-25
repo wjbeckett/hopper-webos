@@ -762,6 +762,30 @@ export class PlaybackRefused extends PlainError {
   }
 }
 
+/**
+ * The failure Silo answers by sending the same plan from its main server and not a delivery node
+ * (`proxyOriginRecovery` in silo-server's playback_v3.go).
+ */
+export const NODE_REFUSED = "sourceRefused";
+
+/**
+ * True when a delivery node sends this stream. Silo gives a node's stream as an absolute URL and its
+ * own as a path, and a node can sit behind the server's host, so the server tells them apart this way.
+ */
+export function fromDeliveryNode(plan: Pick<PlaybackPlan, "stream">): boolean {
+  return /^https?:\/\//i.test(plan.stream.url);
+}
+
+/**
+ * A recovered direct-play plan with what the viewer changed while Silo was answering: the audio
+ * track, and the position they skipped to (null when they didn't). The plan carries the whole file,
+ * so both can be applied here.
+ */
+export function withViewerChanges(plan: PlaybackPlan, audio: TrackIdentity | undefined, position: number | null): PlaybackPlan {
+  const timeline = position == null ? plan.timeline : { ...plan.timeline, source_start_seconds: position, player_start_seconds: Math.max(0, position - plan.timeline.timeline_offset_seconds) };
+  return { ...plan, timeline, selected_tracks: { ...plan.selected_tracks, audio } };
+}
+
 function requirePlan(decision: Decision): PlaybackPlan {
   if (decision.outcome !== "playable" || !decision.playback_plan) throw new PlaybackRefused(decision.terminal?.message?.trim() || "Playback is unavailable right now.", decision.terminal?.reason);
   return decision.playback_plan;
@@ -992,7 +1016,10 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
 export async function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
   const cap = capKbps !== undefined ? capKbps : state.capKbps ?? null;
   // A failure recovery names every plan this attempt already tried, so Silo routes around all of them.
-  const attemptedKeys = operation === "failure_recovery" ? [...new Set([...state.attemptedKeys, state.plan.plan_attempt_key])] : [state.plan.plan_attempt_key];
+  // Not when the delivery node failed: the same plan is wanted again, from Silo's main server, and
+  // naming it would rule it out.
+  const failedKeys = failure?.classification === NODE_REFUSED ? [] : [state.plan.plan_attempt_key];
+  const attemptedKeys = operation === "failure_recovery" ? [...new Set([...state.attemptedKeys, ...failedKeys])] : [state.plan.plan_attempt_key];
   const fields = withKeptStepDownEstimate({
     operation,
     playbackAttemptId: state.playbackAttemptId,
@@ -1015,7 +1042,7 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
   // The same snapshot is sent and recorded, so the report shows what this replan told Silo.
   const capabilities = snapshot(isAudioOnlyPlan(state.plan), replanAudioTrack(state.plan, selected.audio));
   logDisplayOutput(capabilities, session);
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: Math.max(1, attemptedKeys.length), quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };

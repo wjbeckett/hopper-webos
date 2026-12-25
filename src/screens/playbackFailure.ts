@@ -23,6 +23,15 @@ export function recoveryStep({ direct, directGivenUp, attempt, dolby }: { direct
 }
 
 /**
+ * What to try when direct play fails. The TV reports a delivery node it can't reach just like a file
+ * it can't play, so a node's stream is asked for once from Silo's main server before it is converted.
+ * Not when the TV opened the file but the chosen audio track isn't in it: the server's copy is the same.
+ */
+export function directFailureStep({ fromNode, askedMainServer, classification }: { fromNode: boolean; askedMainServer: boolean; classification: string }): "main_server" | "hls" {
+  return fromNode && !askedMainServer && classification !== "audio_track_unmapped" ? "main_server" : "hls";
+}
+
+/**
  * Classifies a stream failure for a `failure_recovery` replan, with Android TV's classifications
  * (TvPlayerViewModel.failureClassification): the TV could not decode or open the media →
  * decoder_failure; the server answered with an error status → http_failure, or source_unavailable
