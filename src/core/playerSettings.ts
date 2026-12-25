@@ -122,6 +122,17 @@ export function endShowsNextUp({ cardOpen, shuffled, enabled, episode }: { cardO
 }
 
 /**
+ * The line over the Up Next card. "Playing Next" is a promise, so it needs both the end of the video and a
+ * countdown: with Auto-play or Next episode off, after the sleep timer or past the pass-out limit nothing
+ * starts by itself (#568). A shuffle's card says the pick is random.
+ */
+export function upNextHeading({ hasNext, shuffled, videoEnded, counting }: { hasNext: boolean; shuffled: boolean; videoEnded: boolean; counting: boolean }) {
+  if (!hasNext) return videoEnded ? "Finished" : "More To Watch";
+  if (shuffled) return "Up Next at Random";
+  return videoEnded && counting ? "Playing Next" : "Up Next";
+}
+
+/**
  * The title has ended with the Up Next card over it: leaving shows it watched, and Play doesn't start it
  * again behind the card. A video can also read as ended with no card (between the parts of a book).
  */

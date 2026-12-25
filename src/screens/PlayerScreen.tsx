@@ -81,7 +81,7 @@ import { endsWithPage } from "../core/filmEnding";
 import { placeViewerSeek, ReplacementSeeks, type Replacement } from "../core/replacementSeek";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, upNextHeading, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -3786,7 +3786,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         <div ref={upNextPane} className="player-next-up-pane" />
         <div className="player-next-up-panel">
           {shuffle && shuffleScope ? <div className="player-next-up-scope"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" /></svg><span>Shuffling {shuffleScope}</span></div> : null}
-          <div className="player-next-up-eyebrow">{!upNext ? (upNextCard.videoEnded ? "Finished" : "More To Watch") : shuffle ? "Up Next at Random" : upNextCard.videoEnded ? "Playing Next" : "Up Next"}</div>
+          <div className="player-next-up-eyebrow">{upNextHeading({ hasNext: upNext != null, shuffled: shuffle != null, videoEnded: upNextCard.videoEnded, counting: upNextCountdown != null })}</div>
           {upNext ? <>
             {upNext.Type === "Episode" || !shuffle ? <h2>{upNext.SeriesName || detail?.series_title || item.SeriesName || "Next Episode"}</h2> : <h2>{upNext.Name}</h2>}
             {upNext.Type === "Episode" || !shuffle ? <div className="player-next-up-line">
