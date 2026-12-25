@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { allowPhone } from "../core/allowedPhones";
 import * as service from "../platform/remoteControl";
 import type { Session } from "../types";
-import { registerRemotePlayer, remoteStateChanged, startRemoteControl, stopRemoteControl } from "./hub";
+import { configureRemoteControl, registerRemotePlayer, remoteStateChanged, startRemoteControl, stopRemoteControl } from "./hub";
 import { serverIdOf, type Envelope, type RemoteSnapshot } from "./protocol";
 
 vi.mock("../platform/remoteControl", () => ({
@@ -132,5 +132,14 @@ describe("another account with the same profile ID (silo-android#1577)", () => {
     offerAs();
     expect(cancels()).toEqual([]);
     expect(sent().filter(message => message.type === "handoff_ready")).toHaveLength(2);
+  });
+});
+
+describe("the TV's own account on the \"default\" profile (silo-android#1577)", () => {
+  it("is ready at once, without a handoff", () => {
+    unregister();
+    configureRemoteControl({ id: "default", name: "Alex" });
+    receive({ type: "handoff_offer", v: 2, handoffOffer: { requestId: "r3", serverId: serverIdOf(session.serverUrl), serverURL: session.serverUrl, profileId: "default", userId: session.userId } });
+    expect(sent().filter(message => message.type === "handoff_ready")).toHaveLength(1);
   });
 });
