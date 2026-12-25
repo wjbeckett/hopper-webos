@@ -980,6 +980,14 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
 }
 
 /**
+ * How long a replan may take before it is given up. Silo answers once the new stream's first
+ * manifest is ready: up to three 30 s waits while a transcode falls back from hardware to software,
+ * plus 5 s when another node does it (silo-server's remotePlaybackTransportTimeout). Picks made
+ * meanwhile wait for it, so it can't be left open.
+ */
+export const REPLAN_TIMEOUT_MS = 100_000;
+
+/**
  * `bufferingQuality` is the buffering-quality controller's replan (a lowering or a restore), or
  * null for one the player sends for its own reasons. Either way the kept-estimate rule applies, so
  * a track change or seek after a lowering stays at the lowered quality.
@@ -989,7 +997,18 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
  * a quality the viewer picked in the player (`pickedQualityCap`, #330); the result carries the cap
  * now in force.
  */
-export async function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
+export function replanPlaybackV3(session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null = null, failure?: PlaybackFailure, capKbps?: number | null) {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced as well as aborted: what comes before the request (the token renewal included) takes no signal.
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => { abort.abort(); reject(new PlainError("The server didn't answer the playback change in time.")); }, REPLAN_TIMEOUT_MS);
+  });
+  const send = () => sendReplan(abort.signal, session, state, operation, position, quality, selected, bufferingQuality, failure, capKbps);
+  return Promise.race([send(), timeout]).finally(() => clearTimeout(timer));
+}
+
+async function sendReplan(signal: AbortSignal, session: Session, state: { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null }, operation: "track_change" | "quality_change" | "seek_reanchor" | "failure_recovery", position: number, quality: string, selected: { audio?: TrackIdentity; subtitle?: TrackIdentity }, bufferingQuality: BufferingQualityReplan | null, failure?: PlaybackFailure, capKbps?: number | null) {
   const cap = capKbps !== undefined ? capKbps : state.capKbps ?? null;
   // A failure recovery names every plan this attempt already tried, so Silo routes around all of them.
   const attemptedKeys = operation === "failure_recovery" ? [...new Set([...state.attemptedKeys, state.plan.plan_attempt_key])] : [state.plan.plan_attempt_key];
@@ -1016,7 +1035,7 @@ export async function replanPlaybackV3(session: Session, state: { plan: Playback
   const capabilities = snapshot(isAudioOnlyPlan(state.plan), replanAudioTrack(state.plan, selected.audio));
   logDisplayOutput(capabilities, session);
   const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
-  const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body) });
+  const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body), signal });
   noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
 }
