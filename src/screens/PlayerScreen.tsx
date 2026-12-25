@@ -854,6 +854,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
   const portSeek = useRef(false);
   const heldSeekFailed = useRef<() => void>(undefined);
+  /** The held seek was the port's, so it is made as one. */
+  const heldSeekFromPort = useRef(false);
   function noteStart() {
     let done!: (nothingLeft: boolean) => void;
     const start = new Promise<boolean>(resolve => { done = resolve; });
@@ -1809,7 +1811,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
     skipWatch.current = null;
-    heldSeekFailed.current = held && portSeek.current ? onFailed : undefined;
+    heldSeekFailed.current = held ? onFailed : undefined;
+    heldSeekFromPort.current = held && portSeek.current;
     if (held) {
       clientDiagnostic("skip: waiting for the new stream", { target });
       seekStep.current = null;
@@ -1923,7 +1926,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     clearPendingSeek();
     const ended = videoRef.current?.ended;
     const failed = heldSeekFailed.current;
-    portSeek.current = failed != null;
+    portSeek.current = heldSeekFromPort.current;
     try { seekToPosition(held, failed); } finally { portSeek.current = false; }
     // The old stream ran out while the seek waited: one in place has to be played again.
     if (ended && !reanchoring.current) playVideo();

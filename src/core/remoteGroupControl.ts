@@ -61,7 +61,7 @@ export type GroupControlDeps = {
 
 /** `contentId` is what the leader played at the press, `ownContentId` what this TV did. */
 type Asked = { press: GroupPress; sessionId: string; groupId: string; contentId?: string; ownContentId?: string };
-type Sent = Asked & { id: string; applied: boolean; accepted: boolean; listed: boolean; timer?: number };
+type Sent = Asked & { id: string; applied: boolean; accepted: boolean; listed: boolean; abort: AbortController; timer?: number };
 
 const seeks = (press: GroupPress) => press.action === "seek";
 
@@ -69,13 +69,37 @@ export function createGroupControls(deps: GroupControlDeps) {
   let waiting: Asked[] = [];
   let sent: Sent | null = null;
   const own: string[] = [];
+  /** Controls this TV stopped waiting for and did by itself: their commands may still come. */
+  const bypassed: string[] = [];
   /** Snapshots seen, so a press can tell whether the server has been heard from since. */
   let seen = 0;
   let reach: number | undefined;
 
+  function keep(ids: string[], id: string) {
+    ids.push(id);
+    if (ids.length > KEPT_OWN) ids.shift();
+  }
+
+  /** Lets go of a control. A request still unanswered has nothing left to say, so it is cut. */
   function drop(entry: Sent) {
     window.clearTimeout(entry.timer);
     if (sent === entry) sent = null;
+    entry.abort.abort();
+  }
+
+  /** The server has the control, by its answer or by the poll: its command will come, so it isn't done here. */
+  function accept(entry: Sent) {
+    if (entry.accepted) return;
+    entry.accepted = true;
+    window.clearTimeout(entry.timer);
+    entry.timer = window.setTimeout(() => { drop(entry); pump(); }, SETTLE_LIMIT_MS);
+  }
+
+  /** `asked` is done here: a control of the same kind still open is older, and its command is not to undo it. */
+  function overtake(asked: Asked[]) {
+    if (!sent || sent.applied || !asked.some(entry => seeks(entry.press) === seeks(sent!.press))) return;
+    keep(bypassed, sent.id);
+    drop(sent);
   }
 
   function forget() {
@@ -104,12 +128,14 @@ export function createGroupControls(deps: GroupControlDeps) {
     const self = snapshot?.devices.find(device => device.id === snapshot.self_id);
     const gone = waiting.filter(asked => self?.session_id === asked.sessionId && self.content_id === asked.ownContentId && self.group_id !== asked.groupId);
     waiting = waiting.filter(asked => !gone.includes(asked));
+    overtake(gone);
     carryOutHere(gone);
   }
 
   function failure(entry: Sent, cause: unknown) {
-    // Not this one any more: the player, the sign-in or the app moved on.
-    if (sent !== entry) return;
+    // Not this one any more: the player, the sign-in or the app moved on. Or the poll has shown that
+    // the server has it, whatever became of the request.
+    if (sent !== entry || entry.accepted) return;
     if (remoteDisabled(cause)) {
       unavailable();
       deps.disabled();
@@ -121,30 +147,29 @@ export function createGroupControls(deps: GroupControlDeps) {
     window.clearTimeout(reach);
     deps.failed();
     const asked = [entry, ...rest];
-    if (unreachable(cause) || notTaken(cause)) carryOutHere(asked);
-    else asked.forEach(item => item.press.refused?.());
+    if (unreachable(cause) || notTaken(cause)) {
+      // A server that only didn't answer may have taken it all the same.
+      keep(bypassed, entry.id);
+      carryOutHere(asked);
+    } else asked.forEach(item => item.press.refused?.());
   }
 
   function send(entry: Sent, request: RemoteOperationRequest) {
-    const abort = new AbortController();
     let timedOut = false;
     entry.timer = window.setTimeout(() => {
       timedOut = true;
       failure(entry, new Error("The server didn't answer in time."));
-      abort.abort();
     }, REACH_MS);
-    const ask = () => deps.operate(request, abort.signal);
+    const ask = () => deps.operate(request, entry.abort.signal);
     ask()
       // A lost answer: the same request again, which the server takes once.
       .catch(cause => {
-        if (!timedOut && sent === entry && unreachable(cause)) return ask();
+        if (!timedOut && sent === entry && !entry.accepted && unreachable(cause)) return ask();
         throw cause;
       })
       .then(snapshot => {
         if (sent !== entry) return;
-        window.clearTimeout(entry.timer);
-        entry.accepted = true;
-        entry.timer = window.setTimeout(() => { drop(entry); pump(); }, SETTLE_LIMIT_MS);
+        accept(entry);
         deps.receive(snapshot);
       })
       .catch(cause => failure(entry, cause));
@@ -158,10 +183,9 @@ export function createGroupControls(deps: GroupControlDeps) {
       // On another session or title now: the press was for what was there.
       if (!view || view.self.group_id !== asked.groupId || view.source.content_id !== asked.contentId) continue;
       const id = randomUuid();
-      const entry: Sent = { ...asked, id, applied: false, accepted: false, listed: false };
+      const entry: Sent = { ...asked, id, applied: false, accepted: false, listed: false, abort: new AbortController() };
       sent = entry;
-      own.push(id);
-      if (own.length > KEPT_OWN) own.shift();
+      keep(own, id);
       send(entry, {
         id,
         action: asked.press.action,
@@ -179,6 +203,25 @@ export function createGroupControls(deps: GroupControlDeps) {
     return sent && !sent.applied && sent.sessionId === sessionId && seeks(sent.press) === seek ? sent.press : undefined;
   }
 
+  /**
+   * A press behind a control still open: a server that has gone since would leave it unanswered. The
+   * server is asked for a snapshot, again for as long as the press waits, and one that doesn't come
+   * within `REACH_MS` means this TV does it alone. The poll's own silences are longer than that.
+   */
+  function probe() {
+    window.clearTimeout(reach);
+    if (!waiting.length) return;
+    const before = seen;
+    deps.refresh();
+    reach = window.setTimeout(() => {
+      if (seen !== before) { probe(); return; }
+      const asked = waiting;
+      waiting = [];
+      overtake(asked);
+      carryOutHere(asked);
+    }, REACH_MS);
+  }
+
   return {
     /** Whether this TV plays `sessionId` in a group. */
     grouped: (sessionId: string | undefined) => groupSource(deps.snapshot(), sessionId) !== null,
@@ -193,18 +236,7 @@ export function createGroupControls(deps: GroupControlDeps) {
       if (sent && sent.sessionId !== sessionId) forget();
       waiting = [...waiting.filter(entry => seeks(entry.press) !== seeks(press)), { press, sessionId, groupId: view.self.group_id!, contentId: view.source.content_id, ownContentId: view.self.content_id }];
       pump();
-      // Behind a control still open: a server that has gone since would leave this press unanswered.
-      if (waiting.length) {
-        const before = seen;
-        deps.refresh();
-        window.clearTimeout(reach);
-        reach = window.setTimeout(() => {
-          if (seen !== before) return;
-          const asked = waiting;
-          waiting = [];
-          carryOutHere(asked);
-        }, REACH_MS);
-      }
+      probe();
       return true;
     },
     /** What Play/Pause asks for: the other of what was last asked, else of what the player shows. */
@@ -218,9 +250,13 @@ export function createGroupControls(deps: GroupControlDeps) {
     },
     /** A command for a control the viewer at this TV asked for. */
     own: (operationId: string) => own.includes(operationId),
+    /** This TV has already gone its own way on `operationId`: its command is not to be run again. */
+    bypassed: (operationId: string) => bypassed.includes(operationId),
     /** This TV has done what `operationId` asked of it, so the player says where it is from now on. */
     carriedOut(operationId: string) {
-      if (sent?.id === operationId) sent.applied = true;
+      if (sent?.id !== operationId) return;
+      sent.applied = true;
+      accept(sent);
     },
     /**
      * And has told the server, or tried to: the next press goes now, whatever the other screens still
@@ -238,6 +274,7 @@ export function createGroupControls(deps: GroupControlDeps) {
         const receipt = snapshot.operations.find(operation => operation.id === sent!.id);
         if (receipt) sent.listed = true;
         const entry = sent;
+        if (receipt || snapshot.commands.some(command => command.operation_id === entry.id)) accept(entry);
         if (receipt?.status === "completed" || receipt?.status === "failed") {
           drop(entry);
           if (receipt.status === "failed") {

@@ -504,6 +504,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const port = remotePlayerPort();
     if (!live(cmd) || !port || !port.state().ready || !matches(cmd, port)) return failed;
     const applied: RemoteResponseRequest = { command_id: cmd.id, result: "applied", session_id: cmd.session_id };
+    // The server didn't answer for this one in time, and the TV did the press itself: once is enough.
+    if (controls.bypassed(cmd.operation_id)) return applied;
     // A control this viewer asked the group for acts as their press does: controls and pause screen.
     const own = controls.own(cmd.operation_id);
     if (cmd.action === "seek") {

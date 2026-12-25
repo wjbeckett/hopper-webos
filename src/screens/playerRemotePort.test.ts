@@ -537,13 +537,13 @@ describe("the port's edges", () => {
     expect(media.paused).toBe(false);
   });
 
-  it("fails a held seek whose new stream is refused", async () => {
+  it.each([["", false], [" the viewer asked their group for", true]])("fails a held seek%s whose new stream is refused", async (_name, byViewer) => {
     await playing();
     const phone = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
     // A quality change is on its way, so the port's seek waits for its stream.
     await run(() => phone.command({ name: "set_quality", value: "720p" } as never));
     let result: string | undefined;
-    await run(() => void port().seek(200).then(value => { result = value.kind; }));
+    await run(() => void port().seek(200, byViewer).then(value => { result = value.kind; }));
     expect(server.replans).toHaveLength(1);
     // The change fails, the held seek is made on the old stream, and that is refused too.
     await run(() => server.replans[0].fail());
@@ -592,6 +592,9 @@ describe("the viewer's presses in a group (#526)", () => {
   });
 
   it.each([["leaves a Play pressed since alone", true, false], ["pauses this TV when nothing came", false, true]])("the sleep timer %s", async (_name, press, paused) => {
+    // The server takes the Pause and no command comes: only the timer's own fallback can pause.
+    unregister();
+    unregister = registerGroupControls(createGroupControls({ snapshot: () => snapshot, operate: request => { asked.push(request); return Promise.resolve(snapshot); }, receive: () => undefined, refresh: () => undefined, failed: () => undefined, disabled: () => undefined }));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     try {
       const click = (selector: string, text?: string) => act(async () => {
@@ -605,7 +608,9 @@ describe("the viewer's presses in a group (#526)", () => {
       expect(sent()).toEqual(["pause"]);
       expect(media.paused).toBe(false);
       if (press) await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaPlay", keyCode: 415, bubbles: true })); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(media.paused).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
       expect(media.paused).toBe(paused);
     } finally {
       vi.useRealTimers();

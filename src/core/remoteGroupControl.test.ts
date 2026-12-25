@@ -13,6 +13,7 @@ const group = (operations: RemoteOperation[] = []) => snap([device("tv"), device
 
 type Call = { request: RemoteOperationRequest; answer(): void; fail(cause: unknown): void };
 let calls: Call[];
+let signals: AbortSignal[];
 let carried: string[];
 let refused: string[];
 const refresh = vi.fn();
@@ -23,6 +24,7 @@ let controls: ReturnType<typeof createGroupControls>;
 beforeEach(() => {
   vi.useFakeTimers();
   calls = [];
+  signals = [];
   carried = [];
   refused = [];
   refresh.mockClear();
@@ -31,11 +33,14 @@ beforeEach(() => {
   snapshot = group();
   controls = createGroupControls({
     snapshot: () => snapshot,
-    operate: request => new Promise((resolve, reject) => calls.push({
-      request,
-      answer: () => resolve(group([{ id: request.id, action: request.action, status: "pending" }])),
-      fail: reject
-    })),
+    operate: (request, signal) => new Promise((resolve, reject) => {
+      signals.push(signal);
+      calls.push({
+        request,
+        answer: () => resolve(group([{ id: request.id, action: request.action, status: "pending" }])),
+        fail: reject
+      });
+    }),
     receive: next => { snapshot = next; controls.observe(next); },
     refresh,
     failed,
@@ -114,9 +119,13 @@ describe("a press in a group", () => {
     calls[0].answer();
     await pass();
     press("play");
-    controls.observe(group([{ id: calls[0].request.id, action: "pause", status: "pending" }]));
-    await pass(SETTLE_LIMIT_MS);
+    // Heard from all along, so the press keeps waiting until the limit.
+    for (let waited = 0; waited < SETTLE_LIMIT_MS; waited += 2_000) {
+      controls.observe(group([{ id: calls[0].request.id, action: "pause", status: "pending" }]));
+      await pass(2_000);
+    }
     expect(asked()).toEqual(["pause", "play"]);
+    expect(carried).toEqual([]);
   });
 
   it("toggles against what was last asked, until this TV has done it", async () => {
@@ -329,6 +338,61 @@ describe("a press in a group", () => {
     expect(refused).toEqual([]);
     expect(failed).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["this TV has run its command", () => controls.carriedOut(calls[0].request.id)],
+    ["the poll lists it", () => controls.observe(group([{ id: calls[0].request.id, action: "seek", status: "pending" }]))],
+    ["the poll has its command", () => controls.observe({ ...group(), commands: [{ id: "c", operation_id: calls[0].request.id, operation_action: "seek", action: "seek", expires_at_ms: 1, position: 20, paused: false }] })]
+  ])("doesn't do a press again when %s before the request is answered", async (_name, seen) => {
+    press("seek", 20);
+    seen();
+    await pass(REACH_MS * 2);
+    calls[0].fail(new NetworkError());
+    await pass();
+    expect(carried).toEqual([]);
+    expect(failed).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(controls.bypassed(calls[0].request.id)).toBe(false);
+  });
+
+  it("cuts the request it stops waiting for", async () => {
+    press("pause");
+    controls.forget();
+    expect(signals[0].aborted).toBe(true);
+    press("pause");
+    await pass(REACH_MS);
+    expect(signals[1].aborted).toBe(true);
+    expect(controls.bypassed(calls[1].request.id)).toBe(true);
+  });
+
+  it("does a waiting press here when the server goes quiet after one snapshot", async () => {
+    press("pause");
+    calls[0].answer();
+    await pass();
+    press("play");
+    controls.observe(group([{ id: calls[0].request.id, action: "pause", status: "pending" }]));
+    refresh.mockClear();
+    await pass(REACH_MS);
+    // Asked again, and nothing came.
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(carried).toEqual([]);
+    await pass(REACH_MS);
+    expect(carried).toEqual(["play"]);
+    // The older Pause is not to land on top of it.
+    expect(controls.bypassed(calls[0].request.id)).toBe(true);
+    expect(signals[0].aborted).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("leaves an open seek alone when only a Play is done here", async () => {
+    press("seek", 20);
+    calls[0].answer();
+    await pass();
+    press("play");
+    await pass(REACH_MS);
+    expect(carried).toEqual(["play"]);
+    expect(controls.bypassed(calls[0].request.id)).toBe(false);
   });
 
   it("forgets everything with the player", async () => {

@@ -534,6 +534,21 @@ describe("the viewer's own controls in a group", () => {
     expect(order).toEqual(["pause", "applied", "play"]);
   });
 
+  it("doesn't run a command for a press it has already done by itself", async () => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    const player = fakePlayer();
+    await begin();
+    let id = "";
+    vi.spyOn(server, "operate").mockImplementation(request => { id = request.id; return new Promise(() => undefined); });
+    const here = vi.fn();
+    groupControls()!.press("S1", { action: "pause", here });
+    await pass(3_000);
+    expect(here).toHaveBeenCalledTimes(1);
+    await deliver([mounted("pause", { operation_id: id })]);
+    expect(player.calls).toEqual([]);
+    expect(results()).toEqual(["applied"]);
+  });
+
   it("leaves the player to itself while the app is hidden", async () => {
     server.devices = [screen("tv", true), screen("phone", false)];
     fakePlayer();
