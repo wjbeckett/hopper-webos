@@ -43,6 +43,26 @@ describe("hero buttons remember the last one used (#235)", () => {
     expect(heroEntry(screen)?.id).toBe("watchlist");
   });
 
+  it("keeps the remembered button while Play is off and another stands in (#578)", () => {
+    for (const used of [null, "play"]) {
+      const screen = hero(`gap-${used}`);
+      const play = document.getElementById("play") as HTMLButtonElement;
+      if (used) rememberHeroButton(play);
+      play.disabled = true;
+      expect(heroEntry(screen)?.id).toBe("watchlist");
+      rememberHeroButton(document.getElementById("watchlist"));
+      play.disabled = false;
+      expect(heroEntry(screen)?.id).toBe("play");
+    }
+  });
+
+  it("remembers a button chosen past the stand-in while Play is off", () => {
+    const screen = hero("a", true);
+    rememberHeroButton(document.getElementById("more"));
+    (document.getElementById("play") as HTMLButtonElement).disabled = false;
+    expect(heroEntry(screen)?.id).toBe("more");
+  });
+
   it("ignores focus outside the hero buttons", () => {
     const screen = hero("a");
     const outside = document.createElement("button");

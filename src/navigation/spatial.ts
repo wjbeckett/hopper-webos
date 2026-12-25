@@ -795,7 +795,22 @@ const heroMemory = new WeakMap<HTMLElement, { key: string; button: HTMLElement }
 export function rememberHeroButton(target: EventTarget | null) {
   if (!(target instanceof HTMLElement) || !target.matches("[data-tv-focusable='true']")) return;
   const row = target.closest<HTMLElement>(".details-actions");
-  if (row) heroMemory.set(row, { key: row.dataset.heroKey ?? "", button: target });
+  if (!row) return;
+  // While Play is off (an upcoming episode's header on Series, #578), focus landing on the button
+  // that stands in for it isn't a choice: the remembered one keeps its place.
+  const memory = heroMemory.get(row);
+  const kept = memory && row.contains(memory.button) ? memory.button : row.querySelector<HTMLElement>(".tv-button");
+  if ((kept as HTMLButtonElement | null)?.disabled && target === row.querySelector(".tv-button:not([disabled])")) return;
+  heroMemory.set(row, { key: row.dataset.heroKey ?? "", button: target });
+}
+
+/** The episode row's card to come back to: the upcoming or missing one the header shows, else the last episode. */
+function lastRailCard(screen: HTMLElement | null | undefined, rail: HTMLElement | null | undefined) {
+  if (!screen || !rail) return null;
+  const gap = screen.dataset.lastGap;
+  const id = screen.dataset.lastEpisode;
+  return (gap ? rail.querySelector<HTMLElement>(`[data-gap-key="${CSS.escape(gap)}"]`) : null)
+    ?? (id ? rail.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(id)}"]`) : null);
 }
 
 /** Where focus enters the hero buttons in `scope` (a Details or Series screen): the last used, else Play. */
@@ -1114,8 +1129,7 @@ export function installSpatialNavigation() {
 
     if (current.matches(".season-tab") && direction === "down") {
       const rail = current.closest<HTMLElement>(".series-body")?.querySelector<HTMLElement>(".episode-rail");
-      const lastId = current.closest<HTMLElement>(".series-screen")?.dataset.lastEpisode;
-      const remembered = lastId ? rail?.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(lastId)}"]`) : null;
+      const remembered = lastRailCard(current.closest<HTMLElement>(".series-screen"), rail);
       const first = remembered ?? (rail ? focusables("[data-tv-focusable='true']").find(item => rail.contains(item) && item.offsetParent !== null) : undefined);
       if (first) {
         focusElement(first);
@@ -1219,8 +1233,7 @@ export function installSpatialNavigation() {
       const sections = Array.from(current.closest<HTMLElement>(".series-body")?.querySelectorAll<HTMLElement>(".detail-section, .media-rail") ?? []);
       const firstSection = sections[0];
       if (direction === "up" && !current.closest(".episode-rail") && rail && (!firstSection || firstSection.contains(current))) {
-        const lastId = screen?.dataset.lastEpisode;
-        const card = lastId ? rail.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(lastId)}"]`) : undefined;
+        const card = lastRailCard(screen, rail);
         if (card) {
           focusElement(card);
           event.preventDefault();

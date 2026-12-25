@@ -3,7 +3,7 @@ import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { placeRailItem, resetSlidingRail } from "../navigation/spatial";
+import { heroEntry, placeRailItem, resetSlidingRail } from "../navigation/spatial";
 import { focusFromPointer } from "../navigation/pointer";
 import { useReturnedToRow } from "../navigation/rowReturn";
 import { subscribePlaybackSettled } from "../core/watchState";
@@ -25,8 +25,8 @@ import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
 import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices, WatchDetail } from "../api/playback";
-import type { DetailPerson, DetailTrailer, SeasonRequestState } from "../api/silo";
-import { localToday, seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
+import type { DetailPerson, DetailTrailer } from "../api/silo";
+import { seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
 import { showMissingEpisodes } from "../core/missingEpisodes";
 import { isWatched, resumePosition, resumeSeason, seriesStarted } from "../core/episodeNavigation";
 import { recentHomeRails } from "../core/homeRailsCache";
@@ -38,10 +38,13 @@ import { RatingStars } from "../components/RatingStars";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 import { ResumeProgress } from "../components/ResumeProgress";
-import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
+import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences, type EpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
 import { airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "../core/nextAiring";
 import { upcomingText } from "../core/upcomingEpisode";
+import { airedText, airsButtonText, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type RequestAction, type SeasonRequest } from "../core/gapCards";
+import { GapIcon, type GapIconName } from "../components/GapIcons";
+import { useLocalDay } from "../core/localDay";
 import { spokenCaption } from "../core/cardSpeech";
 
 type Props = {
@@ -301,7 +304,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const [unavailableBySeason, setUnavailableBySeason] = useState<Record<number, SiloItem[]>>({});
   /** The seasons whose unavailable episodes have been asked for; a new set for a new session or series drops the old answers. */
   const askedSeasons = useRef(new Set<number>());
-  const [requestStates, setRequestStates] = useState<Record<number, SeasonRequestState | "busy">>({});
+  const [requestStates, setRequestStates] = useState<Record<number, SeasonRequest>>({});
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     let alive = true;
@@ -329,13 +332,22 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gapsAvailable, railSeasonId, seasons, lastAvailableSeason, session, series.Id]);
+  // What is upcoming, missing or "Tomorrow" turns on the viewer's day, which can change with the page open.
+  const today = useLocalDay();
   // Air dates become the viewer's days once the series' air time and zone are read.
   const railEntries = useMemo(
-    () => seasonRail(railEpisodes, (unavailableBySeason[railSeasonNumber] ?? []).map(episode => onViewersDay(episode, show)), localToday(), unfolded, showMissing),
+    () => seasonRail(railEpisodes, (unavailableBySeason[railSeasonNumber] ?? []).map(episode => onViewersDay(episode, show)), today, unfolded, showMissing),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing, show.AirTime, show.AirTimezone]
+    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing, today, show.AirTime, show.AirTimezone]
   );
-  const nextAiring = nextEpisodeText(nextAiringDay(show, airingSeasons(seasons, lastAvailableSeason).flatMap(season => unavailableBySeason[seasonNumber(season)] ?? [])));
+  const nextAiring = nextEpisodeText(nextAiringDay(show, airingSeasons(seasons, lastAvailableSeason).flatMap(season => unavailableBySeason[seasonNumber(season)] ?? []), today), today);
+  // A card that goes at midnight (missing ones are off) mustn't take focus with it.
+  const shownDay = useRef(today);
+  useEffect(() => {
+    if (shownDay.current === today) return;
+    shownDay.current = today;
+    if (document.activeElement === document.body) heroEntry(playRef.current?.closest(".series-screen"))?.focus({ preventScroll: true });
+  }, [today]);
   const seasonHasMissing = railEntries.some(entry => entry.type === "stack" || entry.type === "gap" && entry.gap.kind === "missing");
   useEffect(() => {
     if (!requestsOffered || !seasonHasMissing || !railSeasonId || requestStates[railSeasonNumber]) return;
@@ -347,21 +359,24 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestsOffered, seasonHasMissing, railSeasonId, railSeasonNumber, session]);
   const seasonRequest = requestStates[railSeasonNumber];
+  /** The upcoming or missing card last focused: the header describes it until an episode or a season takes over, as on tvOS (#578). */
+  const [focusedGapKey, setFocusedGapKey] = useState<string | undefined>();
+  const heroGap = railEntries.find((entry): entry is GapEntry => entry.type !== "episode" && entry.key === focusedGapKey);
 
   /** A missing card's action: request the season, or follow someone else's request for it. */
   async function actOnMissing() {
     const state = seasonRequest;
-    if (!state || state === "busy" || !railSeasonId) return;
+    if (!state || state.busy || !railSeasonId) return;
     const season = railSeasonNumber;
     const reread = () => getSeasonRequestState(session, railSeasonId, series.LibraryId)
       .then(next => setRequestStates(current => ({ ...current, [season]: next })))
       .catch(() => setRequestStates(current => ({ ...current, [season]: state })));
     if (state.state === "requestable" && state.request) {
-      setRequestStates(current => ({ ...current, [season]: "busy" }));
+      setRequestStates(current => ({ ...current, [season]: { ...state, busy: true } }));
       try { await requestSeason(session, state.request); } catch { /* the re-read shows what the server has */ }
       await reread();
     } else if (state.state === "requested" && !state.requestedByViewer && state.tmdbId != null) {
-      setRequestStates(current => ({ ...current, [season]: "busy" }));
+      setRequestStates(current => ({ ...current, [season]: { ...state, busy: true } }));
       try { await setSeriesRequestFollow(session, state.tmdbId, !state.following); } catch { /* as above */ }
       await reread();
     }
@@ -486,32 +501,51 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onView, activeSeason?.Id, pendingEpisodeLanguage]);
 
-  const synopsis = focusedEpisode
+  const gapHero = heroGap ? gapHeroContent(heroGap, spoilerPreferences, today) : undefined;
+  const gapAction = heroGap ? gapHeroAction(heroGap, seasonRequest) : null;
+  // Sending, and once requested while focus is on it, the button stays a stop, so focus isn't thrown off it.
+  const gapActionOff = !gapAction || !gapAction.enabled && !(gapAction.keepsFocus === "always" || gapAction.keepsFocus === "focused" && activeButton === "play");
+  const synopsis = gapHero ? gapHero.preview : focusedEpisode
     ? hidesEpisodeOverview(focusedEpisode, spoilerPreferences) ? "" : [focusedEpisode.Name, focusedEpisode.Overview ?? ""].filter(Boolean).join(" · ")
     : show.Overview ?? "";
   // A multi-episode file whose episodes have their own descriptions shows them all in the full text (#261).
-  const overviewText = (focusedEpisode ? combinedOverview(focusedEpisode) ?? focusedEpisode.Overview : show.Overview) || synopsis;
+  const overviewText = gapHero ? gapHero.text : (focusedEpisode ? combinedOverview(focusedEpisode) ?? focusedEpisode.Overview : show.Overview) || synopsis;
   // The description shown is the focused episode's or the series': label it when the server machine-translated it.
-  const machineTranslated = Boolean(synopsis) && (focusedEpisode
+  const machineTranslated = gapHero ? gapHero.machineTranslated : Boolean(synopsis) && (focusedEpisode
     ? hasMachineTranslatedOverview(focusedEpisode.MachineTranslatedFields)
     : hasMachineTranslatedOverview(show.MachineTranslatedFields) && translation !== "translating");
-  const showTranslateButton = !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
+  const showTranslateButton = !heroGap && !focusedEpisode && Boolean(show.PendingTranslationLanguage) && (onView === "button" || translation !== "idle");
   const advisory = advisoryAgeShown() ? advisoryBadge(show.AdvisoryAge, show.AdvisorySource) : undefined;
   // The facts are those of the episode Play starts, as on tvOS; a show nobody on this profile has
   // started keeps its own (year, seasons, genres) until an episode has focus. The description stays the show's until
   // an episode has focus, as on Android TV: this is the only place that shows it.
   const started = useMemo(() => seriesStarted(allEpisodes), [allEpisodes]);
   const factsEpisode = focusedEpisode ?? (started ? target : undefined);
-  const heroFacts = child ? childFacts(factsEpisode ?? show, seasonCount) : factsEpisode ? seriesEpisodeFacts(factsEpisode) : titleFacts(show, seasonCount);
+  const heroFacts = gapHero ? gapHero.facts : child ? childFacts(factsEpisode ?? show, seasonCount) : factsEpisode ? seriesEpisodeFacts(factsEpisode) : titleFacts(show, seasonCount);
   const heroBackdrop = backdropUrl(session, show);
   // What this page shows, for the player to show while an episode starts (#445).
   useStartArt(show.Id, { backdrop: show.BackdropUrl ? heroBackdrop : "", logo: logoFailed ? "" : logo, hash: show.BackdropThumbhash });
+  // An upcoming or missing card has no page of its own, so the header shows its art, as on tvOS.
+  // Only once focus rests there: a held key mustn't repaint the whole hero card by card.
+  const gapArtUrl = heroGap ? gapArt(session, gapEpisode(heroGap), show, activeSeason, gapHidesImage(heroGap, spoilerPreferences)) : "";
+  const [restingArt, setRestingArt] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setRestingArt(gapArtUrl), 250);
+    return () => window.clearTimeout(timer);
+  }, [gapArtUrl]);
+  const shownBackdrop = heroGap && restingArt ? restingArt : heroBackdrop;
+  // A header button that goes while it has focus (nothing left to offer) hands focus on.
+  useEffect(() => {
+    const button = playRef.current;
+    if (button?.disabled && document.activeElement === button) heroEntry(button.closest(".series-screen"))?.focus({ preventScroll: true });
+  }, [gapActionOff]);
 
   function selectMode(next: string) {
     if (next === mode) return;
     setMode(next);
     setFocusedEpisodeId(undefined);
     setRememberedEpisodeId(undefined);
+    setFocusedGapKey(undefined);
   }
 
   async function toggleWatchlist() {
@@ -565,19 +599,19 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const canShuffleSeason = activeSeason && railEpisodes.length >= 2 && shuffleKinds.includes("season");
 
   return (
-    <main className="series-screen" data-last-episode={rememberedEpisodeId ?? targetId ?? ""}>
-      <div className="series-hero" style={{ backgroundImage: heroBackdrop ? `url("${heroBackdrop}")` : undefined }}>
+    <main className="series-screen" data-last-episode={rememberedEpisodeId ?? targetId ?? ""} data-last-gap={heroGap?.key ?? ""}>
+      <div className="series-hero" style={{ backgroundImage: shownBackdrop ? `url("${shownBackdrop}")` : undefined }}>
         <div className="series-hero-scrim" />
-        <div className="series-copy">
+        <div className={heroGap ? "series-copy gap-hero" : "series-copy"}>
           {logo && !logoFailed ? (
             <img className="details-logo" src={logo} alt={show.Name} onError={() => setLogoFailed(true)} />
           ) : <h1>{show.Name}</h1>}
           <HeroFacts chips={[show.ContentRating?.trim() ?? "", advisory ?? ""].filter(Boolean)} facts={heroFacts}>
-            {target && resume > 0 ? <ResumeProgress position={resume} duration={(target.RunTimeTicks ?? 0) / 10_000_000} /> : null}
+            {!heroGap && target && resume > 0 ? <ResumeProgress position={resume} duration={(target.RunTimeTicks ?? 0) / 10_000_000} /> : null}
           </HeroFacts>
           {/* The slot keeps its height with no overview, so the buttons and the episode row never move. */}
           <div className="series-overview-slot">
-            {synopsis ? <ExpandableOverview className="series-overview" preview={synopsis} text={overviewText} title={focusedEpisode?.Name ?? show.Name} /> : null}
+            {synopsis ? <ExpandableOverview className="series-overview" preview={synopsis} text={overviewText} title={gapHero?.title ?? focusedEpisode?.Name ?? show.Name} /> : null}
           </div>
           {/* The series' own rating (#180), below the overview: a fixed-height row, so the hero still never
               moves with focus, and a stop in the hero's Up/Down chain (spatial.ts). */}
@@ -589,13 +623,18 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           </div>
           <PlaybackSummary session={session} detail={watchDetail} choices={choices} />
           <div className="details-actions" data-hero-key={series.Id}>
-            <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button series-play ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} disabled={!target}
-              aria-label={playLabel} onFocus={() => setActiveButton("play")} onClick={() => target && onPlayEpisode(target, resume, choices)}>
-              <PlayIcon />
-              <span className="tv-button-label">{playLabel}</span>
+            {/* One button for Play and for an upcoming or missing episode's action, so it keeps its
+                place as the remembered button (#235). With no action it goes, and the next takes over. */}
+            <button ref={playRef} type="button" data-tv-focusable="true"
+              className={`tv-button series-play ${activeButton === null || activeButton === "play" || gapAction?.icon === "calendar" ? "pin-open" : ""} ${heroGap && !gapAction ? "hero-gone" : ""}`}
+              disabled={heroGap ? gapActionOff : !target} aria-disabled={gapAction && !gapAction.enabled ? true : undefined}
+              aria-label={gapAction?.label ?? playLabel} onFocus={() => setActiveButton("play")}
+              onClick={() => { if (heroGap) { if (gapAction?.enabled) void actOnMissing(); } else if (target) onPlayEpisode(target, resume, choices); }}>
+              {gapAction ? <GapIcon name={gapAction.icon} className="tv-button-icon" /> : <PlayIcon />}
+              <span className="tv-button-label">{gapAction?.label ?? playLabel}</span>
             </button>
             {resume > 0 && target ? (
-              <button type="button" data-tv-focusable="true" className="tv-button secondary" aria-label="Start Over" onFocus={() => setActiveButton("start")} onClick={() => onPlayEpisode(target, 0, choices)}>
+              <button type="button" data-tv-focusable="true" className={heroGap ? "tv-button secondary hero-gone" : "tv-button secondary"} disabled={Boolean(heroGap)} aria-label="Start Over" onFocus={() => setActiveButton("start")} onClick={() => onPlayEpisode(target, 0, choices)}>
                 <RestartIcon />
                 <span className="tv-button-label">Start Over</span>
               </button>
@@ -605,7 +644,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               <span className="tv-button-label">{watchlist ? "In Watchlist" : "Watchlist"}</span>
             </button>
             {displayDetail ? (
-              <button ref={optionsRef} type="button" data-tv-focusable="true" className="tv-button secondary" aria-label="Options" aria-haspopup="dialog" onFocus={() => setActiveButton("options")} onClick={() => setOptionsOpen(true)}>
+              <button ref={optionsRef} type="button" data-tv-focusable="true" className="tv-button secondary" disabled={Boolean(heroGap)} aria-label="Options" aria-haspopup="dialog" onFocus={() => setActiveButton("options")} onClick={() => setOptionsOpen(true)}>
                 <GearIcon />
                 <span className="tv-button-label">Options</span>
               </button>
@@ -645,7 +684,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
                 data-season-tab={id}
                 className={`season-tab ${railSeasonNumber === seasonNumber(season) ? "active" : ""}`}
                 onFocus={() => { seasonFromPointer.current = focusFromPointer() && seasonNumber(season) !== railSeasonNumber; selectMode(id); }}
-                onClick={() => selectMode(id)}
+                onClick={() => { setFocusedGapKey(undefined); selectMode(id); }}
               >
                 {seasonLabel(season)}
               </button>
@@ -657,9 +696,9 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           <LoadError title="Couldn't load the episodes" cause={loadError} busy={loading} onRetry={() => setReload(value => value + 1)} />
         ) : <div className="episode-rail" ref={railRef} data-slide="true"><div className="rail-strip">
           {loading ? <LoadingState label="Loading episodes" /> : railEntries.length ? railEntries.map(entry => entry.type !== "episode" ? (
-            <GapCard key={entry.key} session={session} entry={entry} series={show} season={activeSeason} request={seasonRequest}
-              hideImage={entry.type === "gap" && hidesEpisodeImage(entry.gap.episode, spoilerPreferences, entry.gap.episode.PosterIsEpisodeStill)}
-              onFocus={() => setActiveButton(null)}
+            <GapCard key={entry.key} session={session} entry={entry} series={show} season={activeSeason} request={seasonRequest} today={today}
+              hideImage={gapHidesImage(entry, spoilerPreferences)}
+              onFocus={() => { setActiveButton(null); setFocusedGapKey(entry.key); }}
               onSelect={() => {
                 if (entry.type === "stack") toggleRun(entry.key, true);
                 else if (entry.type === "fold") toggleRun(entry.key.replace(/:end$/, ""), false);
@@ -667,7 +706,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               }} />
           ) : ((episode: SiloItem) => (
             <EpisodeCard key={episode.Id} session={session} episode={episode} current={targetId === episode.Id}
-              onFocus={() => { setActiveButton(null); setMode(String(episode.ParentIndexNumber ?? 0)); setFocusedEpisodeId(episode.Id); setRememberedEpisodeId(episode.Id); }}
+              onFocus={() => { setActiveButton(null); setMode(String(episode.ParentIndexNumber ?? 0)); setFocusedEpisodeId(episode.Id); setRememberedEpisodeId(episode.Id); setFocusedGapKey(undefined); }}
               onOpen={() => onPlayEpisode(episode, resumePosition(episode))}
               onSetWatched={(changed, next) => void markWatched(changed.Id, next)}
               hideImage={hidesEpisodeImage(episode, spoilerPreferences, episode.PosterIsEpisodeStill)} />
@@ -737,74 +776,124 @@ function MoreRow({ children, onClick, innerRef }: { children: string; onClick: (
   );
 }
 
-/** What a missing card says it will do, from the season's request state (tvOS's detailMissing* states). */
-function missingAction(request: SeasonRequestState | "busy" | undefined) {
-  if (request === "busy") return "Working…";
-  if (!request) return "";
-  if (request.state === "requestable") return request.request ? "Request Season" : "";
-  if (request.state === "requested") return request.requestedByViewer ? "Requested" : request.following ? "Notifying" : "Notify Me";
-  return "";
+type GapEntry = Exclude<RailEntry, { type: "episode" }>;
+
+/** The episode a card is drawn from: a fold card at a run's end takes the last one. */
+function gapEpisode(entry: GapEntry): SiloItem {
+  if (entry.type === "gap") return entry.gap.episode;
+  return entry.type === "fold" && entry.atEnd ? entry.run[entry.run.length - 1].episode : entry.run[0].episode;
+}
+
+function gapHidesImage(entry: GapEntry, preferences: EpisodeSpoilerPreferences) {
+  const episode = gapEpisode(entry);
+  return hidesEpisodeImage(episode, preferences, episode.PosterIsEpisodeStill);
+}
+
+/** The episode's own still, then the season poster, then the series'. */
+function gapArt(session: Session, episode: SiloItem, series: SiloItem, season: SiloItem | undefined, hideStill: boolean) {
+  const still = !hideStill && episode.PosterIsEpisodeStill !== false ? imageUrl(session, episode) : "";
+  return still || (season ? imageUrl(session, season) : "") || imageUrl(session, series);
+}
+
+const padded = (value: number | undefined) => String(value ?? 0).padStart(2, "0");
+
+/** "S01E01–E07", a folded run's numbers. */
+function stackCode(run: EpisodeGap[]) {
+  const first = run[0].episode;
+  return `S${padded(first.ParentIndexNumber)}E${padded(first.IndexNumber)}–E${padded(run[run.length - 1].episode.IndexNumber)}`;
+}
+
+/** What the series header says while an upcoming or missing card has it (tvOS's `heroGap`). */
+function gapHeroContent(entry: GapEntry, preferences: EpisodeSpoilerPreferences, today: string) {
+  if (entry.type !== "gap") {
+    const { run } = entry;
+    const first = run[0].episode;
+    const text = [missingCountText(run.length), stackAiredText(first.AirDate, run[run.length - 1].episode.AirDate)].filter(Boolean).join(" · ");
+    const season = first.ParentIndexNumber ? `Season ${first.ParentIndexNumber}` : "Specials";
+    return { facts: { facts: [], ratings: [], sources: ["Missing", season, stackCode(run)], keepSources: true }, preview: text, text, title: stackCode(run), machineTranslated: false };
+  }
+  const { episode, kind } = entry.gap;
+  const name = episode.Name && episode.Name !== "Untitled" ? episode.Name.trim() : `Episode ${episode.IndexNumber ?? 0}`;
+  const overview = hidesEpisodeOverview(episode, preferences) ? "" : episode.Overview?.trim() ?? "";
+  return {
+    facts: { facts: gapDateFacts(kind, episode.AirDate, today), ratings: [], sources: [`S${padded(episode.ParentIndexNumber)}E${padded(episode.IndexNumber)}`], keepSources: true },
+    preview: [name, overview].filter(Boolean).join(" · "),
+    text: overview || name,
+    title: name,
+    machineTranslated: Boolean(overview) && hasMachineTranslatedOverview(episode.MachineTranslatedFields)
+  };
+}
+
+const REQUEST_ICONS: Record<RequestAction["kind"], GapIconName> = { request: "plus", requesting: "hourglass", requested: "check", notifyMe: "bell", notifying: "ringing" };
+
+const requestIcon = (action: RequestAction): GapIconName => action.pending ? "hourglass" : REQUEST_ICONS[action.kind];
+
+/** The header's main button for a focused card: the air date, or the season's request. None on a fold card. */
+function gapHeroAction(entry: GapEntry, request: SeasonRequest | undefined): { label: string; icon: GapIconName; enabled: boolean; keepsFocus: "always" | "focused" | "never" } | null {
+  if (entry.type === "fold") return null;
+  const episode = gapEpisode(entry);
+  if (entry.type === "gap" && entry.gap.kind === "upcoming") return { label: airsButtonText(episode.AirDate), icon: "calendar", enabled: false, keepsFocus: "never" };
+  const action = requestAction(request);
+  if (!action) return null;
+  return { label: requestLabel(action, episode.ParentIndexNumber ?? 0, true), icon: requestIcon(action), enabled: action.enabled, keepsFocus: action.pending ? "always" : "focused" };
 }
 
 /**
  * An upcoming or missing episode, or a folded run of missing ones (#304), the same size as an
- * episode card so the row keeps its geometry. OK on a missing card requests its season (or follows
- * someone else's request); on a run it unfolds it; on a fold card it folds the run again.
+ * episode card so the row keeps its geometry, drawn as on Silo's iOS and tvOS apps (#578). OK on a
+ * missing card requests its season (or follows someone else's request); on a run it unfolds it; on
+ * a fold card it folds the run again.
  */
-function GapCard({ session, entry, series, season, request, hideImage, onFocus, onSelect }: {
+function GapCard({ session, entry, series, season, request, today, hideImage, onFocus, onSelect }: {
   session: Session;
-  entry: Exclude<RailEntry, { type: "episode" }>;
+  entry: GapEntry;
   series: SiloItem;
   season?: SiloItem;
-  request: SeasonRequestState | "busy" | undefined;
+  request: SeasonRequest | undefined;
+  today: string;
   hideImage: boolean;
   onFocus: () => void;
   onSelect: () => void;
 }) {
-  const first: EpisodeGap = entry.type === "gap" ? entry.gap : entry.type === "fold" && entry.atEnd ? entry.run[entry.run.length - 1] : entry.run[0];
-  const episode = first.episode;
-  const still = !hideImage && episode.PosterIsEpisodeStill !== false ? imageUrl(session, episode) : "";
-  const art = still || (season ? imageUrl(session, season) : "") || imageUrl(session, series);
-  let title = captionTitle(episode);
-  const upcoming = entry.type === "gap" && first.kind === "upcoming" ? upcomingText(episode.AirDate, localToday()) : null;
-  let meta: string;
-  if (entry.type === "stack") {
-    const last = entry.run[entry.run.length - 1].episode;
-    title = `${entry.run.length} missing episodes`;
-    meta = [`E${episode.IndexNumber ?? 0}–E${last.IndexNumber ?? 0}`, missingAction(request)].filter(Boolean).join(" · ");
-  } else if (entry.type === "fold") {
-    title = "Fold missing episodes";
-    meta = `${entry.run.length} episodes`;
-  } else if (upcoming) {
-    meta = ["Upcoming", upcoming.pill, upcoming.relative].filter(Boolean).join(". ");
-  } else {
-    meta = ["Missing", missingAction(request)].filter(Boolean).join(" · ");
-  }
+  const episode = gapEpisode(entry);
+  const art = entry.type === "fold" ? "" : gapArt(session, episode, series, season, hideImage);
+  const upcoming = entry.type === "gap" && entry.gap.kind === "upcoming" ? upcomingText(episode.AirDate, today) : null;
+  const action = upcoming || entry.type === "fold" ? null : requestAction(request);
+  const run = entry.type === "gap" ? null : entry.run;
+  const title = run ? stackCode(run) : captionTitle(episode);
+  const count = run ? missingCountText(run.length) : "";
+  const aired = run ? stackAiredText(run[0].episode.AirDate, run[run.length - 1].episode.AirDate) : airedText(episode.AirDate);
+  const note = upcoming ? upcoming.relative : entry.type === "stack" ? "Show all" : "";
+  const spoken = upcoming ? ["Upcoming", upcoming.pill, upcoming.relative]
+    : entry.type === "fold" ? ["Fold", count]
+    : entry.type === "stack" ? [count, aired, action ? requestLabel(action, 0, false) : "", "Show all"]
+    : ["Missing", aired, action ? requestLabel(action, episode.ParentIndexNumber ?? 0, true) : ""];
   return (
     <div className="episode-tile-wrap">
-      <button type="button" data-tv-focusable="true" data-gap-key={entry.type === "gap" ? undefined : entry.key}
-        className={`episode-tile episode-gap ${entry.type === "gap" ? first.kind : entry.type}`}
-        aria-label={`${spokenCaption(title)}. ${spokenCaption(meta)}`} onFocus={onFocus} onClick={onSelect}>
+      <button type="button" data-tv-focusable="true" data-gap-key={entry.key}
+        className={`episode-tile episode-gap ${entry.type === "gap" ? entry.gap.kind : entry.type}`}
+        aria-label={`${spokenCaption(title)}. ${spokenCaption(spoken.filter(Boolean).join(". "))}`} onFocus={onFocus} onClick={onSelect}>
         <div className="episode-tile-art">
-          <ArtworkImage url={art} thumbhash={episode.BackdropThumbhash ?? episode.PosterThumbhash} kind="Tv" hideImage={!art} width={640} height={360} />
-          {upcoming ? (
-            <span className="episode-upcoming-veil">
-              {upcoming.pill ? <span className="episode-upcoming-pill"><CalendarIcon /><span>{upcoming.pill}</span></span> : null}
-            </span>
-          ) : <span className="episode-gap-badge">{entry.type === "gap" ? "Missing" : entry.type === "stack" ? `+${entry.run.length}` : "Fold"}</span>}
+          {entry.type === "fold" ? null : <ArtworkImage url={art} thumbhash={episode.BackdropThumbhash ?? episode.PosterThumbhash} kind="Tv" hideImage={!art} width={640} height={360} />}
+          <span className="episode-gap-veil">
+            {entry.type === "fold" ? (
+              <span className="episode-fold-words"><GapIcon name="fold" /><b>Fold</b><em>{count}</em></span>
+            ) : upcoming ? (
+              upcoming.pill ? <span className="episode-gap-pill"><GapIcon name="calendar" /><span>{upcoming.pill}</span></span> : null
+            ) : (
+              <>
+                <span className="episode-gap-pill"><GapIcon name="exclamation" /><span>{run ? count : aired}</span></span>
+                {run && aired ? <span className="episode-gap-detail">{aired}</span> : null}
+              </>
+            )}
+          </span>
+          {action ? <span className="episode-gap-chip"><GapIcon name={requestIcon(action)} /><span>{requestLabel(action, 0, false)}</span></span> : null}
         </div>
+        {entry.type === "stack" ? <span className="episode-stack-edges" aria-hidden="true"><i /><i /></span> : null}
         <strong>{title}</strong>
-        <small>{upcoming ? <><em className="episode-upcoming-tag">Upcoming</em>{upcoming.relative}</> : meta || " "}</small>
+        <small><em className="episode-gap-tag">{upcoming ? "Upcoming" : "Missing"}</em>{note}</small>
       </button>
     </div>
-  );
-}
-
-function CalendarIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path fill="currentColor" d="M7 2h2v2h6V2h2v2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2zM5 9v11h14V9zm2 2h2v2H7zm4 0h2v2h-2zm4 0h2v2h-2zm-8 4h2v2H7zm4 0h2v2h-2zm4 0h2v2h-2z" />
-    </svg>
   );
 }
 
