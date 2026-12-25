@@ -192,6 +192,48 @@ describe("presence", () => {
     expect(server.syncs[server.syncs.length - 1]).toMatchObject({ session_id: "S1", position: 100 });
   });
 
+  it.each([["a long poll", 1], ["an immediate sync", 0]])("gives up on %s that never answers, backs off and goes on", async (_, waits) => {
+    await begin();
+    const sync = server.sync;
+    const signals: AbortSignal[] = [];
+    server.sync = (request, signal) => { signals.push(signal); server.syncs.push(request); return new Promise(() => undefined); };
+    if (waits) server.change([]);
+    else { devices.suspend(); devices.resume(); }
+    await pass(1_000);
+    expect(signals).toHaveLength(1);
+    const count = server.syncs.length;
+    // Its wait and ten seconds more, then a second of backoff.
+    await pass((server.syncs[count - 1].wait_ms ?? 0) + 8_000);
+    expect(server.syncs).toHaveLength(count);
+    server.sync = sync;
+    await pass(4_000);
+    expect(signals[0].aborted).toBe(true);
+    expect(server.syncs.length).toBeGreaterThan(count);
+    expect(server.syncs[count]).toMatchObject({ wait_ms: 0 });
+    expect(server.open).toBe(1);
+  });
+
+  it("asks again when an answer never gets through", async () => {
+    await begin();
+    const respond = server.respond;
+    let hung = 0;
+    server.respond = () => { hung++; return new Promise(() => undefined); };
+    await deliver([command("offer")], 9_000);
+    expect(hung).toBe(1);
+    server.respond = respond;
+    await pass(5_000);
+    expect(results()).toEqual(["ready"]);
+  });
+
+  it("leaves the player alone where the server has no remote devices", async () => {
+    support = { ...support, devices: false };
+    const player = fakePlayer();
+    const state = vi.spyOn(player.port, "state");
+    await begin();
+    await pass(5_000);
+    expect(state).not.toHaveBeenCalled();
+  });
+
   it("stops while suspended and starts over at once", async () => {
     await begin();
     devices.suspend();

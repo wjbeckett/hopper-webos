@@ -6297,6 +6297,7 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) *::after {
 html[data-reduce-motion="true"] body > :not(#boot-splash) .loading-spinner,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .details-translate-spinner,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .player-loading svg,
+html[data-reduce-motion="true"] body > :not(#boot-splash) .remote-status span,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner { animation-duration: .9s !important; }
 
 /* Another device's title on its way to this TV (#526). The spinner is its own element, moved by transform only. */

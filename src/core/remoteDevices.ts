@@ -40,9 +40,9 @@ export type RemoteDevicesHost = {
 };
 
 export type RemoteDevicesDeps = {
-  capabilities(): Promise<RemoteSupport>;
+  capabilities(signal: AbortSignal): Promise<RemoteSupport>;
   sync(request: RemoteSyncRequest, signal: AbortSignal): Promise<RemoteSnapshot>;
-  respond(response: RemoteResponseRequest): Promise<RemoteSnapshot>;
+  respond(response: RemoteResponseRequest, signal: AbortSignal): Promise<RemoteSnapshot>;
   name(): Promise<string>;
   host: RemoteDevicesHost;
   /** `performance.now()`. */
@@ -71,6 +71,20 @@ const CLOSING_MS = 2_000;
 const STOP_MS = 8_000;
 const JUMP_SECONDS = 1.5;
 const CAPABILITY_BACKOFF_MS = 30_000;
+/** A request with no answer this long after it could have one is given up: a half-open socket never ends by itself. */
+export const REQUEST_TIMEOUT_MS = 10_000;
+
+class RequestTimeout extends Error {
+  constructor() { super("The server didn't answer in time."); }
+}
+
+/** `work`, failed with `RequestTimeout` and aborted after `ms`. */
+function timed<T>(ms: number, abort: AbortController, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => { reject(new RequestTimeout()); abort.abort(); }, ms);
+    work(abort.signal).then(resolve, reject).finally(() => window.clearTimeout(timer));
+  });
+}
 
 type Reading = { position: number; atMs: number };
 
@@ -241,7 +255,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const gone = () => mine !== run || at !== epoch;
     let again: RemoteResponseRequest | null = null;
     try {
-      const snapshot = await deps.respond(response);
+      const snapshot = await timed(REQUEST_TIMEOUT_MS, new AbortController(), signal => deps.respond(response, signal));
       if (gone()) return;
       // Taken: the player is the viewer's from here on.
       if (response.result === "started" && start === request) start = null;
@@ -440,7 +454,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     let backoff = 1_000;
     for (;;) {
       try {
-        support = await deps.capabilities();
+        support = await timed(REQUEST_TIMEOUT_MS, new AbortController(), signal => deps.capabilities(signal));
         break;
       } catch (cause) {
         if (mine !== run || cause instanceof ApiError && cause.status >= 400 && cause.status < 500) return;
@@ -450,6 +464,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       }
     }
     if (mine !== run || !support.devices) return;
+    watchPlayer();
     const name = await deps.name();
     let state = POLL_START;
     while (mine === run) {
@@ -469,16 +484,17 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       waiting = waitMs ? abort : null;
       let snapshot: RemoteSnapshot;
       try {
-        snapshot = await deps.sync({ ...request, revision, wait_ms: waitMs }, abort.signal);
+        snapshot = await timed(waitMs + REQUEST_TIMEOUT_MS, abort, signal => deps.sync({ ...request, revision, wait_ms: waitMs }, signal));
       } catch (cause) {
         if (mine !== run) return;
         waiting = null;
-        if (abort.signal.aborted) {
+        // Cut short because the player changed, not given up.
+        if (abort.signal.aborted && !(cause instanceof RequestTimeout)) {
           state = { ...state, immediate: true };
           await sleep(MIN_GAP_MS);
           continue;
         }
-        if (remoteDisabled(cause)) return;
+        if (remoteDisabled(cause)) { unwatchPlayer(); return; }
         if (cause instanceof ApiError && cause.status === 409 && playing) {
           refused = { sessionId: playing.sessionId!, times: refused?.sessionId === playing.sessionId ? refused!.times + 1 : 1 };
         }
@@ -503,6 +519,19 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     }
   }
 
+  /** Only where the server has remote devices: elsewhere the player is left alone. */
+  function watchPlayer() {
+    unwatchPlayer();
+    ticker = window.setInterval(look, LOOK_MS);
+    unsubscribe = subscribeRemotePlayerPort(look);
+  }
+
+  function unwatchPlayer() {
+    window.clearInterval(ticker);
+    unsubscribe?.();
+    ticker = unsubscribe = undefined;
+  }
+
   function resume() {
     if (stopped || running) return;
     running = true;
@@ -511,8 +540,6 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     clock.reset();
     roster = null;
     seen = null;
-    ticker = window.setInterval(look, LOOK_MS);
-    unsubscribe = subscribeRemotePlayerPort(look);
     void poll(mine).catch(cause => log("the poll ended", { reason: String(cause) }));
   }
 
@@ -524,8 +551,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (command) ledger.answered({ command_id: command.id, result: "failed" });
     command = null;
     dropStart();
-    window.clearInterval(ticker);
-    unsubscribe?.();
+    unwatchPlayer();
     waiting?.abort();
     waiting = null;
     roster = null;
@@ -564,9 +590,9 @@ export function startRemoteDevices(getSession: () => Session | null, host: Remot
     return now;
   };
   const devices = createRemoteDevices({
-    capabilities: async () => getRemoteSupport(session()),
+    capabilities: async signal => getRemoteSupport(session(), signal),
     sync: async (request, signal) => syncRemotePlayback(session(), request, signal),
-    respond: async response => respondRemotePlayback(session(), response),
+    respond: async (response, signal) => respondRemotePlayback(session(), response, signal),
     name: tvName,
     host,
     now: () => performance.now()

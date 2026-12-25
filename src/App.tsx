@@ -454,7 +454,9 @@ export default function App() {
         const returnTo = item.Type === "Episode" && item.SeriesId
           ? { series: { Id: item.SeriesId, Name: item.SeriesName ?? "Series", Type: "Series" }, selectedEpisode: item }
           : undefined;
-        setRoute({ name: "player", item, startPosition: request.position, returnTo, remoteLaunch: Date.now(), remote: request });
+        // Over the page the viewer is on, as Android TV opens it: Back returns there, and so does a
+        // start that fails or is taken back.
+        setRoute({ name: "player", item, startPosition: request.position, returnTo, back: pageAsLeft(routeRef.current), remoteLaunch: Date.now(), remote: request });
       }).catch(failed);
     },
     showing: request => routeRef.current.name === "player" && routeRef.current.remote === request,
