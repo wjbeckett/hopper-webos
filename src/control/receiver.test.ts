@@ -345,4 +345,47 @@ describe("ControlReceiver", () => {
       expect(t.of("c2", "handoff_ready")).toHaveLength(1);
     });
   });
+
+  describe("the \"default\" profile two accounts can share (silo-android#1577)", () => {
+    const own = { userId: "1", profile: { id: "default", name: "Alex" } };
+    const offered = (userId?: string, profileId = "default") => {
+      const message = offer(profileId);
+      return { ...message, handoffOffer: { ...message.handoffOffer, ...(userId ? { userId } : {}) } };
+    };
+    const ready = (overrides: Partial<ReceiverConfig>, message: ReturnType<typeof offered>) => {
+      const t = setup(overrides);
+      t.receiver.connected("c1");
+      t.receiver.message("c1", phoneHello("a"), 0);
+      t.receiver.message("c1", message, 0);
+      return t;
+    };
+
+    it("plays as the TV only when the user IDs match", () => {
+      const same = ready(own, offered("1"));
+      expect(same.of("c1", "handoff_ready")).toHaveLength(1);
+      expect(same.handoffs).toEqual([]);
+      for (const userId of ["2", undefined]) {
+        const t = ready(own, offered(userId));
+        expect(t.of("c1", "handoff_ready")).toEqual([]);
+        expect(t.handoffs).toMatchObject([{ profileId: "default" }]);
+      }
+    });
+
+    it("hands off when the TV's user ID is unknown", () => {
+      expect(ready({ profile: own.profile }, offered("1")).handoffs).toHaveLength(1);
+    });
+
+    it("needs no user ID for any other profile, but refuses a different one", () => {
+      expect(ready({ userId: "1" }, offered(undefined, "p-alex")).handoffs).toEqual([]);
+      expect(ready({ userId: "1" }, offered("2", "p-alex")).handoffs).toHaveLength(1);
+    });
+
+    it("drops the TV's readiness when the same phone changes account", () => {
+      const t = ready(own, offered("1"));
+      t.receiver.message("c1", offered("2"), 0);
+      t.receiver.message("c1", launch, 0);
+      expect(t.launches).toEqual([]);
+      expect(t.of("c1", "error")).toMatchObject([{ error: { code: "handoff_required" } }]);
+    });
+  });
 });

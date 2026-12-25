@@ -277,4 +277,18 @@ describe("HandoffManager (#156)", () => {
     await flush();
     expect(t.logouts).toHaveLength(1);
   });
+
+  it("reuses a borrowed sign-in only for the same account", async () => {
+    const t = setup();
+    t.manager.offer("c1", offer("default", { userId: "u-1" }), phone);
+    t.api.poll = vi.fn(async () => approved("default"));
+    await flush();
+    t.manager.offer("c1", offer("default", { userId: "u-1" }), phone);
+    t.manager.offer("c1", offer("default"), phone);
+    expect(t.api.start).toHaveBeenCalledTimes(1);
+    expect(t.of("handoff_ready")).toHaveLength(3);
+    t.manager.offer("c1", offer("default", { userId: "u-2" }), phone);
+    await flush();
+    expect(t.api.start).toHaveBeenCalledTimes(2);
+  });
 });

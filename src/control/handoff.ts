@@ -7,7 +7,7 @@
  */
 import type { DeviceLoginCapability, DeviceLoginPoll, RemotePlaybackStart } from "../api/deviceLogin";
 import type { Session, TemporaryLane } from "../types";
-import { envelope, handoffCancel, handoffReady, PROTOCOL_VERSION, type Envelope, type HandoffOffer } from "./protocol";
+import { canBeSameAccount, envelope, handoffCancel, handoffReady, PROTOCOL_VERSION, type Envelope, type HandoffOffer } from "./protocol";
 
 /** A borrowed sign-in with no launch is ended after this long (`error launch_timeout`). */
 export const LAUNCH_TIMEOUT_MS = 60 * 1000;
@@ -101,7 +101,7 @@ export class HandoffManager {
   offer(controllerId: string, offer: HandoffOffer, phone: PhoneInfo) {
     if (this.stopped) return;
     const reuse = this.current;
-    if (reuse && !reuse.ended && reuse.profileId === offer.profileId && reuse.deviceId === phone.deviceId && phone.deviceId
+    if (reuse && !reuse.ended && reuse.profileId === offer.profileId && canBeSameAccount(reuse.session.userId, offer.userId) && reuse.deviceId === phone.deviceId && phone.deviceId
       && (reuse.controllerId === controllerId || (!!offer.resumeToken && offer.resumeToken === reuse.resumeToken))) {
       reuse.controllerId = controllerId;
       if (!reuse.launched && reuse.players === 0) this.armLaunchTimer(reuse);
