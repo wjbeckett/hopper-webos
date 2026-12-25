@@ -12,6 +12,7 @@ import { TopNav, type AppSection, type LibraryLanding } from "./components/TopNa
 import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
 import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
+import { sameSignIn, withoutProfile } from "./core/accountSwitch";
 import { savedProfileAvatar } from "./core/profileAvatars";
 import { ACCENT_CHANGED_EVENT, applyAccent, cachedAccent, profileAccentChoice, rememberAccent, resolveAccent } from "./core/accent";
 import { NAVIGATION_KEY, forgetAccountData } from "./core/accountData";
@@ -261,6 +262,8 @@ export default function App() {
   const accountsReturn = useRef<Session | null>(null);
   /** Sign-in or server setup was opened from Change Account, so Back returns to it. */
   const viaAccounts = useRef(false);
+  /** The sign-in Settings opened server setup from: choosing it again is not a change of server. */
+  const serverChangeFrom = useRef<Session | null>(null);
   /** Re-renders Change Account when what it shows changed under it. */
   const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
@@ -946,11 +949,33 @@ export default function App() {
     setAuthRoute("change-account");
   }
 
+  /** Nothing the last account had open carries over to another. */
+  function forgetOpenPages() {
+    setSectionBrowse(null);
+    setBrowseDetail(null);
+    setPersonalCollection(null);
+    setCollectionReturn(null);
+    setSelectedLibraryId(null);
+  }
+
   function chooseServer(url: string) {
+    const from = serverChangeFrom.current;
+    serverChangeFrom.current = null;
     const entry = serverRegistry.upsert(effectiveServerUrl(url));
     setServerUrl(entry.url);
+    const stays = sameSignIn(from, entry.session?.userId, entry.url);
+    if (!stays && (from || entry.session)) forgetOpenPages();
     if (entry.session) {
-      setSession(entry.session);
+      let next = entry.session;
+      if (!stays) {
+        // Another server's account: its picker asks rather than reopening the profile it had,
+        // as from Change Account.
+        next = withoutProfile(next);
+        serverRegistry.saveSession(next);
+        launchSelectionRequired = true;
+        setProfileHydrated(false);
+      }
+      setSession(next);
       setNavigationRestored(false);
       setLibrariesLoaded(false);
       setSection("home");
@@ -1041,20 +1066,16 @@ export default function App() {
       setAuthRoute("device-login");
       return;
     }
-    const stays = returning && returning.userId === account.userId && normalizeServerUrl(returning.serverUrl) === normalizeServerUrl(effectiveServerUrl(server.url));
+    const stays = sameSignIn(returning, account.userId, effectiveServerUrl(server.url));
     // The registry's copy: a refresh that finished while the chooser was open saved newer tokens.
     const saved = serverRegistry.sessionFor(server.url, account.userId) ?? account.session;
     let next: Session = import.meta.env.DEV ? { ...saved, serverUrl: DEV_SERVER_URL } : saved;
     if (!stays) {
       // Another account: its picker asks rather than reopening the profile it had (Android),
       // and nothing the last account had open carries over.
-      next = { ...next, profileId: undefined, profileToken: undefined, profileAvatar: undefined };
+      next = withoutProfile(next);
       serverRegistry.saveSession(next);
-      setSectionBrowse(null);
-      setBrowseDetail(null);
-      setPersonalCollection(null);
-      setCollectionReturn(null);
-      setSelectedLibraryId(null);
+      forgetOpenPages();
     }
     accountsReturn.current = null;
     viaAccounts.current = false;
@@ -1100,6 +1121,7 @@ export default function App() {
   }
 
   function changeServer() {
+    serverChangeFrom.current = session;
     setSignedOutOf("");
     setSession(null);
     setNavigationRestored(false);
@@ -1352,7 +1374,8 @@ export default function App() {
     setNavigationRestored(true);
   }
 
-  const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => setAuthRoute("server-setup"));
+  // Nobody is signed in on this screen, so whichever server is chosen asks who's watching.
+  const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => { serverChangeFrom.current = null; setAuthRoute("server-setup"); });
   const askThen = (text: string, action: () => void) => () => leaveChild(`Enter the children's PIN to ${text}.`, action);
   const signedOutNotice = forgotPin ? "Sign in to the same account again to remove the children's PIN." : signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
   if (!session) {
