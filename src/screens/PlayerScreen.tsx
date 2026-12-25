@@ -71,6 +71,7 @@ import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../
 import { remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
 import { useRemotePlayerPort } from "./playerRemotePort";
 import { groupControls, type GroupAction } from "../core/remoteGroupControl";
+import { currentRemoteStatus } from "../core/remoteStatus";
 import { nextUpBack } from "../core/playerSettings";
 import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
@@ -2204,7 +2205,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const kind = offer.range.kind as PillKind;
     const bounds = { start: offer.range.start, end: offer.range.end };
     // A party or a group never skips on its own: each screen would seek alone. The pill asks instead.
-    const action = partyRef.current || inGroup() ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
+    // Nor does a screen still coming in to one, which isn't listed as in it yet.
+    const joining = Boolean(remote?.joining && currentRemoteStatus());
+    const action = partyRef.current || inGroup() || joining ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
     if (action === "skip") {
       if (!autoSkippedMarkers.current.has(key)) {
         autoSkippedMarkers.current.add(key);
