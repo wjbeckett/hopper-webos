@@ -44,14 +44,11 @@ export class ReplacementSeeks {
   /** Another request is about to be made for this one, from where the viewer is now. */
   asked(replacement: Replacement) { replacement.seen = this.made; }
 
-  /**
-   * Where the new stream should start instead, or null when the viewer hasn't moved since it was
-   * asked for. `moved`: the stream on screen already played the seek.
-   */
-  take(replacement: Replacement, position: () => number): ViewerSeek | null {
+  /** Where the new stream should start instead, or null when the viewer hasn't moved since it was asked for. */
+  take(replacement: Replacement, position: () => number): number | null {
     if (replacement.seen === this.made) return null;
     replacement.seen = this.made;
-    return this.held == null ? { target: position(), moved: true } : { target: this.held, moved: false };
+    return this.held ?? position();
   }
 
   /**
@@ -76,26 +73,16 @@ export class ReplacementSeeks {
   }
 }
 
-export type ViewerSeek = { target: number; moved: boolean };
-
-/**
- * How far past its start a new stream is trusted to reach without a complete seek window, for a seek
- * the old stream played in place. Silo's remux runs well ahead of playback.
- */
-const PLAYED_SEEK_REACH_SECONDS = 60;
-
 /**
  * The new plan, started at the viewer's seek when it can get there itself. When it can't, `seekAfter`
  * is the position to seek to once it is installed, as any seek does.
  */
-export function placeViewerSeek<S extends { plan: { timeline: SeekTimeline & { player_start_seconds: number } } }>(next: S, seek: ViewerSeek | null, direct: boolean): { state: S; target: number | null; seekAfter: number | null } {
-  if (!seek) return { state: next, target: null, seekAfter: null };
-  const { target } = seek;
+export function placeViewerSeek<S extends { plan: { timeline: SeekTimeline & { player_start_seconds: number } } }>(next: S, target: number | null, direct: boolean): { state: S; seekAfter: number | null } {
+  if (target == null) return { state: next, seekAfter: null };
   const timeline = next.plan.timeline;
-  const start = timeline.timeline_offset_seconds;
   // A direct-played file reaches anywhere after the stream's start.
-  const reach = direct ? { start, end: Infinity } : seek.moved ? { start, end: start + PLAYED_SEEK_REACH_SECONDS } : null;
-  const decision = decideSeek(timeline, target, reach);
-  if (decision.kind !== "native") return { state: next, target, seekAfter: target };
-  return { state: { ...next, plan: { ...next.plan, timeline: { ...timeline, player_start_seconds: decision.playerSeconds } } }, target, seekAfter: null };
+  const file = direct ? { start: timeline.timeline_offset_seconds, end: Infinity } : null;
+  const decision = decideSeek(timeline, target, file);
+  if (decision.kind !== "native") return { state: next, seekAfter: target };
+  return { state: { ...next, plan: { ...next.plan, timeline: { ...timeline, player_start_seconds: decision.playerSeconds } } }, seekAfter: null };
 }

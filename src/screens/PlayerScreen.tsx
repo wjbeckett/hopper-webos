@@ -1017,8 +1017,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const replacement = beginReplacement();
     try {
       const next = await replanPlaybackV3(session, active, "quality_change", sourcePosition(), replan.qualityPreference, active.plan.selected_tracks, replan);
-      // A change the viewer asked for meanwhile wins.
-      if (!stillReplaces(replacement) || replanning.current) return false;
+      if (!stillReplaces(replacement)) return false;
       qualityRef.current = replan.qualityPreference;
       qualityFromSettings.current = false;
       bufferingInitiated.current = true;
@@ -1721,13 +1720,19 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
    */
   const installReplacement = useCallback((replacement: Replacement, next: PlaybackState) => {
     const seeks = replacementSeeks.current;
-    const { state, target, seekAfter } = placeViewerSeek(next, seeks.take(replacement, sourcePosition), isDirectPlay(next.plan));
+    const target = seeks.take(replacement, sourcePosition);
+    const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
     seeks.installed(replacement, state.plan.plan_id);
     if (target != null) clearPendingSeek();
     installPlan(state);
     if (seekAfter != null) seekToPosition(seekAfter);
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
+    // A seek carried into this change has no release timer of its own (beginReplacement stopped it).
+    if (pendingSeekTarget.current != null && seeks.held == null) {
+      if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
+      pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
+    }
   }, [clearPendingSeek, installPlan, seekToPosition, sourcePosition]);
 
   /**
@@ -2619,8 +2624,10 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const audio = active.plan.selected_tracks.audio;
     const subtitle = active.plan.selected_tracks.subtitle;
     setBusy(true);
-    closePlayback(false);
+    // Before the close, so its stop carries a seek Silo hasn't answered.
     const replacement = beginReplacement(true);
+    at = replacementSeeks.current.held ?? at;
+    closePlayback(false);
     // Where to go from when this restart gives no stream: a seek made meanwhile, else where it was.
     const resumeAt = () => {
       const held = replacementSeeks.current.drop(replacement);
@@ -2703,10 +2710,11 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   // Asks Silo for a plan that avoids the one that failed (Android's failure_recovery replan). If
   // Silo has none to offer, or cannot be asked, the stream is started again as before.
   async function replanAfterFailure(active: PlaybackState, failure: PlaybackFailure) {
-    const at = sourcePosition();
     const id = ++restartIdCounter.current;
     restartId.current = id;
     const replacement = beginReplacement(true);
+    // Read after: a seek Silo hasn't answered is part of the position again only now.
+    const at = sourcePosition();
     try {
       const next = await replanPlaybackV3(session, active, "failure_recovery", at, qualityRef.current, active.plan.selected_tracks, null, failure);
       if (unmounted.current || restartId.current !== id) return;

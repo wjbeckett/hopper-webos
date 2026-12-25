@@ -18,6 +18,18 @@ function plan(id: string, sessionId: string, position: number) {
 }
 
 vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
+/** The player's own buffering replan, as its controller would send it. */
+const buffering = vi.hoisted(() => ({ send: undefined as undefined | ((replan: unknown) => Promise<boolean>) }));
+vi.mock("./playerBufferingQuality", async original => {
+  const actual = await original<typeof import("./playerBufferingQuality")>();
+  return {
+    ...actual,
+    usePlayerBufferingQuality: (options: Parameters<typeof actual.usePlayerBufferingQuality>[0]) => {
+      buffering.send = options.sendReplan as (replan: unknown) => Promise<boolean>;
+      return actual.usePlayerBufferingQuality(options);
+    }
+  };
+});
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
   startPlaybackV3: vi.fn((...args: unknown[]) => {
@@ -114,4 +126,28 @@ describe("a seek made while the stream is being replaced", () => {
     await answer(0, "stale");
     expect(video().getAttribute("src")).toContain("/s/start2.mp4");
   });
+
+  it("keeps a buffering change Silo accepted while the viewer's pick is on its way", async () => {
+    await open();
+    let applied: Promise<boolean> | undefined;
+    await act(async () => { applied = buffering.send!({ qualityPreference: "480p" }); });
+    await command({ name: "set_quality", value: "720p" });
+    await answer(0, "buffered");
+    // Silo refuses the pick, which named the plan the buffering change replaced.
+    await act(async () => replans()[1].fail());
+    await settle();
+    expect(await applied).toBe(true);
+    expect(video().getAttribute("src")).toContain("/s/buffered.mp4");
+  });
+
+  it("recovers from a seek Silo hasn't answered for longer than its release timer", async () => {
+    await open();
+    await act(async () => { video().dispatchEvent(new Event("playing")); });
+    await command({ name: "seek", seconds: 3000 });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 6100)); });
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await settle();
+    expect(replans()[1]).toMatchObject({ operation: "failure_recovery", position: 3000 });
+  }, 15_000);
 });

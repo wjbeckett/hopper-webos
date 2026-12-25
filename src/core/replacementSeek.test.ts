@@ -17,7 +17,7 @@ describe("ReplacementSeeks", () => {
     const seeks = new ReplacementSeeks();
     const change = seeks.begin(playing);
     expect(seeks.seek(90, false)).toBe(false);
-    expect(seeks.take(change, () => 94)).toEqual({ target: 94, moved: true });
+    expect(seeks.take(change, () => 94)).toBe(94);
     expect(seeks.take(change, () => 95)).toBeNull();
   });
 
@@ -26,7 +26,7 @@ describe("ReplacementSeeks", () => {
     const change = seeks.begin(playing);
     expect(seeks.seek(90, true)).toBe(true);
     expect(seeks.seek(120, true)).toBe(true);
-    expect(seeks.take(change, () => 10)).toEqual({ target: 120, moved: false });
+    expect(seeks.take(change, () => 10)).toBe(120);
     seeks.installed(change, "p2");
     expect(seeks.held).toBeNull();
     expect(seeks.drop(change)).toBeNull();
@@ -37,7 +37,7 @@ describe("ReplacementSeeks", () => {
     const change = seeks.begin(playing);
     seeks.seek(900, true);
     seeks.seek(40, false);
-    expect(seeks.take(change, () => 41)).toEqual({ target: 41, moved: true });
+    expect(seeks.take(change, () => 41)).toBe(41);
   });
 
   it("holds every seek while the stream on screen is closed", () => {
@@ -72,32 +72,23 @@ describe("replacements of each other", () => {
 });
 
 describe("placeViewerSeek", () => {
-  const held = (target: number) => ({ target, moved: false });
-  const moved = (target: number) => ({ target, moved: true });
-
   it("leaves the plan alone when the viewer hasn't moved", () => {
     const next = plan(100, 2);
-    expect(placeViewerSeek(next, null, false)).toEqual({ state: next, target: null, seekAfter: null });
+    expect(placeViewerSeek(next, null, false)).toEqual({ state: next, seekAfter: null });
   });
 
   it("moves the start of a direct-played file", () => {
-    expect(placeViewerSeek(plan(0, 600), held(1200), true).state.plan.timeline.player_start_seconds).toBe(1200);
+    expect(placeViewerSeek(plan(0, 600), 1200, true).state.plan.timeline.player_start_seconds).toBe(1200);
   });
 
   it("moves the start within a complete seek window", () => {
-    expect(placeViewerSeek(plan(100, 2, { seek_window_end_seconds: 500 }), held(300), false).state.plan.timeline.player_start_seconds).toBe(200);
-  });
-
-  it("starts a little further on for a skip the old stream played, without asking for another", () => {
-    const result = placeViewerSeek(plan(100, 2), moved(132), false);
-    expect(result.seekAfter).toBeNull();
-    expect(result.state.plan.timeline.player_start_seconds).toBe(32);
+    expect(placeViewerSeek(plan(100, 2, { seek_window_end_seconds: 500 }), 300, false).state.plan.timeline.player_start_seconds).toBe(200);
   });
 
   it("seeks afterwards to a spot the new plan can't start at", () => {
     const next = plan(100, 2);
-    for (const seek of [held(132), moved(900), moved(40), held(40)]) {
-      expect(placeViewerSeek(next, seek, false)).toEqual({ state: next, target: seek.target, seekAfter: seek.target });
+    for (const target of [132, 900, 40]) {
+      expect(placeViewerSeek(next, target, false)).toEqual({ state: next, seekAfter: target });
     }
   });
 });
