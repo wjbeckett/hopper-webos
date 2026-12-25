@@ -42,6 +42,7 @@ import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences }
 import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
 import { airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "../core/nextAiring";
 import { upcomingText } from "../core/upcomingEpisode";
+import { spokenCaption } from "../core/cardSpeech";
 
 type Props = {
   session: Session;
@@ -783,12 +784,12 @@ function GapCard({ session, entry, series, season, request, hideImage, onFocus, 
     <div className="episode-tile-wrap">
       <button type="button" data-tv-focusable="true" data-gap-key={entry.type === "gap" ? undefined : entry.key}
         className={`episode-tile episode-gap ${entry.type === "gap" ? first.kind : entry.type}`}
-        aria-label={`${title}. ${meta}`} onFocus={onFocus} onClick={onSelect}>
+        aria-label={`${spokenCaption(title)}. ${spokenCaption(meta)}`} onFocus={onFocus} onClick={onSelect}>
         <div className="episode-tile-art">
           <ArtworkImage url={art} thumbhash={episode.BackdropThumbhash ?? episode.PosterThumbhash} kind="Tv" hideImage={!art} width={640} height={360} />
           {upcoming ? (
             <span className="episode-upcoming-veil">
-              {upcoming.pill ? <span className="episode-upcoming-pill"><CalendarIcon />{upcoming.pill}</span> : null}
+              {upcoming.pill ? <span className="episode-upcoming-pill"><CalendarIcon /><span>{upcoming.pill}</span></span> : null}
             </span>
           ) : <span className="episode-gap-badge">{entry.type === "gap" ? "Missing" : entry.type === "stack" ? `+${entry.run.length}` : "Fold"}</span>}
         </div>
