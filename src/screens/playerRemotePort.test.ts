@@ -3,25 +3,62 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Session, SiloItem } from "../types";
-import { remotePlayerPort, type PlayerSample, type RemoteStartOutcome, type RemoteStartRequest, type SeekResult } from "../core/remotePlayerPort";
+import { HOLD_LIMIT_MS, remotePlayerPort, type PlayerSample, type RemoteStartOutcome, type RemoteStartRequest, type SeekResult } from "../core/remotePlayerPort";
 import { PlayerScreen } from "./PlayerScreen";
+import { registerRemotePlayer } from "../control/hub";
+import { NetworkError } from "../api/connection";
+import { invalidateWatchDetail, PlaybackRefused } from "../api/playback";
 
-const server = vi.hoisted(() => ({ starts: [] as unknown[][], replans: [] as Array<{ position: number; answer: () => void }>, stops: [] as string[], refuseStop: false }));
+const server = vi.hoisted(() => ({
+  starts: [] as unknown[][],
+  replans: [] as Array<{ position: number; answer: () => void; fail: () => void }>,
+  stops: [] as string[],
+  refuseStop: false,
+  /** The next start's failure. */
+  startError: undefined as unknown,
+  /** Starts wait here when the test holds them. */
+  holdStarts: false,
+  answerStart: undefined as undefined | (() => void),
+  protocol: "http",
+  delivery: "remux"
+}));
+/** hls.js, as far as the player uses it: the test says when the manifest is parsed. */
+const hls = vi.hoisted(() => ({ parsed: [] as Array<() => void> }));
 
 function plan(id: string, position: number) {
-  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: "S1", delivery: "remux", stream: { url: `/s/${id}.mp4`, protocol: "http" }, timeline: { source_start_seconds: position, player_start_seconds: 0, timeline_offset_seconds: position, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: position, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: [] }, available_qualities: [] };
+  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: "S1", delivery: server.delivery, stream: { url: `/s/${id}.mp4`, protocol: server.protocol }, timeline: { source_start_seconds: position, player_start_seconds: 0, timeline_offset_seconds: position, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: position, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: [] }, available_qualities: [] };
 }
 
+vi.mock("hls.js", () => ({
+  default: class {
+    static isSupported() { return true; }
+    static Events = { MANIFEST_PARSED: "parsed", ERROR: "error" };
+    static ErrorTypes = { NETWORK_ERROR: "network" };
+    static DefaultConfig = { loader: class {}, gapController: class {} };
+    subtitleTracks = [];
+    on(event: string, handler: () => void) { if (event === "parsed") hls.parsed.push(handler); }
+    loadSource() {}
+    attachMedia() {}
+    destroy() {}
+  }
+}));
 vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
   startPlaybackV3: vi.fn((...args: unknown[]) => {
     server.starts.push(args);
     const attemptId = (args[10] as { attemptId?: string } | undefined)?.attemptId ?? "a1";
-    return Promise.resolve({ plan: plan("start", Number(args[6] ?? 0)), playbackAttemptId: attemptId, planAttemptId: "pa", capKbps: null, quality: "auto" });
+    const count = server.starts.length;
+    const answer = { plan: plan("start", Number(args[6] ?? 0)), playbackAttemptId: attemptId, planAttemptId: "pa", capKbps: null, quality: "auto" };
+    if (count > 1) answer.plan.session_id = `S${count}`;
+    const error = server.startError;
+    server.startError = undefined;
+    if (error) return Promise.reject(error);
+    if (!server.holdStarts) return Promise.resolve(answer);
+    return new Promise(resolve => { server.answerStart = () => resolve(answer); });
   }),
-  replanPlaybackV3: vi.fn((_session: unknown, _state: unknown, _operation: string, position: number) => new Promise(resolve => {
-    server.replans.push({ position, answer: () => resolve({ plan: plan("moved", position), playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
+  replanPlaybackV3: vi.fn((_session: unknown, _state: unknown, _operation: string, position: number) => new Promise((resolve, reject) => {
+    server.replans.push({ position, fail: () => reject(new Error("refused")), answer: () => resolve({ plan: plan("moved", position), playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
   })),
   stopPlayback: vi.fn((_session: unknown, id: string) => { server.stops.push(id); return server.refuseStop ? Promise.reject(new Error("refused")) : Promise.resolve(); })
 }));
@@ -40,6 +77,8 @@ const outcome = vi.fn<(result: RemoteStartOutcome) => void>();
 /** The video element's state, which jsdom doesn't keep. */
 const media = { paused: true, time: 0, plays: 0 };
 
+/** What the next `open` starts with. */
+let setup: Partial<typeof server> = {};
 const settle = (ms = 20) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
 const run = async <T>(action: () => T) => { let result!: T; await act(async () => { result = action(); }); await settle(); return result; };
 const video = () => host!.querySelector("video")!;
@@ -50,8 +89,11 @@ const playButton = () => host!.querySelector(".player-chrome button.primary")?.g
 
 async function open(remote?: Partial<RemoteStartRequest>) {
   localStorage.clear();
+  invalidateWatchDetail();
   server.starts.length = server.replans.length = server.stops.length = 0;
-  server.refuseStop = false;
+  Object.assign(server, { refuseStop: false, holdStarts: false, answerStart: undefined, protocol: "http", delivery: "remux", ...setup });
+  setup = {};
+  hls.parsed.length = 0;
   Object.assign(media, { paused: true, time: 0, plays: 0 });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => /\/watch\/m1(\?|$)/.test(String(url))
@@ -73,7 +115,7 @@ async function open(remote?: Partial<RemoteStartRequest>) {
   vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockImplementation(() => 4);
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const request = remote ? { attemptId, contentId: "m1", fileId: 1, position: 600, paused: false, outcome, ...remote } : undefined;
+  const request = remote ? { attemptId, contentId: "m1", fileId: 1, position: 600, paused: false, joining: false, outcome, ...remote } : undefined;
   await act(async () => { root!.render(createElement(PlayerScreen, { session, item: { Id: "m1", Name: "A Film", Type: "Movie" } as SiloItem, onBack, remote: request })); });
   await settle();
 }
@@ -230,5 +272,154 @@ describe("the port", () => {
     expect(result).toBe(accepted);
     expect(server.stops).toEqual(["S1"]);
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the server's attempt id is used once (#526)", () => {
+  const sentAttempts = () => server.starts.map(args => (args[10] as { attemptId?: string }).attemptId);
+
+  it("does not retry a refused start without Auto's subtitle", async () => {
+    const plain = { ...watch };
+    // Auto picks the English track: subtitles always, in English.
+    Object.assign(watch, { effective_subtitle_language: "en", effective_subtitle_mode: "always", versions: [{ ...file(1), subtitle_tracks: [{ index: 0, codec: "srt", language: "en" }] }] });
+    setup = { startError: new PlaybackRefused("No.", "subtitle_codec_unsupported") };
+    await open({});
+    // The start waits up to a second for the profile's subtitle settings.
+    await vi.waitFor(() => expect(outcome).toHaveBeenCalled(), { timeout: 3000 });
+    await settle();
+    Object.assign(watch, plain);
+    expect(server.starts.map(args => args[5])).toEqual([0]);
+    expect(outcome.mock.calls).toHaveLength(1);
+    expect(outcome.mock.calls[0][0]).toMatchObject({ kind: "failed" });
+  });
+
+  it("starts Try Again as a new attempt", async () => {
+    setup = { startError: new PlaybackRefused("No.", "file_missing") };
+    await open({});
+    expect(outcome.mock.calls[0][0]).toMatchObject({ kind: "failed" });
+    await run(() => Array.from(host!.querySelectorAll("button")).find(button => button.textContent === "Try Again")!.click());
+    expect(sentAttempts()).toEqual([attemptId, undefined]);
+  });
+
+  it("reports a server that doesn't answer as failed at once", async () => {
+    setup = { startError: new NetworkError() };
+    await open({});
+    expect(outcome.mock.calls).toEqual([[{ kind: "failed", reason: "network" }]]);
+  });
+
+  it("reports a restart before the first frame as failed", async () => {
+    setup = { delivery: "original_http" };
+    await open({});
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await fire("error");
+    await settle();
+    // The HLS fallback is another attempt.
+    expect(sentAttempts()).toEqual([attemptId, undefined]);
+    expect(outcome.mock.calls).toEqual([[{ kind: "failed", reason: "restarted" }]]);
+  });
+
+  it.each([[false, "failed"], [true, "started"]])("a start asked to play that is paused (joining: %s) is %s", async (joining, kind) => {
+    await open({ joining });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { keyCode: 19, bubbles: true })); });
+    await load();
+    expect(outcome.mock.calls[0][0]).toMatchObject({ kind });
+  });
+});
+
+describe("a stream hls.js is still loading", () => {
+  async function loading(remote?: Partial<RemoteStartRequest>) {
+    setup = { protocol: "hls" };
+    await open(remote);
+    await vi.waitFor(() => expect(hls.parsed.length).toBeGreaterThan(0));
+  }
+  const parsed = () => run(() => hls.parsed.forEach(handler => handler()));
+
+  it("is not paused for a seek made meanwhile", async () => {
+    await loading();
+    expect(port().state().paused).toBe(false);
+    await run(() => void port().seek(100));
+    await parsed();
+    expect(media.paused).toBe(false);
+  });
+
+  it("can be held and released", async () => {
+    await loading();
+    expect(await run(() => port().hold())).toBe(true);
+    await parsed();
+    expect(media.paused).toBe(true);
+    expect(port().state()).toMatchObject({ paused: false, held: true });
+    await run(() => port().release());
+    expect(media.paused).toBe(false);
+  });
+
+  it("stays paused when asked to", async () => {
+    await loading();
+    await run(() => port().pause());
+    expect(port().state().paused).toBe(true);
+    await parsed();
+    expect(media.paused).toBe(true);
+    expect(playButton()).toBe("Play");
+  });
+});
+
+describe("the port's edges", () => {
+  async function playing() {
+    await open();
+    await load();
+    await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  }
+
+  it("does nothing once its player has closed", async () => {
+    await playing();
+    const held = port();
+    await close();
+    onBack.mockClear();
+    const samples: PlayerSample[] = [];
+    held.watch(sample => samples.push(sample));
+    expect([held.play(), held.pause(), held.hold(), held.release()]).toEqual([false, false, false, false]);
+    await expect(held.seek(5)).resolves.toEqual({ kind: "failed" });
+    await expect(held.stop()).resolves.toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(samples).toEqual([]);
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("waits for a start still under way before saying it stopped", async () => {
+    setup = { holdStarts: true };
+    await open();
+    let stopped: boolean | undefined;
+    await run(() => void port().stop().then(value => { stopped = value; }));
+    expect(stopped).toBeUndefined();
+    await run(() => server.answerStart!());
+    expect(stopped).toBe(true);
+    expect(server.stops).toEqual(["S1"]);
+  });
+
+  it("releases a hold nobody ends", async () => {
+    await playing();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => { port().hold(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(HOLD_LIMIT_MS); });
+      expect(media.paused).toBe(false);
+      expect(port().state().held).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails a held seek whose new stream is refused", async () => {
+    await playing();
+    const phone = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
+    // A quality change is on its way, so the port's seek waits for its stream.
+    await run(() => phone.command({ name: "set_quality", value: "720p" } as never));
+    let result: string | undefined;
+    await run(() => void port().seek(200).then(value => { result = value.kind; }));
+    expect(server.replans).toHaveLength(1);
+    // The change fails, the held seek is made on the old stream, and that is refused too.
+    await run(() => server.replans[0].fail());
+    expect(server.replans.map(replan => replan.position)).toEqual([0, 200]);
+    await run(() => server.replans[1].fail());
+    expect(result).toBe("failed");
   });
 });

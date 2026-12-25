@@ -20,20 +20,25 @@ export type RemoteStartTitle = {
   fileId: number;
   position: number;
   paused: boolean;
+  /** The rest of the group already plays it, so the engine decides when this one moves (Android's `joining`). */
+  joining: boolean;
   /** The file's track numbers; left out, the player chooses as it does for any title. A subtitle of -1 is Off. */
   audioIndex?: number;
   subtitleIndex?: number;
 };
 
 export type RemoteStartOutcome =
-  /** The first frame is on screen. `attemptId` differs from the one asked for after a restart. */
+  /** The first frame is on screen, of the attempt and file asked for. */
   | { kind: "started"; sessionId: string; attemptId: string; position: number; paused: boolean }
-  /** Playback failed, or the player closed, before a frame. */
+  /**
+   * Before a frame: playback failed, the server stopped answering, the player closed or had to start
+   * a new attempt, which the server would not take, or it isn't paused or playing as asked.
+   */
   | { kind: "failed"; reason: string };
 
 /** What the player is opened with for a remote start. The object must stay the same while the player is open. */
 export type RemoteStartRequest = RemoteStartTitle & {
-  /** Called once. A start waiting for the server to come back calls nothing: the caller keeps the deadline. */
+  /** Called once. A request the server never answers calls nothing: the caller keeps the deadline. */
   outcome: (result: RemoteStartOutcome) => void;
 };
 
@@ -67,6 +72,7 @@ export function remoteStartTitle(command: RemoteCommand): RemoteStartTitle | nul
     fileId,
     position: command.position,
     paused: command.paused,
+    joining: command.operation_action === "next" || command.operation_action === "add",
     ...(audio === undefined ? {} : { audioIndex: audio }),
     ...(subtitleIndex === undefined ? {} : { subtitleIndex })
   };
@@ -121,11 +127,18 @@ export interface RemotePlayerPort {
   pause(): boolean;
   /** Stops the picture to wait for another screen. The player still shows itself as playing. */
   hold(): boolean;
-  /** Ends a hold. False when there is none: the viewer's own Play or Pause ends it too. */
+  /**
+   * Ends a hold. False when there is none: the viewer's own Play or Pause ends it too, as does
+   * `HOLD_LIMIT_MS`.
+   */
   release(): boolean;
   /** Seeks without changing whether it plays. Resolves once the picture is there, or can't get there. */
   seek(seconds: number): Promise<SeekResult>;
-  /** Leaves the player. True once the server has accepted this playback's stop, with the final position. */
+  /**
+   * Leaves the player, or only waits if it has closed already. True once the server has accepted the
+   * stop of everything it started, a start still under way included; false when it didn't, and in a
+   * Watch Party, where nothing happens.
+   */
   stop(): Promise<boolean>;
 }
 
@@ -162,8 +175,13 @@ export class QuietMedia {
   private queued: Record<"play" | "pause", Array<"remote" | "hold">> = { play: [], pause: [] };
   expect(event: "play" | "pause", why: "remote" | "hold") { this.queued[event].push(why); }
   take(event: "play" | "pause") { return this.queued[event].shift() ?? null; }
+  /** Forgets the events expected of one kind: what would have caused them isn't going to. */
+  drop(event: "play" | "pause") { this.queued[event] = []; }
   clear() { this.queued = { play: [], pause: [] }; }
 }
+
+/** A hold nobody ends: the screen it waited for is gone, so this one plays on. */
+export const HOLD_LIMIT_MS = 30_000;
 
 /**
  * How long a seek may take to show. Android caps what it learns at 10 s; a seek that needs a new

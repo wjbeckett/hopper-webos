@@ -7,7 +7,8 @@ const command: RemoteCommand = { id: "c", operation_id: "o", operation_action: "
 
 describe("the title a start names", () => {
   it("reads the file, position and tracks", () => {
-    expect(remoteStartTitle(command)).toEqual({ attemptId: attempt, contentId: "m1", fileId: 42, position: 90, paused: false, audioIndex: 1, subtitleIndex: 0 });
+    expect(remoteStartTitle(command)).toEqual({ attemptId: attempt, contentId: "m1", fileId: 42, position: 90, paused: false, joining: false, audioIndex: 1, subtitleIndex: 0 });
+    expect(["add", "next", "move"].map(operation_action => remoteStartTitle({ ...command, operation_action })?.joining)).toEqual([true, true, false]);
     expect(remoteStartTitle({ ...command, action: "restore", paused: true })?.paused).toBe(true);
   });
 
@@ -74,6 +75,9 @@ it("tells the port's media events from the viewer's", () => {
   expect(quiet.take("play")).toBeNull();
   expect(quiet.take("pause")).toBe("hold");
   expect(quiet.take("pause")).toBeNull();
+  quiet.expect("play", "remote");
+  quiet.drop("play");
+  expect(quiet.take("play")).toBeNull();
   quiet.expect("play", "remote");
   quiet.clear();
   expect(quiet.take("play")).toBeNull();

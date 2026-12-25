@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import {
-  QuietMedia, registerRemotePlayerPort, SeekLanding,
+  HOLD_LIMIT_MS, QuietMedia, registerRemotePlayerPort, SeekLanding,
   type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest, type SeekResult
 } from "../core/remotePlayerPort";
 
@@ -21,7 +21,8 @@ export type RemotePortHost = {
   moving(): boolean;
   /** Whether a command may act: not in a Watch Party, not after a failure, with a stream. */
   usable(): boolean;
-  /** The TV's player hasn't been told to play yet; `park` says whether it should stay stopped then. */
+  party(): boolean;
+  /** The stream hasn't been told to play yet; `park` says whether it should stay stopped then. */
   starting(): boolean;
   park(parked: boolean): void;
   /** The player's own Play and Pause. */
@@ -29,8 +30,10 @@ export type RemotePortHost = {
   pause(): void;
   /** The player's own seek, false when it can't. `onFailed`: Silo refused the new stream it needed. */
   seek(seconds: number, onFailed: () => void): boolean;
-  /** Leaves as Back does; resolves whether the server accepted the stop. */
+  /** Leaves as Back does, then as `stopped`. */
   exit(): Promise<boolean>;
+  /** Whether the server accepted the stops of everything this player started. */
+  stopped(): Promise<boolean>;
 };
 
 export function useRemotePlayerPort(remote: RemoteStartRequest | undefined, host: RemotePortHost) {
@@ -38,12 +41,14 @@ export function useRemotePlayerPort(remote: RemoteStartRequest | undefined, host
   hostRef.current = host;
   const [control] = useState(() => createControl(remote, () => hostRef.current));
 
-  // A player that closes before its first frame: the start failed. Later, because StrictMode runs this
-  // with the video still in the page (see the player's own unload).
+  // A closed player's port does nothing more. One that closes before its first frame has failed: said
+  // later, because StrictMode runs this with the video still in the page (see the player's own unload).
   useEffect(() => {
     const video = hostRef.current.video();
+    control.attach();
     const unregister = registerRemotePlayerPort(control.port);
     return () => {
+      control.detach();
       unregister();
       window.setTimeout(() => {
         if (!video?.isConnected) control.close();
@@ -60,6 +65,8 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
   let still = remote?.paused === true;
   let ready = false;
   let settled = false;
+  let closed = false;
+  let holdTimer: number | undefined;
   const quiet = new QuietMedia();
   const watchers = new Set<(sample: PlayerSample) => void>();
   let watchTimer: number | undefined;
@@ -72,9 +79,28 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     remote.outcome(result);
   }
 
+  const acts = () => !closed && host().usable();
+
+  function endHold() {
+    held = false;
+    window.clearTimeout(holdTimer);
+  }
+
+  function release() {
+    const video = host().video();
+    if (!video || !held || !acts()) return false;
+    endHold();
+    still = false;
+    if (video.paused) quiet.expect("play", "hold");
+    if (host().starting()) host().park(false);
+    else if (video.paused) host().play();
+    return true;
+  }
+
   function read() {
     const video = host().video();
-    if (!video || !ready || video.seeking || host().moving()) return;
+    // Not during a restart, which leaves the old session's offset on an empty video.
+    if (!video || !acts() || !ready || video.seeking || host().moving()) return;
     if (video.currentTime === lastRead) return;
     lastRead = video.currentTime;
     const sample = { position: host().position(video), atMs: performance.now(), paused: host().state().paused };
@@ -82,8 +108,9 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
   }
 
   const port: RemotePlayerPort = {
-    state: () => ({ ...host().state(), held, ready }),
+    state: () => ({ ...host().state(), held, ready: ready && !closed }),
     watch(listener) {
+      if (closed) return () => undefined;
       watchers.add(listener);
       // The next reading goes to the new listener too.
       lastRead = undefined;
@@ -97,7 +124,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     },
     play() {
       const video = host().video();
-      if (!video || !host().usable()) return false;
+      if (!video || !acts()) return false;
       // A stopped video plays, now or when its stream is ready: that event is ours.
       if (video.paused) quiet.expect("play", "remote");
       host().play();
@@ -105,41 +132,33 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     },
     pause() {
       const video = host().video();
-      if (!video || !host().usable()) return false;
+      if (!video || !acts()) return false;
       // A held video is stopped already, so no event comes; the player's Pause sets its state.
       if (!video.paused && !host().starting()) quiet.expect("pause", "remote");
       host().pause();
       still = true;
-      // A stream hls.js is still loading would play once it could.
-      if (!ready && video.paused) host().park(true);
       return true;
     },
     hold() {
       const video = host().video();
-      if (!video || !host().usable()) return false;
+      if (!video || !acts()) return false;
       if (held) return true;
       if (host().state().paused) return false;
       held = true;
-      if (host().starting()) host().park(true);
-      else if (!video.paused) {
+      holdTimer = window.setTimeout(release, HOLD_LIMIT_MS);
+      if (host().starting()) {
+        quiet.drop("play");
+        host().park(true);
+      } else if (!video.paused) {
         quiet.expect("pause", "hold");
         video.pause();
       }
       return true;
     },
-    release() {
-      const video = host().video();
-      if (!video || !held || !host().usable()) return false;
-      held = false;
-      still = false;
-      if (video.paused) quiet.expect("play", "hold");
-      if (host().starting()) host().park(false);
-      else if (video.paused) host().play();
-      return true;
-    },
+    release,
     seek(seconds) {
       const video = host().video();
-      if (!video || !host().usable() || !Number.isFinite(seconds)) return Promise.resolve({ kind: "failed" });
+      if (!video || !acts() || !Number.isFinite(seconds)) return Promise.resolve({ kind: "failed" });
       seeking?.finish({ kind: "replaced" });
       // Whatever the seek needs, the video stays stopped if it is stopped now.
       still = held || host().state().paused;
@@ -160,7 +179,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
         if (!host().seek(target, () => mine.finish({ kind: "failed" }))) { mine.finish({ kind: "failed" }); return; }
         timer = window.setInterval(() => {
           const element = host().video();
-          if (!element || !host().usable()) { mine.finish({ kind: "failed" }); return; }
+          if (!element || !acts()) { mine.finish({ kind: "failed" }); return; }
           const result = landing.sample({
             busy: !ready || element.seeking || host().moving(),
             paused: element.paused,
@@ -173,7 +192,10 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
         }, POSITION_POLL_MS);
       });
     },
-    stop: () => host().exit()
+    stop() {
+      if (host().party()) return Promise.resolve(false);
+      return closed ? host().stopped() : host().exit();
+    }
   };
 
   return {
@@ -183,28 +205,38 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     parks: () => held || still,
     /** The viewer (or the player for them) played or paused: that ends a hold and a remote pause. */
     released() {
-      held = false;
+      endHold();
       still = false;
     },
+    /** The viewer (or the player for them) paused: a play still expected won't come. */
+    paused: () => quiet.drop("play"),
     /** What caused this media event: the port ("remote" or "hold"), or null for anything else. */
     quiet: (event: "play" | "pause") => quiet.take(event),
-    /** A new stream replaces the one on screen. */
-    installed() {
+    /** A new stream replaces the one on screen; `parked`: it is to wait on its first frame. */
+    installed(parked: boolean) {
       ready = false;
       lastRead = undefined;
       quiet.clear();
       // A seek of the port's that needed a new stream plays it by itself: that is ours too.
-      if (seeking && !held && !still) quiet.expect("play", "remote");
+      if (seeking && !parked) quiet.expect("play", "remote");
     },
     /** The stream has a frame: playing, or stopped on it. */
     presented(sessionId: string, attemptId: string) {
       const video = host().video();
       if (!video) return;
       ready = true;
-      settle({ kind: "started", sessionId, attemptId, position: host().position(video), paused: video.paused });
+      if (!remote || settled) return;
+      // As Android's `presentOrExit`: the server takes `started` only for what it asked for.
+      const { fileId, paused } = host().state();
+      const wrong = attemptId !== remote.attemptId ? "another attempt" : fileId !== remote.fileId ? "another file"
+        : !remote.joining && paused !== remote.paused ? "not paused or playing as asked" : null;
+      settle(wrong ? { kind: "failed", reason: wrong } : { kind: "started", sessionId, attemptId, position: host().position(video), paused: video.paused });
     },
     failed: (reason: string) => settle({ kind: "failed", reason }),
+    attach() { closed = false; },
+    detach() { closed = true; },
     close() {
+      endHold();
       seeking?.finish({ kind: "failed" });
       window.clearInterval(watchTimer);
       watchTimer = undefined;
