@@ -78,6 +78,7 @@ import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
 import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../core/chapters";
 import { endsWithPage } from "../core/filmEnding";
+import { ReplacementSeeks, startAtViewerSeek, type Replacement } from "../core/replacementSeek";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
@@ -717,6 +718,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const inPlaceFailed = useRef(false);
   /** The seek whose new stream Silo is still opening, 0 when none: the stream on screen is on its way out. */
   const reanchoring = useRef(0);
+  /** Seeks made while a change, recovery or restart is getting a new stream (src/core/replacementSeek). */
+  const replacementSeeks = useRef(new ReplacementSeeks());
   const clearPendingSeek = useCallback(() => {
     pendingSeekTarget.current = null;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
@@ -741,7 +744,8 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
 
   const releaseReachedSeek = useCallback((video: HTMLVideoElement) => {
     const pending = pendingSeekTarget.current;
-    if (pending == null || video.seeking) return;
+    // A held seek hasn't moved this video: reaching it says nothing.
+    if (pending == null || video.seeking || replacementSeeks.current.held != null) return;
     const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
     if (video.currentTime + offset >= pending - 0.5) clearPendingSeek();
   }, [clearPendingSeek]);
@@ -1008,18 +1012,23 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   bufferingSend.current = async (replan: BufferingQualityReplan) => {
     const active = stateRef.current;
     if (!active) return false;
+    const replacement = replacementSeeks.current.begin();
     try {
       const next = await replanPlaybackV3(session, active, "quality_change", sourcePosition(), replan.qualityPreference, active.plan.selected_tracks, replan);
       if (stateRef.current !== active) return false;
-      qualityRef.current = replan.qualityPreference;
-      qualityFromSettings.current = false;
-      bufferingInitiated.current = true;
-      installPlan(next);
-      return true;
+      return await installReplacement(replacement, next, replan.qualityPreference, () => {
+        if (stateRef.current !== active) return false;
+        qualityRef.current = replan.qualityPreference;
+        qualityFromSettings.current = false;
+        bufferingInitiated.current = true;
+        return true;
+      });
     } catch (reason) {
       if (serverEnded.current(reason)) return false;
       clientDiagnostic("buffering quality replan failed", { reason: reason instanceof Error ? reason.message : String(reason) });
       return false;
+    } finally {
+      dropReplacement(replacement);
     }
   };
 
@@ -1617,12 +1626,20 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       readyState: video.readyState
     });
     const localTarget = decision.kind === "native" ? decision.playerSeconds : target - offset;
+    // With a new stream on its way, a seek in place still happens now and is carried over; one that
+    // needs Silo waits for that stream. A party's seeks are the room's, which moves this player itself.
+    const held = !partyRef.current && replacementSeeks.current.seek(target, decision.kind === "reanchor");
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
-    pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
+    pendingSeekTimer.current = held ? undefined : window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
     skipWatch.current = null;
-    if (decision.kind === "reanchor") {
+    if (held) {
+      clientDiagnostic("skip: waiting for the new stream", { target });
+      seekStep.current = null;
+      reanchoring.current = 0;
+      setBusy(true);
+    } else if (decision.kind === "reanchor") {
       setBusy(true);
       reanchoring.current = generation;
       const askedAt = performance.now();
@@ -1665,6 +1682,43 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     }
     setPosition(target);
   }, [clearPendingSeek, installPlan, session, setPassingError]);
+
+  /**
+   * Installs a stream that replaces the one playing, started where the viewer has gone since it was
+   * asked for. False when `wanted` no longer holds by the time it is ready.
+   */
+  const installReplacement = useCallback(async (replacement: Replacement, next: PlaybackState, quality: string, wanted: () => boolean = () => true) => {
+    const seeks = replacementSeeks.current;
+    const { state, missed } = await startAtViewerSeek(next, {
+      take: () => unmounted.current ? null : seeks.take(replacement, sourcePosition),
+      direct: candidate => isDirectPlay(candidate.plan),
+      reanchor: (candidate, target) => replanPlaybackV3(session, candidate, "seek_reanchor", target, quality, candidate.plan.selected_tracks)
+    });
+    if (!wanted()) return false;
+    // A seek still on its way belongs to the stream being replaced: its answer must not undo this one.
+    if (!partyRef.current && (state !== next || missed != null || reanchoring.current)) {
+      seekGeneration.current += 1;
+      reanchoring.current = 0;
+      clearPendingSeek();
+    }
+    seeks.installed(replacement);
+    installPlan(state);
+    if (missed != null) seekToPosition(missed);
+    return true;
+  }, [clearPendingSeek, installPlan, seekToPosition, session, sourcePosition]);
+
+  /**
+   * Ends a change's wait, installed or not. A seek held for one that gave no new stream goes to the
+   * stream that stays.
+   */
+  const dropReplacement = useCallback((replacement: Replacement) => {
+    const held = replacementSeeks.current.drop(replacement);
+    // A held seek put the spinner up, and not every change takes it down.
+    if (replacementSeeks.current.idle && !reanchoring.current && !restartId.current) setBusy(false);
+    if (held == null || unmounted.current || leftForServerEnd.current || failedAt.current != null) return;
+    clearPendingSeek();
+    seekToPosition(held);
+  }, [clearPendingSeek, seekToPosition]);
 
   // The room's view of this player (core/roomPlaybackBinding): what it is really doing, never a seek target.
   const partyProgress = useRef(new ProgressWatch());
@@ -2034,6 +2088,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     setBusy(true); clearError();
     const pick = operation === "quality_change";
     if (pick) bufferQuality.controller.onQualityPickSent();
+    const replacement = replacementSeeks.current.begin();
     try {
       const next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle }, null, undefined, capKbps);
       qualityRef.current = quality;
@@ -2043,7 +2098,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       if (pick) bufferQuality.controller.onViewerQualityChange();
       // In a party the room's stall count and reload pacing start over with the new quality.
       if (pick) partyPlayback.binding.current?.onQualityChanged();
-      installPlan(next);
+      await installReplacement(replacement, next, quality);
       if (panel && hudTab !== "Audio") {
         // A subtitle row is found by its own track, not by the "current" marker: React may not have
         // moved that marker to the new track by the next frame, which put focus back on the
@@ -2063,7 +2118,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       setPassingError(playerErrorText("change", reason));
       return false;
     }
-    finally { setBusy(false); replanning.current = false; }
+    finally { setBusy(false); replanning.current = false; dropReplacement(replacement); }
   }
 
   function selectAudio(track: AudioTrack, fallbackIndex?: number) {
@@ -2131,16 +2186,18 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const active = stateRef.current;
     if (!active) return false;
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
+    const replacement = replacementSeeks.current.begin();
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
       const added = refreshed.plan.subtitle.inventory.filter(track => !known.has(track.track_id));
-      if (!added.length) { installPlan(refreshed); return false; }
+      if (!added.length) { await installReplacement(replacement, refreshed, qualityRef.current); return false; }
       const track = added[added.length - 1];
       if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
       const selected = await replanPlaybackV3(session, refreshed, "track_change", sourcePosition(), qualityRef.current, { audio: refreshed.plan.selected_tracks.audio, subtitle: { id: track.track_id, index: track.combined_index } });
-      installPlan(selected);
+      await installReplacement(replacement, selected, qualityRef.current);
       return true;
     } catch (reason) { serverEnded.current(reason); return false; }
+    finally { dropReplacement(replacement); }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
   aiPositionRef.current = sourcePosition;
@@ -2528,6 +2585,14 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const subtitle = active.plan.selected_tracks.subtitle;
     setBusy(true);
     closePlayback(false);
+    const replacement = replacementSeeks.current.begin(true);
+    // Where to go from when this restart gives no stream: a seek made meanwhile, else where it was.
+    const resumeAt = () => {
+      const held = replacementSeeks.current.drop(replacement);
+      if (held == null) return at;
+      clearPendingSeek();
+      return held;
+    };
     try {
       // Subtitles the viewer turned off stay off: -1, which startPlaybackV3 sends as no index.
       const subtitleIndex = subtitle ? subtitle.index : -1;
@@ -2540,20 +2605,26 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
       const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
       const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap);
       if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return; }
-      if (file !== version) setVersion(file);
-      qualityRef.current = started.quality;
-      installPlan({ ...started, attemptedKeys: [] });
-      setOutage(false);
+      const installed = await installReplacement(replacement, { ...started, attemptedKeys: [] }, started.quality, () => {
+        // Left, or a newer restart, while a stream for the viewer's seek was being asked for.
+        if (unmounted.current || restartId.current !== id) { void stopPlayback(session, started.plan.session_id).catch(() => undefined); return false; }
+        if (file !== version) setVersion(file);
+        qualityRef.current = started.quality;
+        return true;
+      });
+      if (installed) setOutage(false);
     } catch (reason) {
       if (unmounted.current || restartId.current !== id) return;
       if (reason instanceof NetworkError) {
         // Lost again before the stream started: keep waiting.
-        outageWait.current = onceReachable(() => { outageWait.current = null; void resumeAfterOutage(at); });
+        const from = resumeAt();
+        outageWait.current = onceReachable(() => { outageWait.current = null; void resumeAfterOutage(from); });
         return;
       }
       setOutage(false);
-      failPlayback(playerErrorText("play", reason), `restart: ${playerErrorCode(reason)}`, { reason: String(reason) }, at);
+      failPlayback(playerErrorText("play", reason), `restart: ${playerErrorCode(reason)}`, { reason: String(reason) }, resumeAt());
     } finally {
+      replacementSeeks.current.drop(replacement);
       // A newer restart owns the busy state once it has taken over.
       if (restartId.current === id) {
         restartId.current = 0;
@@ -2602,19 +2673,28 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const at = sourcePosition();
     const id = ++restartIdCounter.current;
     restartId.current = id;
+    const replacement = replacementSeeks.current.begin(true);
+    const current = () => !unmounted.current && restartId.current === id;
     try {
       const next = await replanPlaybackV3(session, active, "failure_recovery", at, qualityRef.current, active.plan.selected_tracks, null, failure);
-      if (unmounted.current || restartId.current !== id) return;
-      restartId.current = 0;
-      if (stateRef.current !== active) return;
-      clientDiagnostic("failure recovery replan", { classification: failure.classification, delivery: next.plan.delivery, planId: next.plan.plan_id });
-      installPlan(next);
+      if (!current()) return;
+      await installReplacement(replacement, next, qualityRef.current, () => {
+        if (!current()) return false;
+        restartId.current = 0;
+        if (stateRef.current !== active) return false;
+        clientDiagnostic("failure recovery replan", { classification: failure.classification, delivery: next.plan.delivery, planId: next.plan.plan_id });
+        return true;
+      });
     } catch (reason) {
-      if (unmounted.current || restartId.current !== id) return;
+      if (!current()) return;
       restartId.current = 0;
       if (serverEnded.current(reason)) return;
       clientDiagnostic("failure recovery replan failed; starting again", { reason: reason instanceof Error ? reason.message : String(reason) });
-      void resumeAfterOutage(at);
+      const held = replacementSeeks.current.drop(replacement);
+      if (held != null) clearPendingSeek();
+      void resumeAfterOutage(held ?? at);
+    } finally {
+      dropReplacement(replacement);
     }
   }
 
