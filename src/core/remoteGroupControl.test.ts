@@ -17,6 +17,7 @@ let carried: string[];
 let refused: string[];
 const refresh = vi.fn();
 const failed = vi.fn();
+const disabled = vi.fn();
 let controls: ReturnType<typeof createGroupControls>;
 
 beforeEach(() => {
@@ -26,6 +27,7 @@ beforeEach(() => {
   refused = [];
   refresh.mockClear();
   failed.mockClear();
+  disabled.mockClear();
   snapshot = group();
   controls = createGroupControls({
     snapshot: () => snapshot,
@@ -36,7 +38,8 @@ beforeEach(() => {
     })),
     receive: next => { snapshot = next; controls.observe(next); },
     refresh,
-    failed
+    failed,
+    disabled
   });
 });
 afterEach(() => vi.useRealTimers());
@@ -228,6 +231,56 @@ describe("a press in a group", () => {
     snapshot = snap([device("tv"), device("phone", { leader: true, content_id: "m2" })]);
     controls.observe(snapshot);
     expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["the group ends", () => snap([device("tv", { group_id: undefined })])],
+    ["this TV is in another group", () => snap([device("tv", { group_id: "h" }), device("phone", { leader: true, group_id: "h" })])]
+  ])("does a waiting press here when %s", async (_name, next) => {
+    press("pause");
+    press("play");
+    press("seek", 20);
+    calls[0].answer();
+    await pass();
+    snapshot = next();
+    // Without waiting for the control still open.
+    controls.observe({ ...snapshot, operations: [{ id: calls[0].request.id, action: "pause", status: "pending" }] });
+    expect([...carried].sort()).toEqual(["play", "seek20"]);
+    await pass(SETTLE_LIMIT_MS);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["on another title", device("tv", { group_id: undefined, content_id: "m2" })],
+    ["on another session", device("tv", { group_id: undefined, session_id: "S-new" })]
+  ])("drops a waiting press once this TV is %s", async (_name, self) => {
+    press("pause");
+    press("play");
+    calls[0].answer();
+    await pass();
+    snapshot = snap([self]);
+    controls.observe(snapshot);
+    expect(carried).toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does it all here when the server has turned remote devices off", async () => {
+    press("pause");
+    press("seek", 20);
+    calls[0].fail(new ApiError({ path: "/o", status: 403, code: "capability_disabled" }));
+    await pass(REACH_MS);
+    expect([...carried].sort()).toEqual(["pause", "seek20"]);
+    expect(refused).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(disabled).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't do again what this TV has done, when the server turns off", () => {
+    press("pause");
+    controls.carriedOut(calls[0].request.id);
+    press("seek", 20);
+    controls.unavailable();
+    expect(carried).toEqual(["seek20"]);
   });
 
   it("forgets everything with the player", async () => {

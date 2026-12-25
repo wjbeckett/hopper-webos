@@ -527,3 +527,27 @@ describe("the viewer's own controls in a group", () => {
     expect(held.press("S1", { action: "pause", here: vi.fn() })).toBe(false);
   });
 });
+
+describe("remote devices turned off by the server", () => {
+  const screen = (id: string, leader: boolean) => ({ id, name: id, platform: "roku", leader, group_id: "g", session_id: id === "tv" ? "S1" : "S2", content_id: "m1", position: 100, paused: false });
+  const off = () => new ApiError({ path: "/r", status: 403, code: "capability_disabled" });
+
+  it.each(["the control", "a sync"])("does the press here and lets go of the group when %s says so", async from => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    fakePlayer();
+    await begin();
+    const held = groupControls()!;
+    const here = vi.fn();
+    if (from === "the control") vi.spyOn(server, "operate").mockRejectedValue(off());
+    else {
+      vi.spyOn(server, "operate").mockReturnValue(new Promise(() => undefined));
+      vi.spyOn(server, "sync").mockRejectedValue(off());
+    }
+    held.press("S1", { action: "pause", here });
+    if (from === "a sync") server.change([]);
+    await pass(500);
+    expect(here).toHaveBeenCalledTimes(1);
+    expect(groupControls()).toBeNull();
+    expect(held.grouped("S1")).toBe(false);
+  });
+});

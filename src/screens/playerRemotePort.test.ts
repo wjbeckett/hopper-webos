@@ -568,7 +568,7 @@ describe("the viewer's presses in a group (#526)", () => {
   beforeEach(async () => {
     asked = [];
     // Each control stays open, so a later one waits behind it.
-    unregister = registerGroupControls(createGroupControls({ snapshot: () => snapshot, operate: request => { asked.push(request); return new Promise(() => undefined); }, receive: () => undefined, refresh: () => undefined, failed: () => undefined }));
+    unregister = registerGroupControls(createGroupControls({ snapshot: () => snapshot, operate: request => { asked.push(request); return new Promise(() => undefined); }, receive: () => undefined, refresh: () => undefined, failed: () => undefined, disabled: () => undefined }));
     await open();
     await load();
     await key("Escape");
@@ -589,6 +589,27 @@ describe("the viewer's presses in a group (#526)", () => {
     await press();
     expect(sent()).toEqual([expected]);
     expect([media.paused, media.time, server.replans.length]).toEqual([false, 0, 0]);
+  });
+
+  it.each([["leaves a Play pressed since alone", true, false], ["pauses this TV when nothing came", false, true]])("the sleep timer %s", async (_name, press, paused) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      const click = (selector: string, text?: string) => act(async () => {
+        Array.from(host!.querySelectorAll<HTMLElement>(selector)).find(element => text == null || element.textContent?.startsWith(text))!.click();
+      });
+      await click("button[aria-label='Playback']");
+      await click("button", "Sleep timer");
+      await click("button", "15m");
+      vi.setSystemTime(Date.now() + 15 * 60_000);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(sent()).toEqual(["pause"]);
+      expect(media.paused).toBe(false);
+      if (press) await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaPlay", keyCode: 415, bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(media.paused).toBe(paused);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does another device's command here without asking", async () => {

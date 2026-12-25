@@ -506,7 +506,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         else {
           // In a group (#526) every screen pauses, as on Android TV. This one pauses alone if Silo
           // turns that down, or if its command never comes.
-          if (groupPress("pause", undefined, () => pauseVideo())) {
+          if (groupPress("pause", undefined, () => { if (slept.current) pauseVideo(); })) {
             window.setTimeout(() => { if (slept.current) pauseVideo(); }, SLEEP_GROUP_MS);
           } else pauseVideo();
           // The pause holds a card that follows the video, but not one counting on its own clock.
@@ -675,7 +675,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const filmEnding = useFilmEnding({
     session, item, playing, position, duration,
     enabled: endsWithPage(item, { party: party != null, shuffle: shuffle != null }) && onPlayOnDeck != null && onOpenTitle != null,
-    creditsStart: autoSkipCredits ? undefined : upNextStart(markerRanges(markers)),
+    // A group skips nothing by itself (#526), so there the credits are watched and the offer is due.
+    creditsStart: autoSkipCredits && !groupControls()?.grouped(stateRef.current?.plan.session_id) ? undefined : upNextStart(markerRanges(markers)),
     busy: pill?.secondsRemaining != null || panel != null || scrubPreview != null || cleanSeek != null || failure != null
   });
   const filmEndingRef = useRef(filmEnding);
@@ -810,7 +811,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** True when the group has the press. `refused`: Silo turned it down. */
   function groupPress(action: GroupAction, position?: number, refused?: () => void): boolean {
     const id = groupSession();
-    return groupControls()?.press(id, {
+    const taken = groupControls()?.press(id, {
       action,
       position,
       refused,
@@ -822,6 +823,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         else seekToPosition(position!, refused);
       }
     }) ?? false;
+    // A Play asked of the group counts at once: the sleep timer's own pause must not land on top of it.
+    if (taken && action === "play" && slept.current) wakeFromSleep();
+    return taken;
   }
   /** Where a skip or a scan starts from: where the viewer already sent the group, else the picture. */
   function seekFrom() {

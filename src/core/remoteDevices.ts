@@ -141,18 +141,22 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
 
   const controls = createGroupControls({
     snapshot: () => running ? roster?.snapshot ?? null : null,
-    operate: (request, signal) => deps.operate(request, signal).catch(cause => {
-      if (remoteDisabled(cause)) suspend();
-      throw cause;
-    }),
+    operate: (request, signal) => deps.operate(request, signal),
     receive: snapshot => { if (running) receive(snapshot, "reply"); },
     refresh: () => {
       dirty = true;
       waiting?.abort();
       signal();
     },
-    failed: () => showAppNotice(FAILED_NOTICE)
+    failed: () => showAppNotice(FAILED_NOTICE),
+    disabled: () => suspend()
   });
+
+  /** The server has turned remote devices off: presses under way are done here, and nothing is kept. */
+  function turnedOff() {
+    controls.unavailable();
+    suspend();
+  }
 
   const signal = () => [...waiters].forEach(check => check());
   /** Resolves once `test` holds (looked at on every signal), after `ms`, or when the loop ends. */
@@ -312,7 +316,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       receive(snapshot, "reply");
     } catch (cause) {
       if (gone()) return;
-      if (remoteDisabled(cause)) { suspend(); return; }
+      if (remoteDisabled(cause)) { turnedOff(); return; }
       const status = cause instanceof ApiError ? cause.status : 0;
       log("an answer was not taken", { result: response.result, status });
       // Otherwise it stays in the ledger: the server delivers the command again and hears it then.
@@ -572,7 +576,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
           await sleep(MIN_GAP_MS);
           continue;
         }
-        if (remoteDisabled(cause)) { unwatchPlayer(); return; }
+        if (remoteDisabled(cause)) { turnedOff(); return; }
         if (cause instanceof ApiError && cause.status === 409 && playing) {
           refused = { sessionId: playing.sessionId!, times: refused?.sessionId === playing.sessionId ? refused!.times + 1 : 1 };
         }

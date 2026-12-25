@@ -9,7 +9,7 @@
  * One difference in bookkeeping: a control this TV has carried out no longer counts as pending here,
  * although the server may wait for other screens. The player says where it is from then on.
  */
-import type { RemoteDevice, RemoteOperationRequest, RemoteSnapshot } from "../api/remotePlayback";
+import { remoteDisabled, type RemoteDevice, type RemoteOperationRequest, type RemoteSnapshot } from "../api/remotePlayback";
 import { randomUuid } from "../api/playback";
 import { ApiError } from "../api/errors";
 
@@ -54,9 +54,12 @@ export type GroupControlDeps = {
   refresh(): void;
   /** A control came to nothing, for the viewer to hear of. */
   failed(): void;
+  /** The server has turned remote devices off (`capability_disabled`). */
+  disabled(): void;
 };
 
-type Asked = { press: GroupPress; sessionId: string; groupId: string; contentId?: string };
+/** `contentId` is what the leader played at the press, `ownContentId` what this TV did. */
+type Asked = { press: GroupPress; sessionId: string; groupId: string; contentId?: string; ownContentId?: string };
 type Sent = Asked & { id: string; applied: boolean; accepted: boolean; listed: boolean; timer?: number };
 
 const seeks = (press: GroupPress) => press.action === "seek";
@@ -87,9 +90,30 @@ export function createGroupControls(deps: GroupControlDeps) {
     last.forEach(press => press.here());
   }
 
+  /** No server is going to carry out what is open or waiting, so this TV does. */
+  function unavailable() {
+    const asked = [...(sent && !sent.applied ? [sent] : []), ...waiting];
+    forget();
+    carryOutHere(asked);
+  }
+
+  /** A press still waiting when its group has gone is this TV's to do, while it plays the same thing. */
+  function leftGroup() {
+    const snapshot = deps.snapshot();
+    const self = snapshot?.devices.find(device => device.id === snapshot.self_id);
+    const gone = waiting.filter(asked => self?.session_id === asked.sessionId && self.content_id === asked.ownContentId && self.group_id !== asked.groupId);
+    waiting = waiting.filter(asked => !gone.includes(asked));
+    carryOutHere(gone);
+  }
+
   function failure(entry: Sent, cause: unknown) {
     // Not this one any more: the player, the sign-in or the app moved on.
     if (sent !== entry) return;
+    if (remoteDisabled(cause)) {
+      unavailable();
+      deps.disabled();
+      return;
+    }
     drop(entry);
     const rest = waiting;
     waiting = [];
@@ -126,10 +150,11 @@ export function createGroupControls(deps: GroupControlDeps) {
   }
 
   function pump() {
+    leftGroup();
     while (!sent && waiting.length) {
       const asked = waiting.shift()!;
       const view = groupSource(deps.snapshot(), asked.sessionId);
-      // Left the group, or it is on another title now: the press was for what was there.
+      // On another session or title now: the press was for what was there.
       if (!view || view.self.group_id !== asked.groupId || view.source.content_id !== asked.contentId) continue;
       const id = randomUuid();
       const entry: Sent = { ...asked, id, applied: false, accepted: false, listed: false };
@@ -165,7 +190,7 @@ export function createGroupControls(deps: GroupControlDeps) {
       if (!view || !sessionId) return false;
       if (seeks(press) && !(press.position !== undefined && Number.isFinite(press.position) && press.position >= 0)) return true;
       if (sent && sent.sessionId !== sessionId) forget();
-      waiting = [...waiting.filter(entry => seeks(entry.press) !== seeks(press)), { press, sessionId, groupId: view.self.group_id!, contentId: view.source.content_id }];
+      waiting = [...waiting.filter(entry => seeks(entry.press) !== seeks(press)), { press, sessionId, groupId: view.self.group_id!, contentId: view.source.content_id, ownContentId: view.self.content_id }];
       pump();
       // Behind a control still open: a server that has gone since would leave this press unanswered.
       if (waiting.length) {
@@ -212,6 +237,7 @@ export function createGroupControls(deps: GroupControlDeps) {
       }
       pump();
     },
+    unavailable,
     /** The player, the sign-in or the app is gone: nothing asked so far is carried out here. */
     forget
   };
