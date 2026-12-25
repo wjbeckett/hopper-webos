@@ -893,13 +893,20 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Paused from elsewhere, so no pause screen; a hold or a start under way sends no event to say so.
       if (!was) setPausedHere(false);
     },
-    seek: (seconds, onFailed, byViewer) => {
+    seek: (seconds, onFailed, byViewer, correction) => {
       // The viewer's own, back from their group: a scan they have started since is left to them.
       if (byViewer) { seekToPosition(seconds, onFailed); return true; }
       portSeek.current = true;
-      try { userSeek(seconds, onFailed); } finally { portSeek.current = false; }
+      try {
+        // Keeping in step is nobody's seek: it leaves a scan the viewer is making alone.
+        if (correction) seekToPosition(seconds, onFailed);
+        else userSeek(seconds, onFailed);
+      } finally { portSeek.current = false; }
+      // The group aims past a short landing itself (#526); a step further on would undo its cue.
+      if (correction) seekStep.current = null;
       return true;
     },
+    quiet: () => bufferQuality.quiet(),
     exit: () => {
       leftForRemoteStop.current = true;
       exitPlayer();
@@ -3836,7 +3843,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       duration: playingFile?.duration ?? 0,
       audioIndex: tracks?.audio?.index,
       // A plan without a subtitle track shows none.
-      subtitleIndex: tracks ? tracks.subtitle?.index ?? -1 : undefined
+      subtitleIndex: tracks ? tracks.subtitle?.index ?? -1 : undefined,
+      player: tvHlsPlayer.current ? "tv-hls" : hlsRef.current ? "hlsjs" : "direct",
+      asleep: slept.current,
+      scrubbing: ui.current.scrubPreview != null || Boolean(ui.current.cleanSeek) || ui.current.autoSeekRate !== 0
     };
   };
   /** The stream has a frame: what a remote start waits for (#526). */

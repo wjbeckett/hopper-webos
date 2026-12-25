@@ -87,6 +87,7 @@ function fakePlayer(over: Partial<RemotePlayerState> = {}) {
       pause: (byViewer?: boolean) => { player.calls.push(byViewer ? "own pause" : "pause"); state.paused = true; return true; },
       hold: () => true,
       release: () => true,
+      correcting: () => undefined,
       seek: (seconds: number, byViewer?: boolean) => { player.calls.push(`${byViewer ? "own " : ""}seek ${seconds}`); player.at = seconds; return Promise.resolve({ kind: "landed" as const, position: seconds }); },
       stop: () => { player.calls.push("stop"); player.unregister(); return Promise.resolve(player.stops); }
     }
@@ -155,9 +156,9 @@ afterEach(async () => {
 });
 
 describe("presence", () => {
-  it("registers as a Roku-class screen with no features, then waits for changes", async () => {
+  it("registers as a Roku-class screen that takes an add without an offer, then waits for changes", async () => {
     await begin();
-    expect(server.syncs[0]).toEqual({ name: "Living Room", platform: "roku", revision: 0, wait_ms: 0 });
+    expect(server.syncs[0]).toEqual({ name: "Living Room", platform: "roku", features: ["direct_start"], revision: 0, wait_ms: 0 });
     expect(server.syncs[1]).toMatchObject({ revision: 1, wait_ms: 10_000 });
     expect(server.open).toBe(1);
     await pass(25_000);
@@ -269,14 +270,22 @@ describe("presence", () => {
 });
 
 describe("a start", () => {
-  it("answers an offer, declines an add, and fails one while a title plays", async () => {
+  it("answers an offer, an add too, and fails one while a title plays", async () => {
     await begin();
     await deliver([command("offer")]);
     await deliver([command("offer", { id: "c2", operation_action: "add" })]);
     fakePlayer();
     await deliver([command("offer", { id: "c3" })]);
-    expect(results()).toEqual(["ready", "declined", "failed"]);
-    expect(wake).toHaveBeenCalledTimes(1);
+    expect(results()).toEqual(["ready", "ready", "failed"]);
+    expect(wake).toHaveBeenCalledTimes(2);
+  });
+
+  it("declines an add that comes with no offer while a title plays", async () => {
+    fakePlayer();
+    await begin();
+    await deliver([startCommand({ operation_action: "add" })]);
+    expect(results()).toEqual(["declined"]);
+    expect(opened).toEqual([]);
   });
 
   it("opens the player and answers started once, with the first frame's position", async () => {

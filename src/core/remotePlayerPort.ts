@@ -110,6 +110,12 @@ export type RemotePlayerState = {
   audioIndex?: number;
   /** -1 is Off. */
   subtitleIndex?: number;
+  /** Who plays the stream, for the sync log and hls.js's longer hold. */
+  player?: "direct" | "tv-hls" | "hlsjs";
+  /** The sleep timer paused it, so its group doesn't start it again. */
+  asleep?: boolean;
+  /** The viewer is moving along the timeline. */
+  scrubbing?: boolean;
 };
 
 export type SeekResult = { kind: "landed"; position: number } | { kind: "failed" } | { kind: "replaced" };
@@ -135,8 +141,13 @@ export interface RemotePlayerPort {
    * `HOLD_LIMIT_MS`.
    */
   release(): boolean;
-  /** Seeks without changing whether it plays. Resolves once the picture is there, or can't get there. */
-  seek(seconds: number, byViewer?: boolean): Promise<SeekResult>;
+  /**
+   * Seeks without changing whether it plays. Resolves once the picture is there, or can't get there.
+   * `correction`: it keeps a group in step, so the player doesn't step on past a short landing.
+   */
+  seek(seconds: number, byViewer?: boolean, correction?: boolean): Promise<SeekResult>;
+  /** A hold or a seek that keeps a group in step: the waits it causes say nothing about the network. */
+  correcting(): void;
   /**
    * Leaves the player, or only waits if it has closed already. True once the server has accepted the
    * stop of everything it started, a start still under way included; false when it didn't, and in a

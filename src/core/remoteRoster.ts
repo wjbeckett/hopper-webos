@@ -152,6 +152,11 @@ export class RemoteClock {
     return this.estimator.estimate.offsetMs;
   }
 
+  /** The quickest round trip seen. */
+  get rttMs(): number | null {
+    return this.estimator.estimate.rttMs;
+  }
+
   /** Server time now, in whole milliseconds as the contract's `int64` fields take it. Without an estimate, the held snapshot's time carried forward. */
   serverNow(roster: Roster, nowMs: number): number {
     return Math.round(this.offsetMs !== null ? nowMs + this.offsetMs : roster.snapshot.server_ms + (nowMs - roster.observedAtMs));
