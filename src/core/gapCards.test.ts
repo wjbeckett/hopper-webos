@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { airedText, airsButtonText, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type SeasonRequest } from "./gapCards";
+import { airedText, airsButtonText, asksFirst, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type SeasonRequest } from "./gapCards";
 import { formatAirDate } from "./episodeLabel";
 
 const state = (patch: Partial<SeasonRequest>): SeasonRequest => ({ state: "none", requestedByViewer: false, following: false, ...patch });
@@ -25,6 +25,14 @@ describe("requestAction", () => {
     expect(requestAction({ ...other, busy: true })).toEqual({ kind: "notifyMe", enabled: false, pending: true });
     expect(requestAction({ ...other, requestedByViewer: true })).toEqual({ kind: "requested", enabled: false, pending: false });
     expect(requestAction(state({ state: "requested" }))?.kind).toBe("requested");
+  });
+
+  it("asks first for a new request only", () => {
+    const offered = state({ state: "requestable", request: {} });
+    expect(asksFirst(requestAction(offered))).toBe(true);
+    expect(asksFirst(requestAction({ ...offered, busy: true }))).toBe(false);
+    expect(asksFirst(requestAction(state({ state: "requested", tmdbId: 1 })))).toBe(false);
+    expect(asksFirst(null)).toBe(false);
   });
 
   it("names the season on the button only", () => {

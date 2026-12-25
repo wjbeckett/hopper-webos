@@ -23,6 +23,7 @@ import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/e
 import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer } from "../api/silo";
@@ -42,7 +43,7 @@ import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences, 
 import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
 import { airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "../core/nextAiring";
 import { upcomingText } from "../core/upcomingEpisode";
-import { airedText, airsButtonText, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type RequestAction, type SeasonRequest } from "../core/gapCards";
+import { airedText, airsButtonText, asksFirst, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type RequestAction, type SeasonRequest } from "../core/gapCards";
 import { GapIcon, type GapIconName } from "../components/GapIcons";
 import { useLocalDay } from "../core/localDay";
 import { spokenCaption } from "../core/cardSpeech";
@@ -150,6 +151,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   }, [series.Id]);
   const [choices, setChoices] = useState<PlaybackChoices>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
+  /** The header's "Request Season N" asks first (#578); the card's own OK doesn't. */
+  const [confirmingRequest, setConfirmingRequest] = useState(false);
   const optionsRef = useRef<HTMLButtonElement>(null);
   const playRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -380,6 +383,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       try { await setSeriesRequestFollow(session, state.tmdbId, !state.following); } catch { /* as above */ }
       await reread();
     }
+  }
+
+  function closeRequestQuestion() {
+    setConfirmingRequest(false);
+    requestAnimationFrame(() => playRef.current?.focus({ preventScroll: true }));
   }
 
   /** Unfolds or folds a run of missing episodes, keeping focus on the card at its start. */
@@ -629,7 +637,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               className={`tv-button series-play ${activeButton === null || activeButton === "play" || gapAction?.icon === "calendar" ? "pin-open" : ""} ${heroGap && !gapAction ? "hero-gone" : ""}`}
               disabled={heroGap ? gapActionOff : !target} aria-disabled={gapAction && !gapAction.enabled ? true : undefined}
               aria-label={gapAction?.label ?? playLabel} onFocus={() => setActiveButton("play")}
-              onClick={() => { if (heroGap) { if (gapAction?.enabled) void actOnMissing(); } else if (target) onPlayEpisode(target, resume, choices); }}>
+              onClick={() => {
+                if (!heroGap) { if (target) onPlayEpisode(target, resume, choices); }
+                else if (heroGap.type !== "fold" && asksFirst(requestAction(seasonRequest))) setConfirmingRequest(true);
+                else if (gapAction?.enabled) void actOnMissing();
+              }}>
               {gapAction ? <GapIcon name={gapAction.icon} className="tv-button-icon" /> : <PlayIcon />}
               <span className="tv-button-label">{gapAction?.label ?? playLabel}</span>
             </button>
@@ -721,6 +733,16 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         </div>
       </section>
 
+      {confirmingRequest && heroGap && asksFirst(requestAction(seasonRequest)) ? (
+        <ConfirmDialog
+          title={`Request Season ${gapEpisode(heroGap).ParentIndexNumber ?? 0}?`}
+          body="This asks the server for the season's missing episodes."
+          cancel="Cancel"
+          confirm="Request"
+          onCancel={closeRequestQuestion}
+          onConfirm={() => { closeRequestQuestion(); void actOnMissing(); }}
+        />
+      ) : null}
       {optionsOpen ? (
         <PlaybackOptionsDialog
           session={session}

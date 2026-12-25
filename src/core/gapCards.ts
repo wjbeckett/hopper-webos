@@ -32,6 +32,11 @@ export function requestAction(state: SeasonRequest | undefined): RequestAction |
   return { kind: state.following ? "notifying" : "notifyMe", enabled: !pending, pending };
 }
 
+/** Whether the header's button asks before it acts: a new request only, not a follow (#578). */
+export function asksFirst(action: RequestAction | null) {
+  return action?.kind === "request" && action.enabled;
+}
+
 const REQUEST_LABELS = { request: "Request", requesting: "Requesting…", requested: "Requested", notifyMe: "Notify me", notifying: "Notifying" };
 
 /** The chip on a missing card, or the header's button (`named`: it says which season it requests). */
