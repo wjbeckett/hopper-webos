@@ -885,6 +885,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // A seek, quality pick or restart answered after the film ended (#446): stop it, don't play it.
     if (filmEndingRef.current.hasEnded()) { void stopPlayback(session, next.plan.session_id).catch(() => undefined); return; }
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
+    // Paused on the stream being replaced. A change nobody at this TV asked for must not undo that.
+    const stayPaused = unasked && (hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused());
     stateRef.current = next;
     failedAt.current = null;
     setFailure(null);
@@ -901,6 +903,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Paused or held for another device (#526): the new stream waits on its first frame too.
       pausedBeforeStart.current = true;
       if (!remotePort.holding()) setPlaying(false);
+    } else if (stayPaused) {
+      pausedBeforeStart.current = true;
+      setPlaying(false);
     }
     remotePort.installed(pausedBeforeStart.current, unasked);
     hlsLoading.current = false;
@@ -1067,7 +1072,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           if (pausedBeforeStart.current) {
             pausedBeforeStart.current = false;
             if (!remotePort.holding()) setPlaying(false);
-            if (!remotePort.parks()) setHud(true);
+            if (!remotePort.parks() && !unasked) setHud(true);
             return;
           }
           void video.play().catch(() => setHud(true));
@@ -2254,6 +2259,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const replacement = beginReplacement();
     const picksBefore = subtitlePicks.current;
     changes.current.set(replacement, pick);
+    // The late subtitle, lost to a change of the viewer's: it goes on whatever stream that leaves.
+    const deferAgain = () => {
+      if (!quiet || unmounted.current || subtitlePicks.current !== picksBefore) return;
+      lateSubtitle.current = subtitle?.index;
+      // Already showing: nothing else would add it. Otherwise its first frame does.
+      if (remotePort.port.state().ready) addLateSubtitle();
+    };
     // Not while a newer pick is on its way: the buffering controller is still waiting for that one.
     const pickRefused = () => { if (pick && !changeOnItsWay(replacement, true)) bufferQuality.controller.onQualityPickRefused(); };
     try {
@@ -2261,12 +2273,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Restarted or left meanwhile: this answer is for a stream that is gone.
       if (!stillReplaces(replacement)) {
         pickRefused();
+        deferAgain();
         return false;
       }
       // Nobody asked for this one (`lateSubtitle`), so a change the viewer has made since wins. One still
       // on its way replaces the stream itself: the subtitle is added after that, unless they chose one.
       if (quiet && changeOnItsWay(replacement)) {
-        if (subtitlePicks.current === picksBefore) lateSubtitle.current = subtitle?.index;
+        deferAgain();
         return false;
       }
       // Another audio track switched in the TV's player meanwhile, with no new plan.
@@ -2304,7 +2317,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       pickRefused();
       if (serverEnded.current(reason)) return false;
       // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
-      if (!stillReplaces(replacement)) return false;
+      // Silo may refuse it for naming the plan the viewer's change replaced.
+      if (!stillReplaces(replacement) || quiet && changeOnItsWay(replacement)) {
+        deferAgain();
+        return false;
+      }
       clientDiagnostic("playback change failed", { operation, code: playerErrorCode(reason), reason: String(reason) });
       if (!quiet) setPassingError(playerErrorText("change", reason));
       return false;
@@ -3774,8 +3791,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Not while the TV's player is still to be told what to do with the stream.
     if (!active || awaitingStart.current) return;
     remotePort.presented(active.plan.session_id, active.playbackAttemptId);
+    addLateSubtitle();
+  }
+  /** Adds Auto's subtitle to a remote start (`lateSubtitle`), once no other change is on its way. */
+  function addLateSubtitle() {
+    const active = stateRef.current;
     const index = lateSubtitle.current;
-    if (index === undefined || changeOnItsWay()) return;
+    if (!active || index === undefined || changeOnItsWay() || closedSessions.current.has(active.plan.session_id)) return;
     lateSubtitle.current = undefined;
     const track = active.plan.subtitle.inventory.find(candidate => candidate.combined_index === index);
     if (track) void replan("track_change", qualityRef.current, active.plan.selected_tracks.audio, { id: track.track_id, index }, undefined, true);

@@ -309,12 +309,13 @@ describe("the server's attempt id is used once (#526)", () => {
     const plain = { ...watch };
     afterEach(() => { Object.assign(watch, plain); delete (HTMLMediaElement.prototype as { audioTracks?: unknown }).audioTracks; });
 
-    async function pending(delivery = "remux") {
+    async function pending(delivery = "remux", protocol = "http", playlist = async () => {}) {
       Object.assign(watch, { effective_subtitle_language: "en", effective_subtitle_mode: "always", versions: [{ ...file(1), audio_tracks: audio, subtitle_tracks: [{ index: 0, codec: "srt", language: "en" }] }] });
-      setup = { inventory: [subtitle], delivery };
+      setup = { inventory: [subtitle], delivery, protocol };
       await open({});
       await vi.waitFor(() => expect(server.starts).toHaveLength(1), { timeout: 3000 });
       await settle();
+      await playlist();
       await load();
       expect(server.replans).toHaveLength(1);
     }
@@ -346,6 +347,29 @@ describe("the server's attempt id is used once (#526)", () => {
       await load();
       expect(tracks.map(track => track.enabled)).toEqual([false, true]);
       expect(port().state().audioIndex).toBe(1);
+    });
+
+    it.each(["http", "hls"])("stays paused when the viewer paused while it was asked for (%s)", async protocol => {
+      // hls.js loads by itself, and plays once it has the playlist.
+      const playlist = async () => { if (protocol === "hls") { await vi.waitFor(() => expect(hls.parsed.length).toBeGreaterThan(0)); await run(() => hls.parsed.splice(0).forEach(handler => handler())); } };
+      await pending("remux", protocol, playlist);
+      await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { keyCode: 19, bubbles: true })));
+      expect(media.paused).toBe(true);
+      const plays = media.plays;
+      await run(() => server.replans[0].answer());
+      await playlist();
+      await load();
+      expect([media.paused, media.plays, port().state().paused, playButton()]).toEqual([true, plays, true, "Play"]);
+    });
+
+    it.each(["answer", "fail"] as const)("is added after a newer change that answered first (then: %s)", async then => {
+      await pending();
+      await pickFrench();
+      await run(() => server.replans[1].answer());
+      await load();
+      await run(() => server.replans[0][then]());
+      expect(server.replans).toHaveLength(3);
+      expect(server.replans[2].tracks).toMatchObject({ subtitle: { index: 0 } });
     });
 
     it("gives way to a change still on its way", async () => {
