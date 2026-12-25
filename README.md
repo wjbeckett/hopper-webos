@@ -28,7 +28,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 | Channel | Status | Version | Notes |
 | --- | --- | --- | --- |
 | LG Content Store | In review (resubmitted 23 November 2026) | 1.0.518 | Waiting for LG's QA. The first submission, 1.0.388, was returned by LG's pretest for how the file was registered |
-| GitHub Releases (IPK) | Available | 1.4.0 | [Latest release](https://github.com/wjbeckett/hopper-webos/releases/latest), sideload with LG Developer Mode |
+| GitHub Releases (IPK) | Available | 1.5.0 | [Latest release](https://github.com/wjbeckett/hopper-webos/releases/latest), sideload with LG Developer Mode |
 | Build from source | Available | 1.4.0 and later (every build has its own number) | Sideload with LG Developer Mode |
 
 ## Screenshots

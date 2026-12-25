@@ -16,7 +16,7 @@ fix/<number>-<slug>  ──pull request──►  main
 
 `main` is the only long-lived branch. Every fix goes on its own branch and reaches `main` through a pull request; never commit to `main` directly.
 
-Before anything else, read `docs/DECISIONS.md` so you know what Hopper does differently on purpose and what is not planned. Issues are grouped by milestone (`CLAUDE.md`, "What to work on"): the earliest open one first (v1.5 at present), then After store release. Skip the Waiting milestone: its issues are blocked.
+Before anything else, read `docs/DECISIONS.md` so you know what Hopper does differently on purpose and what is not planned. Issues are grouped by milestone (`CLAUDE.md`, "What to work on"): the earliest open one first (v1.6 at present), then After store release. Skip the Waiting milestone: its issues are blocked.
 
 Issues are not only bugs. Features and `verification` checks go through the same stages; for a feature, "root cause" below means the design and what it touches.
 
