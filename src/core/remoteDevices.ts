@@ -262,6 +262,13 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const sessionId = state.sessionId;
     if (state.failed || !sessionId || state.fileId === undefined || !remoteEligible(state.kind)) return lastSample = null;
     if (refused?.sessionId === sessionId && refused.times > 1) return null;
+    const details = {
+      contentId: state.contentId, fileId: state.fileId, sessionId, paused: state.paused,
+      audioIndex: state.audioIndex, subtitleIndex: state.subtitleIndex
+    };
+    // In a group the others go by these, so the keeper reads and paces them, without waiting.
+    const told = keeper.grouped() ? keeper.report() : null;
+    if (told) return lastSample = { ...details, position: told.position, ...(told.serverMs === null ? {} : { sampledAtMs: told.serverMs }) };
     const before = playerKey();
     // A player that keeps changing is read without waiting, so its state and position agree.
     const waits = attempt < 2;
@@ -273,13 +280,6 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     }
     // Paused, replaced or gone while the position was read: build the report again.
     if (waits && (remotePlayerPort() !== port || playerKey() !== before)) return sample(attempt + 1);
-    const details = {
-      contentId: state.contentId, fileId: state.fileId, sessionId, paused: state.paused,
-      audioIndex: state.audioIndex, subtitleIndex: state.subtitleIndex
-    };
-    // In a group the others go by these, so the keeper reads and paces them.
-    const told = keeper.grouped() ? keeper.report() : null;
-    if (told) return lastSample = { ...details, position: told.position, ...(told.serverMs === null ? {} : { sampledAtMs: told.serverMs }) };
     if (!read) {
       // Between two streams of one session it is still where it was: idle would take it out of the list.
       // The position keeps the time it was read at.
