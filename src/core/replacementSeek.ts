@@ -53,11 +53,14 @@ export class ReplacementSeeks {
 
   /**
    * The new stream `planId` is in: nothing is held for it any more. A change asked for after it now
-   * replaces that stream; one asked for before is out of date.
+   * replaces that stream; one asked for before is out of date and no longer waited for.
    */
   installed(replacement: Replacement, planId: string) {
     this.waiting.delete(replacement);
-    for (const other of this.waiting) if (other.order > replacement.order) other.planId = planId;
+    for (const other of this.waiting) {
+      if (other.order > replacement.order) other.planId = planId;
+      else this.waiting.delete(other);
+    }
     this.held = null;
   }
 

@@ -9,8 +9,6 @@ export type StreamChange<Audio> = {
   audio?: Audio;
   /** Null turns subtitles off; left out, they stay as they are. */
   subtitle?: TrackPick | null;
-  /** Read the plan again for a subtitle just downloaded or translated. */
-  refresh?: true;
 };
 
 export class QueuedChanges<Audio> {
@@ -31,24 +29,13 @@ export class QueuedChanges<Audio> {
     return this.wait();
   }
 
-  /**
-   * The next request's worth: the quality, else the tracks together, else the refresh. `done` takes
-   * its result.
-   */
+  has(kind: keyof StreamChange<Audio>) { return this.change[kind] !== undefined; }
+
+  /** The next request's worth: the quality, else the tracks together. `done` takes its result. */
   take(): { change: StreamChange<Audio>; done: (changed: boolean) => void } {
-    const { quality, ...others } = this.change;
-    const { refresh, ...tracks } = others;
-    let change: StreamChange<Audio>;
-    if (quality) {
-      change = { quality };
-      this.change = others;
-    } else if (Object.keys(tracks).length) {
-      change = tracks;
-      this.change = refresh ? { refresh } : {};
-    } else {
-      change = this.change;
-      this.change = {};
-    }
+    const { quality, ...tracks } = this.change;
+    const change: StreamChange<Audio> = quality ? { quality } : tracks;
+    this.change = quality ? tracks : {};
     const waiting = this.empty ? this.waiting.splice(0) : [];
     return { change, done: changed => waiting.forEach(resolve => resolve(changed)) };
   }
