@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RemoteCommand, RemoteSnapshot } from "../api/remotePlayback";
 import {
-  CommandLedger, commandLive, FOLLOW_WAIT_MS, POLL_START, pollFailed, pollSucceeded, pollWaitMs, presence, RemoteClock, snapshotOrder, WAIT_MS
+  CommandLedger, commandLive, FOLLOW_WAIT_MS, POLL_START, pollFailed, pollSucceeded, pollWaitMs, presence, promptReply, RemoteClock, remoteEligible, type RemotePlaybackKind, snapshotOrder, WAIT_MS
 } from "./remoteRoster";
 
 const command = (extra: Partial<RemoteCommand> = {}): RemoteCommand => ({
@@ -19,11 +19,28 @@ describe("presence", () => {
 
   it("names the file's tracks, and says when subtitles are off", () => {
     const sample = { contentId: "c", fileId: 7, sessionId: "s", position: -0.2, paused: false, audioIndex: 1, subtitleIndex: -1 };
-    const body = presence(identity, sample);
+    const body = presence(identity, sample)!;
     expect(body).toMatchObject({ session_id: "s", content_id: "c", position: 0, paused: false, audio_track_id: "file:7:audio:1", subtitles_off: true });
     expect(body).not.toHaveProperty("subtitle_track_id");
     expect(body).not.toHaveProperty("sampled_at_ms");
     expect(presence(identity, { ...sample, subtitleIndex: 0, sampledAtMs: 12.6 })).toMatchObject({ subtitle_track_id: "file:7:subtitle:0", subtitles_off: false, sampled_at_ms: 13 });
+    expect(presence(identity, { ...sample, position: Number.NaN })).toMatchObject({ position: 0 });
+  });
+
+  it("cuts a long name by characters, and doesn't register without one", () => {
+    const name = presence({ name: `${"a".repeat(119)}\u{1F4FA}tail`, platform: "android_tv" }, null)!.name;
+    expect(name).toBe(`${"a".repeat(119)}\u{1F4FA}`);
+    expect(presence({ name: "   ", platform: "android_tv" }, null)).toBeNull();
+  });
+
+  it("reports only films and episodes with their own resume timeline", () => {
+    const film: RemotePlaybackKind = { type: "movie", extra: false, multipart: false, clientProgress: false, watchParty: false, shuffle: false, temporarySignIn: false };
+    expect(remoteEligible(film)).toBe(true);
+    expect(remoteEligible({ ...film, type: "episode" })).toBe(true);
+    expect(remoteEligible({ ...film, type: "other" })).toBe(false);
+    for (const flag of ["extra", "multipart", "clientProgress", "watchParty", "shuffle", "temporarySignIn"] as const) {
+      expect(remoteEligible({ ...film, [flag]: true })).toBe(false);
+    }
   });
 });
 
@@ -49,6 +66,30 @@ describe("the server's clock", () => {
     const clock = new RemoteClock();
     expect(clock.serverNow({ snapshot: snapshot(), observedAtMs: 100 }, 350)).toBe(1250);
     expect(clock.observedAt(1000, 350)).toBe(350);
+  });
+
+  it("gives whole milliseconds", () => {
+    const clock = new RemoteClock();
+    expect(clock.serverNow({ snapshot: snapshot(), observedAtMs: 100.3 }, 350.9)).toBe(1251);
+    clock.record(100.2, 5110, 120.7);
+    expect(Number.isInteger(clock.serverNow({ snapshot: snapshot(), observedAtMs: 0 }, 200.4))).toBe(true);
+  });
+
+  it("takes a slower answer once the last one is 5 s old", () => {
+    const clock = new RemoteClock();
+    clock.record(100, 5110, 120);
+    clock.record(3000, 9100, 3200);
+    expect(clock.offsetMs).toBe(5000);
+    // Accepted, and too far from the first to agree with it, so it replaces it.
+    clock.record(6000, 13100, 6200);
+    expect(clock.offsetMs).toBe(7000);
+  });
+
+  it("counts an answer as prompt when it did not wait, or while commands are out", () => {
+    const waiting = { immediate: false, backoffMs: 1000 };
+    expect(promptReply(POLL_START, null)).toBe(true);
+    expect(promptReply(waiting, snapshot())).toBe(false);
+    expect(promptReply(waiting, snapshot({ commands: [command()] }))).toBe(true);
   });
 
   it("estimates from prompt answers, and keeps a slow one from replacing a fast one at once", () => {
@@ -112,6 +153,17 @@ describe("commands", () => {
     expect(ledger.next(listed, 20_000)).toEqual({ kind: "answer", response });
     ledger.answered({ command_id: "c1", result: "failed" });
     expect(ledger.next(listed, 0)).toMatchObject({ response: { result: "failed" } });
+  });
+
+  it("holds a replacement back until the running one is done", () => {
+    const ledger = new CommandLedger();
+    const replacement = command({ id: "c2" });
+    ledger.start("c1");
+    expect(ledger.next(listing(replacement), 0)).toEqual({ kind: "wait", command: replacement });
+    // Also one that is past its deadline: its answer waits its turn too.
+    expect(ledger.next(listing(replacement), 20_000).kind).toBe("wait");
+    ledger.dropped("c1");
+    expect(ledger.next(listing(replacement), 0)).toEqual({ kind: "run", command: replacement });
   });
 
   it("fails one that is past its deadline without running it", () => {

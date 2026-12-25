@@ -15,7 +15,32 @@ import type { RemoteCommand, RemotePlatform, RemoteResponseRequest, RemoteSnapsh
 
 export type RemoteIdentity = { name: string; platform: RemotePlatform; features?: string[] };
 
-/** What this screen plays, on the file's own timeline. Only for a player that may join: see `presence`. */
+/** What decides whether a playback may be in the device list at all. */
+export type RemotePlaybackKind = {
+  /** The item's type. Only films and episodes take part, so no music or audiobooks. */
+  type: "movie" | "episode" | "other";
+  extra: boolean;
+  /** The title comes in several files (`presentation_part_total` over 1). */
+  multipart: boolean;
+  /** `progress_persistence: "client"`: the server keeps no resume timeline for it. */
+  clientProgress: boolean;
+  watchParty: boolean;
+  /** Android TV leaves shuffle out. The server doesn't refuse it. */
+  shuffle: boolean;
+  /** A borrowed or other temporary sign-in. */
+  temporarySignIn: boolean;
+};
+
+/**
+ * The server answers 409 to a sync that reports anything else than a film or an episode with its own
+ * resume timeline, and a screen whose syncs fail drops from the list after 45 s. So such playback is
+ * reported as idle.
+ */
+export function remoteEligible(kind: RemotePlaybackKind): boolean {
+  return kind.type !== "other" && !kind.extra && !kind.multipart && !kind.clientProgress && !kind.watchParty && !kind.shuffle && !kind.temporarySignIn;
+}
+
+/** What this screen plays, on the file's own timeline. */
 export type RemoteSample = {
   contentId: string;
   fileId: number;
@@ -30,12 +55,15 @@ export type RemoteSample = {
 };
 
 /**
- * A sync's body without `revision` and `wait_ms`. Pass no sample while idle, and also for playback
- * that stays out of the device list: a Watch Party, a book in several parts, or a borrowed sign-in.
+ * A sync's body without `revision` and `wait_ms`, or null without a name: then this screen must not
+ * register. Pass no sample while idle, and for playback `remoteEligible` refuses.
  */
-export function presence(identity: RemoteIdentity, sample: RemoteSample | null): RemoteSyncRequest {
+export function presence(identity: RemoteIdentity, sample: RemoteSample | null): RemoteSyncRequest | null {
+  // By character, so a cut never leaves half of one.
+  const name = Array.from(identity.name.trim()).slice(0, 120).join("");
+  if (!name) return null;
   const base: RemoteSyncRequest = {
-    name: identity.name.trim().slice(0, 120),
+    name,
     platform: identity.platform,
     ...(identity.features?.length ? { features: identity.features } : {})
   };
@@ -90,12 +118,24 @@ const SLOWER_MS = 5;
 const SLOW_SAMPLE_MS = 5_000;
 const MAX_TRANSIT_MS = 2_000;
 
-/** Server time minus this TV's monotonic clock, from the answers to syncs that did not wait. */
+/**
+ * Whether a sync's answer should come at once, so that it says something about the server's clock: it
+ * asked not to wait, or the held snapshot had commands (the server answers at once until they are
+ * carried out). Read this before sending.
+ */
+export function promptReply(state: PollState, held: RemoteSnapshot | null): boolean {
+  return state.immediate || Boolean(held?.commands.length);
+}
+
+/**
+ * Server time minus this TV's monotonic clock, from prompt answers. `reset` it when the app becomes
+ * visible again (the monotonic clock may have stood still in standby) and when this screen's id is renewed.
+ */
 export class RemoteClock {
   private estimator = new RoomClockEstimator(CLOCK_SAMPLES);
   private takenAtMs = 0;
 
-  /** Call only for a sync sent with `wait_ms` 0: a wait is not network delay. */
+  /** Call only when `promptReply` was true for the sync: a wait is not network delay. */
   record(sentMs: number, serverMs: number, receivedMs: number) {
     const best = this.estimator.estimate.rttMs;
     // A busy moment must not push out the fast answers.
@@ -112,9 +152,9 @@ export class RemoteClock {
     return this.estimator.estimate.offsetMs;
   }
 
-  /** Server time now. Without an estimate, the held snapshot's time carried forward. */
+  /** Server time now, in whole milliseconds as the contract's `int64` fields take it. Without an estimate, the held snapshot's time carried forward. */
   serverNow(roster: Roster, nowMs: number): number {
-    return this.offsetMs !== null ? nowMs + this.offsetMs : roster.snapshot.server_ms + (nowMs - roster.observedAtMs);
+    return Math.round(this.offsetMs !== null ? nowMs + this.offsetMs : roster.snapshot.server_ms + (nowMs - roster.observedAtMs));
   }
 
   /** When the server wrote a snapshot that arrived at `nowMs`, on this TV's clock. */
@@ -170,6 +210,11 @@ const KEPT_REPLIES = 64;
 export type CommandStep =
   /** Nothing to do: no command, or the first one is being carried out already. */
   | { kind: "idle" }
+  /**
+   * Another command took the place of the one being carried out. Let that one finish or give up
+   * (`answered` or `dropped`), then ask again: two never run at once.
+   */
+  | { kind: "wait"; command: RemoteCommand }
   | { kind: "run"; command: RemoteCommand }
   /** Answered before: send the same answer again, and do nothing else. */
   | { kind: "answer"; response: RemoteResponseRequest }
@@ -197,6 +242,7 @@ export class CommandLedger {
   next(snapshot: RemoteSnapshot, serverNowMs: number): CommandStep {
     const command = snapshot.commands[0];
     if (!command || command.id === this.running) return { kind: "idle" };
+    if (this.running !== null) return { kind: "wait", command };
     const response = this.replies.get(command.id);
     if (response) return { kind: "answer", response };
     if (commandRemainingMs(command, serverNowMs) <= 0) {

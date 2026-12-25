@@ -85,6 +85,17 @@ describe("parseRemoteSnapshot", () => {
     expect(parsed.operations[0]).toMatchObject({ status: "failed", skipped: ["Bedroom"] });
   });
 
+  it("fills in a sparse device, and drops what isn't an object or has no id", () => {
+    const parsed = remote.parseRemoteSnapshot(snapshot({
+      devices: [{ id: "d1" }, null, "d2", 3],
+      groups: [{ name: "No id" }, { id: "g" }],
+      commands: "none"
+    }))!;
+    expect(parsed.devices).toEqual([{ id: "d1", name: "", platform: "", leader: false, position: 0, paused: false }]);
+    expect(parsed.groups).toEqual([{ id: "g", name: "", device_ids: [] }]);
+    expect(parsed.commands).toEqual([]);
+  });
+
   it("leaves out a command without a deadline, and never reads a missing position as the start", () => {
     const parsed = remote.parseRemoteSnapshot(snapshot({
       commands: [{ id: "c1", operation_id: "o1", action: "seek" }, { id: "c2", operation_id: "o1", action: "seek", expires_at_ms: 1 }]
