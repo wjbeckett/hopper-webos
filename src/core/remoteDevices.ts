@@ -156,6 +156,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (key !== seenKey || jumped) {
       seenKey = key;
       dirty = true;
+      // A refusal may have been about a moment that has passed.
+      refused = null;
       waiting?.abort();
     }
     signal();
