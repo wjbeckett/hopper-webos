@@ -8,7 +8,7 @@
  * The server refuses a request with a field it doesn't know, so the types here hold the
  * contract's fields under the contract's names and nothing else.
  *
- * Every call sends the profile headers, like any other request. Nothing in the app calls this yet.
+ * Every call sends the profile headers, like any other request. `core/remoteDevices.ts` calls it.
  */
 import { ApiError } from "./errors";
 import { requestV2 } from "./silo";

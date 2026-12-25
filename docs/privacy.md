@@ -68,6 +68,10 @@ server is up to its operator. For the Silo server software, see
 - **Phone setup:** to sign in with your phone, Hopper announces itself on your home network
   (mDNS) so the Silo app on your phone can find it. That exchange stays on your local network,
   between your phone, your TV and your server.
+- **Silo Control through your server:** where your server supports it, Hopper tells the server the
+  TV's name while a profile is open and, during a film or episode, what is playing and where it
+  has got to, so that other devices signed in to the same profile can see the TV and send it titles.
+  This goes only to your server.
 - **Phone remote:** while you're signed in, Hopper announces itself on your home network (mDNS)
   so the Silo phone app can find the TV and control playback. The announcement carries the TV's
   name, its random identifier, and your server's name and address, and anyone on your network
