@@ -179,7 +179,7 @@ describe("a second pick made while the first is on its way (#567)", () => {
     await open();
     const press = async (selector: string) => { await act(async () => host.querySelector<HTMLElement>(selector)!.click()); await settle(); };
     const choose = async (label: string) => { await press('[data-hud-row="quality"]'); await press(`[data-picker-value="${label}"]`); };
-    await press('[aria-label^="Playback"]');
+    await press('button[aria-label="Playback"]');
     await choose("720p");
     await choose("auto");
     // Sent now, it would name the plan the first pick is replacing, and Silo would refuse it (409).
