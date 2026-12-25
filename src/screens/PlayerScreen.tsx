@@ -70,6 +70,7 @@ import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOU
 import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
 import { remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
 import { useRemotePlayerPort } from "./playerRemotePort";
+import { groupControls, type GroupAction } from "../core/remoteGroupControl";
 import { nextUpBack } from "../core/playerSettings";
 import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
@@ -125,6 +126,8 @@ const PASSING_ERROR_MS = 6000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
 /** A pause this soon after the viewer asked the Watch Party for one is theirs. */
 const PARTY_PAUSE_ANSWER_MS = 5000;
+/** The sleep timer pauses this TV itself when its group's Pause hasn't arrived by now (#526). */
+const SLEEP_GROUP_MS = 5000;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
 // Marker band colors mirror TvPlayerScrubber's track bands.
@@ -501,7 +504,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // In a party a local pause would split this TV from the room: leave the player instead.
         if (partyRef.current) exitPlayer();
         else {
-          pauseVideo();
+          // In a group (#526) every screen pauses, as on Android TV. This one pauses alone if Silo
+          // turns that down, or if its command never comes.
+          if (groupPress("pause", undefined, () => { if (slept.current) pauseVideo(); })) {
+            window.setTimeout(() => { if (slept.current) pauseVideo(); }, SLEEP_GROUP_MS);
+          } else pauseVideo();
           // The pause holds a card that follows the video, but not one counting on its own clock.
           slept.current = true;
           setUpNextCountdown(null);
@@ -668,7 +675,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const filmEnding = useFilmEnding({
     session, item, playing, position, duration,
     enabled: endsWithPage(item, { party: party != null, shuffle: shuffle != null }) && onPlayOnDeck != null && onOpenTitle != null,
-    creditsStart: autoSkipCredits ? undefined : upNextStart(markerRanges(markers)),
+    // A group skips nothing by itself (#526), so there the credits are watched and the offer is due.
+    creditsStart: autoSkipCredits && !groupControls()?.grouped(stateRef.current?.plan.session_id) ? undefined : upNextStart(markerRanges(markers)),
     busy: pill?.secondsRemaining != null || panel != null || scrubPreview != null || cleanSeek != null || failure != null
   });
   const filmEndingRef = useRef(filmEnding);
@@ -790,6 +798,41 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return true;
   }, []);
 
+  // In a group (#526) the viewer's Play, Pause and seeks are the group's (core/remoteGroupControl):
+  // nothing happens here until Silo's command for this TV arrives. Read at press time, as the key
+  // handler keeps the first render's functions.
+  /** The session a press here could be the group's, or none while it is this player's own business. */
+  function groupSession(): string | undefined {
+    if (partyRef.current || failedAt.current != null || unmounted.current || filmEndingRef.current.hasEnded()
+      || endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true)) return undefined;
+    const id = stateRef.current?.plan.session_id;
+    return id && !closedSessions.current.has(id) ? id : undefined;
+  }
+  /** True when the group has the press. `refused`: Silo turned it down. */
+  function groupPress(action: GroupAction, position?: number, refused?: () => void): boolean {
+    const id = groupSession();
+    const taken = groupControls()?.press(id, {
+      action,
+      position,
+      refused,
+      // The server can't be reached: this TV does it alone, if it still plays the same session.
+      here: () => {
+        if (groupSession() !== id) return;
+        if (action === "play") playVideo();
+        else if (action === "pause") pauseVideo();
+        else seekToPosition(position!, refused);
+      }
+    }) ?? false;
+    // A Play asked of the group counts at once: the sleep timer's own pause must not land on top of it.
+    if (taken && action === "play" && slept.current) wakeFromSleep();
+    return taken;
+  }
+  /** Where a skip or a scan starts from: where the viewer already sent the group, else the picture. */
+  function seekFrom() {
+    return groupControls()?.seekOrigin(groupSession(), sourcePosition()) ?? sourcePosition();
+  }
+  const inGroup = () => groupControls()?.grouped(groupSession()) ?? false;
+
   // What the remote devices engine drives (#526). Its functions are read from here at call time.
   /** The stop last sent for this player: whether the server accepted it. */
   const lastStop = useRef<Promise<boolean>>(undefined);
@@ -811,6 +854,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
   const portSeek = useRef(false);
   const heldSeekFailed = useRef<() => void>(undefined);
+  /** The held seek was the port's, so it is made as one. */
+  const heldSeekFromPort = useRef(false);
   function noteStart() {
     let done!: (nothingLeft: boolean) => void;
     const start = new Promise<boolean>(resolve => { done = resolve; });
@@ -848,7 +893,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Paused from elsewhere, so no pause screen; a hold or a start under way sends no event to say so.
       if (!was) setPausedHere(false);
     },
-    seek: (seconds, onFailed) => {
+    seek: (seconds, onFailed, byViewer) => {
+      // The viewer's own, back from their group: a scan they have started since is left to them.
+      if (byViewer) { seekToPosition(seconds, onFailed); return true; }
       portSeek.current = true;
       try { userSeek(seconds, onFailed); } finally { portSeek.current = false; }
       return true;
@@ -1764,7 +1811,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
     skipWatch.current = null;
-    heldSeekFailed.current = held && portSeek.current ? onFailed : undefined;
+    heldSeekFailed.current = held ? onFailed : undefined;
+    heldSeekFromPort.current = held && portSeek.current;
     if (held) {
       clientDiagnostic("skip: waiting for the new stream", { target });
       seekStep.current = null;
@@ -1878,7 +1926,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     clearPendingSeek();
     const ended = videoRef.current?.ended;
     const failed = heldSeekFailed.current;
-    portSeek.current = failed != null;
+    portSeek.current = heldSeekFromPort.current;
     try { seekToPosition(held, failed); } finally { portSeek.current = false; }
     // The old stream ran out while the seek waited: one in place has to be played again.
     if (ended && !reanchoring.current) playVideo();
@@ -1982,6 +2030,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       binding?.requestSeek(target, intent);
       return;
     }
+    // Another device's seek (portSeek) is the group's command itself.
+    if (!portSeek.current && groupPress("seek", target, onFailed)) return;
     seekToPosition(target, onFailed);
   }, [seekToPosition, cancelScrub, stopCleanSeek]);
 
@@ -2000,7 +2050,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (partyRef.current) return;
     if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
     const sign = direction < 0 ? -1 : 1;
-    let preview = clampSeek(sourcePosition(), ui.current.duration);
+    let preview = clampSeek(seekFrom(), ui.current.duration);
     setScrubPreview(preview);
     setAutoSeekRate(sign);
     let lastTickAt = performance.now();
@@ -2016,7 +2066,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   function beginCleanSeek(direction: number) {
     if (partyRef.current) return;
     const sign = direction < 0 ? -1 : 1;
-    const start = clampSeek(sourcePosition(), ui.current.duration);
+    const start = clampSeek(seekFrom(), ui.current.duration);
     setSkipFeedback(null);
     setCleanSeek({ rate: sign, preview: start });
     let preview = start;
@@ -2057,11 +2107,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     stopCleanSeek();
     // In a party a skip builds on the last skip the room hasn't answered yet, not on the old position.
     const binding = partyRef.current ? partyPlayback.binding.current : null;
-    const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : sourcePosition();
+    const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : seekFrom();
     const target = clampSeek(origin + deltaSeconds, ui.current.duration);
     if (partyRef.current) {
       if (binding?.requestSeek(target) !== "sent") return;
-    } else seekToPosition(target);
+    } else if (!groupPress("seek", target)) seekToPosition(target);
     nonceRef.current += 1;
     setSkipFeedback({ delta: Math.round(deltaSeconds), target, nonce: nonceRef.current });
     if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
@@ -2142,8 +2192,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     const kind = offer.range.kind as PillKind;
     const bounds = { start: offer.range.start, end: offer.range.end };
-    // A party never skips on its own: each member would seek alone. The pill asks the room instead.
-    const action = partyRef.current ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
+    // A party or a group never skips on its own: each screen would seek alone. The pill asks instead.
+    const action = partyRef.current || inGroup() ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
     if (action === "skip") {
       if (!autoSkippedMarkers.current.has(key)) {
         autoSkippedMarkers.current.add(key);
@@ -2570,6 +2620,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       partyPlayback.binding.current?.requestPlayPause(!viewerPaused());
       return;
     }
+    const asked = groupControls()?.toggled(groupSession(), viewerPaused());
+    if (asked && groupPress(asked)) return;
     if (viewerPaused()) playVideo();
     else pauseVideo();
   }
@@ -3315,6 +3367,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             if (mediaKey === "pause") stopCleanSeek();
             else commitCleanSeek();
           }
+          // In a group a dedicated key asks for what it says, whatever this screen shows just now.
+          else if (mediaKey !== "playpause" && groupPress(mediaKey)) noteViewerActivity();
           else if (mediaKey === "playpause" || (mediaKey === "play") === paused) togglePlayPause();
         }
         return;
@@ -3419,7 +3473,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
           const delta = direction < 0 ? -skipRef.current.back : skipRef.current.forward;
-          const target = clampSeek(sourcePosition() + delta, ui.current.duration);
+          const target = clampSeek(seekFrom() + delta, ui.current.duration);
           setTapPreview(target);
           if (tapPreviewTimer.current) window.clearTimeout(tapPreviewTimer.current);
           tapPreviewTimer.current = window.setTimeout(() => setTapPreview(null), 1500);
@@ -3550,7 +3604,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               setScrubPreview(current => clampSeek((current ?? 0) + step, ui.current.duration));
             } else {
               const delta = direction < 0 ? -skipRef.current.back : skipRef.current.forward;
-              const target = clampSeek(sourcePosition() + delta, ui.current.duration);
+              const target = clampSeek(seekFrom() + delta, ui.current.duration);
               setTapPreview(target);
               if (tapPreviewTimer.current) window.clearTimeout(tapPreviewTimer.current);
               tapPreviewTimer.current = window.setTimeout(() => setTapPreview(null), 1500);
@@ -3716,8 +3770,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }
       if (refusedOnEndedCard(command.name, endedOnNextUp(ui.current.upNextOpen, video?.ended === true))) return refused("This has finished playing.");
       switch (command.name) {
-        case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (viewerPaused()) playVideo(); break;
-        case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else pauseVideo(); break;
+        case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (!groupPress("play") && viewerPaused()) playVideo(); break;
+        case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else if (!groupPress("pause")) pauseVideo(); break;
         case "play_pause": togglePlayPause(); break;
         case "seek":
           if (command.seconds == null) return refused("No position given.");

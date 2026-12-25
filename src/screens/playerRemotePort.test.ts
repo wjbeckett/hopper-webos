@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session, SiloItem } from "../types";
 import { HOLD_LIMIT_MS, remotePlayerPort, type PlayerSample, type RemoteStartOutcome, type RemoteStartRequest, type SeekResult } from "../core/remotePlayerPort";
 import { PlayerScreen } from "./PlayerScreen";
 import { registerRemotePlayer } from "../control/hub";
 import { NetworkError } from "../api/connection";
 import { invalidateWatchDetail, PlaybackRefused } from "../api/playback";
+import { createGroupControls, registerGroupControls } from "../core/remoteGroupControl";
+import type { RemoteOperationRequest, RemoteSnapshot } from "../api/remotePlayback";
 
 const server = vi.hoisted(() => ({
   starts: [] as unknown[][],
@@ -535,18 +537,97 @@ describe("the port's edges", () => {
     expect(media.paused).toBe(false);
   });
 
-  it("fails a held seek whose new stream is refused", async () => {
+  it.each([["", false], [" the viewer asked their group for", true]])("fails a held seek%s whose new stream is refused", async (_name, byViewer) => {
     await playing();
     const phone = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
     // A quality change is on its way, so the port's seek waits for its stream.
     await run(() => phone.command({ name: "set_quality", value: "720p" } as never));
     let result: string | undefined;
-    await run(() => void port().seek(200).then(value => { result = value.kind; }));
+    await run(() => void port().seek(200, byViewer).then(value => { result = value.kind; }));
     expect(server.replans).toHaveLength(1);
     // The change fails, the held seek is made on the old stream, and that is refused too.
     await run(() => server.replans[0].fail());
     expect(server.replans.map(replan => replan.position)).toEqual([0, 200]);
     await run(() => server.replans[1].fail());
     expect(result).toBe("failed");
+  });
+});
+
+describe("the viewer's presses in a group (#526)", () => {
+  let asked: RemoteOperationRequest[];
+  let unregister: () => void;
+  const screen = (id: string, session_id: string) => ({ id, name: id, platform: "roku", leader: id === "tv", group_id: "g", session_id, content_id: "m1", position: 0, paused: false });
+  const snapshot: RemoteSnapshot = { self_id: "tv", revision: 1, server_ms: 0, devices: [screen("tv", "S1"), screen("phone", "S2")], groups: [], commands: [], operations: [] };
+  const key = (name: string, keyCode = 0) => run(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: name, keyCode, bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: name, keyCode, bubbles: true }));
+  });
+  const phone = () => vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
+  const sent = () => asked.map(request => `${request.action}${request.position ?? ""}`);
+
+  beforeEach(async () => {
+    asked = [];
+    // Each control stays open, so a later one waits behind it.
+    unregister = registerGroupControls(createGroupControls({ snapshot: () => snapshot, operate: request => { asked.push(request); return new Promise(() => undefined); }, receive: () => undefined, refresh: () => undefined, failed: () => undefined, disabled: () => undefined }));
+    await open();
+    await load();
+    await key("Escape");
+    expect(controls()).toBe(false);
+  });
+  afterEach(() => unregister());
+
+  it.each([
+    ["OK", () => key("Enter"), "pause"],
+    ["the Pause key", () => key("MediaPause", 19), "pause"],
+    ["the Play key while playing", () => key("MediaPlay", 415), "play"],
+    ["a skip", () => key("ArrowRight"), "seek30"],
+    ["a click on the picture", () => run(() => video().click()), "pause"],
+    ["the play button", () => run(() => host!.querySelector<HTMLElement>(".player-chrome button.primary")!.click()), "pause"],
+    ["the phone's Pause", () => run(() => phone().command({ name: "pause" } as never)), "pause"],
+    ["the phone's seek", () => run(() => phone().command({ name: "seek", seconds: 200 } as never)), "seek200"]
+  ])("asks the group for %s, and leaves the video alone", async (_name, press, expected) => {
+    await press();
+    expect(sent()).toEqual([expected]);
+    expect([media.paused, media.time, server.replans.length]).toEqual([false, 0, 0]);
+  });
+
+  it.each([["leaves a Play pressed since alone", true, false], ["pauses this TV when nothing came", false, true]])("the sleep timer %s", async (_name, press, paused) => {
+    // The server takes the Pause and no command comes: only the timer's own fallback can pause.
+    unregister();
+    unregister = registerGroupControls(createGroupControls({ snapshot: () => snapshot, operate: request => { asked.push(request); return Promise.resolve(snapshot); }, receive: () => undefined, refresh: () => undefined, failed: () => undefined, disabled: () => undefined }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      const click = (selector: string, text?: string) => act(async () => {
+        Array.from(host!.querySelectorAll<HTMLElement>(selector)).find(element => text == null || element.textContent?.startsWith(text))!.click();
+      });
+      await click("button[aria-label='Playback']");
+      await click("button", "Sleep timer");
+      await click("button", "15m");
+      vi.setSystemTime(Date.now() + 15 * 60_000);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(sent()).toEqual(["pause"]);
+      expect(media.paused).toBe(false);
+      if (press) await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaPlay", keyCode: 415, bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(media.paused).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(media.paused).toBe(paused);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does another device's command here without asking", async () => {
+    await run(() => port().pause());
+    await run(() => void port().seek(50));
+    expect(asked).toEqual([]);
+    expect(media.paused).toBe(true);
+    expect(server.replans.map(replan => replan.position)).toEqual([50]);
+  });
+
+  it("does its own command as a press here: the controls come up", async () => {
+    await run(() => port().pause(true));
+    expect([media.paused, controls()]).toEqual([true, true]);
+    expect(asked).toEqual([]);
   });
 });

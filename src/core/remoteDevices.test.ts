@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RemoteCommand, RemoteResponseRequest, RemoteSnapshot, RemoteSyncRequest } from "../api/remotePlayback";
+import type { RemoteCommand, RemoteOperationRequest, RemoteResponseRequest, RemoteSnapshot, RemoteSyncRequest } from "../api/remotePlayback";
 import { ApiError } from "../api/errors";
 import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
 import { currentAppNotice } from "./appNotice";
+import { groupControls } from "./remoteGroupControl";
 import { registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
 import { currentRemoteStatus } from "./remoteStatus";
 
@@ -21,7 +22,7 @@ function fakeServer() {
     respondError: undefined as unknown,
     wake: new Set<() => void>(),
     snapshot(): RemoteSnapshot {
-      return { self_id: server.selfId, revision: server.revision, server_ms: Date.now(), devices: [], groups: [], commands: [...server.commands], operations: [] };
+      return { self_id: server.selfId, revision: server.revision, server_ms: Date.now(), devices: server.devices, groups: [], commands: [...server.commands], operations: [] };
     },
     change(commands: RemoteCommand[]) {
       server.commands = commands;
@@ -39,6 +40,13 @@ function fakeServer() {
         server.wake.add(done);
         signal.addEventListener("abort", () => { end(); reject(new DOMException("aborted", "AbortError")); });
       });
+    },
+    /** The next control's failure. */
+    operations: [] as RemoteOperationRequest[],
+    devices: [] as RemoteSnapshot["devices"],
+    operate(request: RemoteOperationRequest): Promise<RemoteSnapshot> {
+      server.operations.push(request);
+      return Promise.resolve(server.snapshot());
     },
     respond(response: RemoteResponseRequest): Promise<RemoteSnapshot> {
       server.responses.push(response);
@@ -75,11 +83,11 @@ function fakePlayer(over: Partial<RemotePlayerState> = {}) {
         const timer = setInterval(() => listener({ position: player.at, atMs: Date.now(), paused: state.paused }), 50);
         return () => clearInterval(timer);
       },
-      play: () => { player.calls.push("play"); state.paused = false; return true; },
-      pause: () => { player.calls.push("pause"); state.paused = true; return true; },
+      play: (byViewer?: boolean) => { player.calls.push(byViewer ? "own play" : "play"); state.paused = false; return true; },
+      pause: (byViewer?: boolean) => { player.calls.push(byViewer ? "own pause" : "pause"); state.paused = true; return true; },
       hold: () => true,
       release: () => true,
-      seek: (seconds: number) => { player.calls.push(`seek ${seconds}`); player.at = seconds; return Promise.resolve({ kind: "landed" as const, position: seconds }); },
+      seek: (seconds: number, byViewer?: boolean) => { player.calls.push(`${byViewer ? "own " : ""}seek ${seconds}`); player.at = seconds; return Promise.resolve({ kind: "landed" as const, position: seconds }); },
       stop: () => { player.calls.push("stop"); player.unregister(); return Promise.resolve(player.stops); }
     }
   };
@@ -112,6 +120,7 @@ async function begin() {
     capabilities: () => Promise.resolve(support),
     sync: (request, signal) => server.sync(request, signal),
     respond: response => server.respond(response),
+    operate: request => server.operate(request),
     name: () => Promise.resolve(name),
     host,
     now: () => Date.now()
@@ -457,6 +466,7 @@ describe("review cases", () => {
       capabilities: () => asked++ ? Promise.resolve(support) : Promise.reject(new ApiError({ path: "/c", status })),
       sync: (request, signal) => server.sync(request, signal),
       respond: response => server.respond(response),
+      operate: request => server.operate(request),
       name: () => Promise.resolve(name),
       host,
       now: () => Date.now()
@@ -484,5 +494,92 @@ describe("review cases", () => {
     await pass(3_000);
     expect(results()).toEqual([result]);
     expect(player.calls.filter(call => call === (action === "pause" ? "pause" : "stop"))).toHaveLength(1);
+  });
+});
+
+describe("the viewer's own controls in a group", () => {
+  const screen = (id: string, leader: boolean) => ({ id, name: id, platform: "roku", leader, group_id: "g", session_id: id === "tv" ? "S1" : "S2", content_id: "m1", position: 100, paused: false });
+
+  it("asks the group, and does its command as the viewer's own", async () => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    const player = fakePlayer();
+    await begin();
+    const here = vi.fn();
+    expect(groupControls()!.press("S1", { action: "pause", here })).toBe(true);
+    expect(server.operations).toMatchObject([{ action: "pause", source_id: "tv", session_id: "S1" }]);
+    expect(player.calls).toEqual([]);
+    await deliver([mounted("pause", { operation_id: server.operations[0].id, execute_at_ms: Date.now() + 500 })]);
+    expect(player.calls).toEqual(["own pause"]);
+    expect(results()).toEqual(["applied"]);
+    // Another device's command stays quiet.
+    await deliver([mounted("play", { operation_id: "theirs" })]);
+    expect(player.calls).toEqual(["own pause", "play"]);
+    expect(here).not.toHaveBeenCalled();
+  });
+
+  it("sends the next press after its own answer, while others still owe theirs", async () => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    fakePlayer();
+    await begin();
+    const order: string[] = [];
+    const operate = server.operate.bind(server);
+    const respond = server.respond.bind(server);
+    vi.spyOn(server, "operate").mockImplementation(request => { order.push(request.action); return operate(request); });
+    vi.spyOn(server, "respond").mockImplementation(response => { order.push(response.result); return respond(response); });
+    groupControls()!.press("S1", { action: "pause", here: vi.fn() });
+    groupControls()!.press("S1", { action: "play", here: vi.fn() });
+    expect(order).toEqual(["pause"]);
+    // No receipt: the phone hasn't answered.
+    await deliver([mounted("pause", { operation_id: server.operations[0].id })]);
+    expect(order).toEqual(["pause", "applied", "play"]);
+  });
+
+  it("doesn't run a command for a press it has already done by itself", async () => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    const player = fakePlayer();
+    await begin();
+    let id = "";
+    vi.spyOn(server, "operate").mockImplementation(request => { id = request.id; return new Promise(() => undefined); });
+    const here = vi.fn();
+    groupControls()!.press("S1", { action: "pause", here });
+    await pass(3_000);
+    expect(here).toHaveBeenCalledTimes(1);
+    await deliver([mounted("pause", { operation_id: id })]);
+    expect(player.calls).toEqual([]);
+    expect(results()).toEqual(["applied"]);
+  });
+
+  it("leaves the player to itself while the app is hidden", async () => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    fakePlayer();
+    await begin();
+    const held = groupControls()!;
+    devices.suspend();
+    expect(groupControls()).toBeNull();
+    expect(held.press("S1", { action: "pause", here: vi.fn() })).toBe(false);
+  });
+});
+
+describe("remote devices turned off by the server", () => {
+  const screen = (id: string, leader: boolean) => ({ id, name: id, platform: "roku", leader, group_id: "g", session_id: id === "tv" ? "S1" : "S2", content_id: "m1", position: 100, paused: false });
+  const off = () => new ApiError({ path: "/r", status: 403, code: "capability_disabled" });
+
+  it.each(["the control", "a sync"])("does the press here and lets go of the group when %s says so", async from => {
+    server.devices = [screen("tv", true), screen("phone", false)];
+    fakePlayer();
+    await begin();
+    const held = groupControls()!;
+    const here = vi.fn();
+    if (from === "the control") vi.spyOn(server, "operate").mockRejectedValue(off());
+    else {
+      vi.spyOn(server, "operate").mockReturnValue(new Promise(() => undefined));
+      vi.spyOn(server, "sync").mockRejectedValue(off());
+    }
+    held.press("S1", { action: "pause", here });
+    if (from === "a sync") server.change([]);
+    await pass(500);
+    expect(here).toHaveBeenCalledTimes(1);
+    expect(groupControls()).toBeNull();
+    expect(held.grouped("S1")).toBe(false);
   });
 });
