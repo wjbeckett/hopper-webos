@@ -17,7 +17,7 @@ import {
 import type { Session, TemporaryLane } from "../types";
 import { HandoffManager, type Identity } from "./handoff";
 import {
-  envelope, errorMessage, idleState, launchIntent, loadingState, serverIdOf, stateBody, tvHello,
+  canBeSameAccount, envelope, errorMessage, idleState, launchIntent, loadingState, serverIdOf, stateBody, tvHello,
   type ControlCommand, type Envelope, type LaunchIntent, type NowPlayingSummary, type RemoteSnapshot
 } from "./protocol";
 import { ControlReceiver, type ReceiverConfig } from "./receiver";
@@ -81,7 +81,7 @@ type Running = {
 
 let running: Running | null = null;
 /** The open player, the profile it plays as, and its borrowed sign-in's lane if it has one (#156). */
-let player: { contentId: string; adapter: RemotePlayer; at: number; profileId?: string; lane?: TemporaryLane } | null = null;
+let player: { contentId: string; adapter: RemotePlayer; at: number; profileId?: string; userId?: string; lane?: TemporaryLane } | null = null;
 let requests: PhoneRequest[] = [];
 const requestTimers = new Map<string, number>();
 const requestListeners = new Set<() => void>();
@@ -266,10 +266,10 @@ function applyLaunch(state: Running, id: string, intent: LaunchIntent, borrowed:
   });
 }
 
-/** The title on screen if it plays as another profile than `profileId` (the replace confirmation). */
-function nowPlayingOther(state: Running, profileId: string): NowPlayingSummary | null {
+/** The title on screen if it plays as another account or profile (the replace confirmation). */
+function nowPlayingOther(state: Running, profileId: string, userId?: string): NowPlayingSummary | null {
   const player = nowPlaying();
-  if (!player || player.profileId === profileId) return null;
+  if (!player || (player.profileId === profileId && canBeSameAccount(player.userId, userId))) return null;
   const snapshot = player.adapter.snapshot();
   const identity = player.lane ? state.handoff.identityFor(player.lane) : null;
   return {
@@ -295,7 +295,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
   if (!session || !remoteControlAvailable()) return () => undefined;
   const origin = serverRegistry.active()?.url ?? session.serverUrl;
   const serverName = serverRegistry.active()?.name || hostOf(origin);
-  const config: ReceiverConfig = { origin, serverName, profile: options.profile };
+  const config: ReceiverConfig = { origin, serverName, userId: session.userId, profile: options.profile };
   const state: Running = {
     options, config,
     receiver: null as unknown as ControlReceiver,
@@ -310,7 +310,7 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     launch: (id, request, borrowed) => applyLaunch(state, id, launchIntent(request.playback), borrowed),
     handoff: (id, offer, phone) => state.handoff.offer(id, offer, phone),
     handoffCancel: (id, requestId) => state.handoff.cancel(id, requestId),
-    playingOther: profileId => nowPlayingOther(state, profileId),
+    playingOther: (profileId, userId) => nowPlayingOther(state, profileId, userId),
     control: (id, command) => applyCommand(state, id, command),
     changed: () => { state.lastIdle = ""; updateTicking(state); publishState(state); },
     allowed: isPhoneAllowed,
@@ -408,7 +408,7 @@ export function stopRemoteControl() {
  */
 export function registerRemotePlayer(contentId: string, adapter: RemotePlayer, session?: Session): () => void {
   const lane = session?.temporary;
-  const entry = { contentId, adapter, at: Date.now(), profileId: session?.profileId, lane };
+  const entry = { contentId, adapter, at: Date.now(), profileId: session?.profileId, userId: session?.userId, lane };
   const handoff = running?.handoff;
   if (lane && handoff) handoff.playerOpened(lane);
   player = entry;

@@ -6,7 +6,7 @@
  * hello watchdog (services/pairing/control.js); the hub (hub.ts) carries out what this decides.
  */
 import {
-  decode, errorMessage, handoffCancel, handoffReady, PROTOCOL_VERSION, replaceConfirmationRequired, serverMatches,
+  decode, errorMessage, handoffCancel, handoffReady, offersOwnProfile, PROTOCOL_VERSION, replaceConfirmationRequired, serverMatches,
   type ControlCommand, type Envelope, type HandoffOffer, type LaunchRequest, type NowPlayingSummary
 } from "./protocol";
 
@@ -27,6 +27,8 @@ export type ReceiverConfig = {
   serverIdentity?: string;
   /** A display name for the server, used in messages. */
   serverName: string;
+  /** The server's user ID for the account signed in on the TV. */
+  userId?: string;
   /** The profile open on the TV; null on the profile picker. */
   profile: { id: string; name: string } | null;
 };
@@ -67,7 +69,7 @@ export type ReceiverIo = {
   /** The phone cancelled an offer, or (no requestId) its connection closed. */
   handoffCancel(id: string, requestId?: string): void;
   /** The title on screen when it plays under a profile other than this one, else null. */
-  playingOther(profileId: string): NowPlayingSummary | null;
+  playingOther(profileId: string, userId?: string): NowPlayingSummary | null;
   /** A control command from an authorized phone. */
   control(id: string, command: ControlCommand): void;
   /** Who is connected changed (the `playing` TXT, state ticks). */
@@ -318,9 +320,10 @@ export class ControlReceiver {
   }
 
   /**
-   * Section 8.1: a phone on the profile open on the TV needs no handoff; the TV answers
+   * Section 8.1: a phone on the account and profile open on the TV needs no handoff; the TV answers
    * handoff_ready at once with `reused: true` and makes no server request, as Android TV and Roku
-   * do. Another profile goes to the hub for the device-login handoff (#156).
+   * do. Another profile, or another account's profile with the same ID, goes to the hub for the
+   * device-login handoff (#156).
    */
   private offer(controller: Controller, offer: HandoffOffer) {
     const { requestId } = offer;
@@ -337,14 +340,16 @@ export class ControlReceiver {
     // the phone resends with `replaceConfirmed` for that title. Phones that can't ask keep
     // newest-launch-wins.
     if (controller.features.includes("replace_confirmation")) {
-      const nowPlaying = this.io.playingOther(offer.profileId);
+      const nowPlaying = this.io.playingOther(offer.profileId, offer.userId);
       const confirmed = offer.replaceConfirmed === true && (offer.replacingContentId || "") === (nowPlaying?.contentId || "");
       if (nowPlaying && !confirmed) {
         this.io.send(controller.id, replaceConfirmationRequired(requestId, nowPlaying));
         return;
       }
     }
-    if (offer.profileId !== profile.id) {
+    if (!offersOwnProfile({ profileId: profile.id, userId: this.config.userId }, offer)) {
+      // Readiness for the TV's account mustn't pass to another one with the same profile ID.
+      if (offer.profileId === profile.id) this.ready.delete(controller.id);
       this.io.handoff(controller.id, offer, { deviceId: controller.deviceId, deviceName: controller.deviceName, features: controller.features });
       return;
     }

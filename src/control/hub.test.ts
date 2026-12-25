@@ -117,3 +117,20 @@ describe("a film that has ended with its page still up (#497)", () => {
     expect(asked()).toBe(0);
   });
 });
+
+describe("another account with the same profile ID (silo-android#1577)", () => {
+  const offerAs = (userId?: string) => receive({ type: "handoff_offer", v: 2, handoffOffer: { requestId: "r2", serverId: serverIdOf(session.serverUrl), serverURL: session.serverUrl, profileId: "p", userId } });
+  const cancels = () => sent().filter(message => message.type === "handoff_cancel") as unknown as Array<{ handoffCancel: { reason: string } }>;
+
+  it("is asked before replacing the title on screen", () => {
+    offerAs("someone-else");
+    expect(cancels()).toMatchObject([{ handoffCancel: { reason: "replace_confirmation_required" } }]);
+  });
+
+  it("is not asked for the TV's own account, or when the phone doesn't say", () => {
+    offerAs("u");
+    offerAs();
+    expect(cancels()).toEqual([]);
+    expect(sent().filter(message => message.type === "handoff_ready")).toHaveLength(2);
+  });
+});

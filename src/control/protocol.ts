@@ -27,7 +27,26 @@ export type PhoneHello = {
 export type HandoffOffer = {
   requestId: string; serverId: string; serverURL: string; profileId: string; profileName?: string;
   serverIdentity?: string; resumeToken?: string; replaceConfirmed?: boolean; replacingContentId?: string;
+  /** The server's user ID for the phone's account (silo-android#1577). Older phones and iOS omit it. */
+  userId?: string;
 };
+/** The profile every account from before profiles has, so the one ID two accounts can share. */
+const LEGACY_PROFILE_ID = "default";
+
+/** Whether two user IDs can be one account. A side that doesn't say counts as the same. */
+export const canBeSameAccount = (userId?: string, otherUserId?: string) =>
+  !userId || !otherUserId || String(userId) === String(otherUserId);
+
+/**
+ * Whether an offer is for the account and profile open on the TV, so it plays without a handoff
+ * (Android TV's RemotePlaybackOwnIdentityPolicy). Without both user IDs, the profile ID is enough
+ * only when it isn't "default".
+ */
+export function offersOwnProfile(own: { profileId: string; userId?: string }, offer: HandoffOffer) {
+  if (own.profileId !== offer.profileId) return false;
+  if (own.userId && offer.userId) return String(own.userId) === offer.userId;
+  return own.profileId !== LEGACY_PROFILE_ID;
+}
 export type HandoffCancel = { requestId: string; reason: string; message?: string };
 /** What a phone needs to ask "Replace what Alex is watching?" (`replace_confirmation_required`). */
 export type NowPlayingSummary = { contentId?: string; title: string; subtitle?: string; profileName?: string; controllerName?: string };
@@ -77,7 +96,7 @@ function validHello(value: unknown): value is PhoneHello {
 function validOffer(value: unknown): value is HandoffOffer {
   if (!isObject(value)) return false;
   if (!["requestId", "serverId", "serverURL", "profileId"].every(key => isString(value[key]))) return false;
-  if (!["serverName", "profileName", "title", "serverIdentity", "resumeToken", "replacingContentId"].every(key => optString(value[key]))) return false;
+  if (!["serverName", "profileName", "title", "serverIdentity", "resumeToken", "replacingContentId", "userId"].every(key => optString(value[key]))) return false;
   return optBool(value.replaceConfirmed);
 }
 
