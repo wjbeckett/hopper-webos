@@ -8,13 +8,13 @@ import { registerRemotePlayer } from "../control/hub";
 import { PlayerScreen } from "./PlayerScreen";
 
 /** Each replan waits here until the test answers it. */
-type Replan = { operation: string; position: number; answer: (planId: string) => void; fail: () => void };
+type Replan = { operation: string; position: number; planId: string; quality: string; audio?: string; subtitle?: string; cap?: number | null; answer: (planId: string) => void; fail: () => void };
 const server = vi.hoisted(() => ({ starts: [] as number[], replans: [] as unknown[], stops: [] as string[] }));
 const replans = () => server.replans as Replan[];
 
 function plan(id: string, sessionId: string, position: number) {
   const offset = Math.max(0, position - 2);
-  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: sessionId, delivery: "remux", stream: { url: `/s/${id}.mp4`, protocol: "http" }, timeline: { source_start_seconds: position, player_start_seconds: position - offset, timeline_offset_seconds: offset, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: offset, seek_window_end_seconds: null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [{ label: "720p", bitrate_kbps: 3000 }] };
+  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: sessionId, delivery: "remux", stream: { url: `/s/${id}.mp4`, protocol: "http" }, timeline: { source_start_seconds: position, player_start_seconds: position - offset, timeline_offset_seconds: offset, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: offset, seek_window_end_seconds: null }, selected_tracks: {} as object, subtitle: { mode: "off", inventory: [0, 1].map(index => ({ track_id: `sub${index}`, combined_index: index, language: "en", codec: "srt", source: "external" })) }, available_qualities: [{ label: "720p", bitrate_kbps: 3000 }] };
 }
 
 vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
@@ -37,11 +37,16 @@ vi.mock("../api/playback", async original => ({
     const count = server.starts.push(position);
     return Promise.resolve({ plan: plan(`start${count}`, `S${count}`, position), playbackAttemptId: `a${count}`, planAttemptId: "pa", capKbps: null, quality: "auto" });
   }),
-  replanPlaybackV3: vi.fn((_session: unknown, state: { plan: { session_id: string } }, operation: string, position: number) => new Promise((resolve, reject) => {
+  replanPlaybackV3: vi.fn((_session: unknown, state: { plan: { plan_id: string; session_id: string } }, operation: string, position: number, quality: string, selected: { audio?: { id: string }; subtitle?: { id: string } }, _buffering?: unknown, _failure?: unknown, cap?: number | null) => new Promise((resolve, reject) => {
     server.replans.push({
       operation,
       position,
-      answer: (planId: string) => resolve({ plan: plan(planId, state.plan.session_id, position), playbackAttemptId: "a1", planAttemptId: `pa${planId}`, attemptedKeys: [], capKbps: null }),
+      planId: state.plan.plan_id,
+      quality,
+      audio: selected.audio?.id,
+      subtitle: selected.subtitle?.id,
+      cap,
+      answer: (planId: string) => resolve({ plan: { ...plan(planId, state.plan.session_id, position), selected_tracks: selected }, playbackAttemptId: "a1", planAttemptId: `pa${planId}`, attemptedKeys: [], capKbps: null }),
       fail: () => reject(new Error("refused"))
     });
   })),
@@ -51,7 +56,7 @@ vi.mock("../api/playback", async original => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const session = { serverUrl: "http://silo.test", accessToken: "t", userId: "u", profileId: "p", username: "u" } as unknown as Session;
-const watch = { content_id: "m1", title: "A Film", versions: [{ file_id: 1, duration: 6000, resolution: "1080p", codec_video: "h264", codec_audio: "aac", audio_tracks: [], subtitle_tracks: [], chapters: [] }] };
+const watch = { content_id: "m1", title: "A Film", versions: [{ file_id: 1, duration: 6000, resolution: "1080p", codec_video: "h264", codec_audio: "aac", audio_tracks: [{ index: 0, language: "eng", codec: "aac" }, { index: 1, language: "fre", codec: "aac" }], subtitle_tracks: [], chapters: [] }] };
 
 let root: Root;
 let host: HTMLElement;
@@ -150,4 +155,109 @@ describe("a seek made while the stream is being replaced", () => {
     await settle();
     expect(replans()[1]).toMatchObject({ operation: "failure_recovery", position: 3000 });
   }, 15_000);
+});
+
+describe("a second pick made while the first is on its way (#567)", () => {
+  const sent = () => replans().map(({ operation, planId, quality, audio, subtitle }) => ({ operation, planId, quality, audio, subtitle }));
+  const fail = async (index: number) => { await act(async () => replans()[index].fail()); await settle(); };
+
+  it("waits for the first, then asks to replace its stream; the last pick wins", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "set_quality", value: "480p" });
+    await command({ name: "set_quality", value: "auto" });
+    expect(replans()).toHaveLength(1);
+    await answer(0, "first");
+    expect(sent()[1]).toMatchObject({ operation: "quality_change", planId: "first", quality: "auto" });
+    await answer(1, "second");
+    expect(replans()).toHaveLength(2);
+    expect(video().getAttribute("src")).toContain("/s/second.mp4");
+    expect(host.textContent).not.toContain("Couldn't change playback");
+  });
+
+  it("is still made when the first fails", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "set_quality", value: "480p" });
+    await fail(0);
+    expect(sent()[1]).toMatchObject({ planId: "start1", quality: "480p" });
+  });
+
+  it("keeps a quality, an audio track and a subtitle picked one after the other", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "select_audio_track", trackId: 1 });
+    await command({ name: "select_subtitle_track", trackId: 1 });
+    await answer(0, "first");
+    expect(sent()[1]).toEqual({ operation: "track_change", planId: "first", quality: "720p", audio: "file:1:audio:1", subtitle: "sub1" });
+    await answer(1, "second");
+    expect(replans()).toHaveLength(2);
+  });
+
+  it("sends a quality picked during a track change with that track", async () => {
+    await open();
+    await command({ name: "select_subtitle_track", trackId: 0 });
+    await command({ name: "set_quality", value: "720p" });
+    await answer(0, "first");
+    expect(sent()[1]).toEqual({ operation: "quality_change", planId: "first", quality: "720p", audio: undefined, subtitle: "sub0" });
+  });
+
+  it("turns subtitles off again when that is the later pick", async () => {
+    await open();
+    await command({ name: "select_subtitle_track", trackId: 0 });
+    await command({ name: "select_subtitle_track" });
+    await answer(0, "first");
+    expect(sent()[1]).toMatchObject({ planId: "first", subtitle: undefined });
+  });
+
+  it("asks for no new stream when the later pick is what the first one brought", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "set_quality", value: "720p" });
+    await answer(0, "first");
+    expect(replans()).toHaveLength(1);
+    expect(host.querySelector(".player-shell")).not.toBeNull();
+  });
+
+  it("can go back to the audio track still playing, from the menu", async () => {
+    await open();
+    await command({ name: "select_audio_track", trackId: 1 });
+    await act(async () => host.querySelector<HTMLElement>('[aria-label^="Audio"]')!.click());
+    await act(async () => host.querySelector<HTMLElement>("[data-audio-current]")!.click());
+    await answer(0, "first");
+    expect(sent()[1]).toMatchObject({ planId: "first", audio: "file:1:audio:0" });
+  });
+
+  it("waits for a buffering change too, and no buffering change is sent beside a pick", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    let applied: boolean | undefined;
+    await act(async () => { applied = await buffering.send!({ qualityPreference: "480p" }); });
+    expect(applied).toBe(false);
+    expect(replans()).toHaveLength(1);
+  });
+
+  it("waits for a skip that needs a new stream", async () => {
+    await open();
+    await act(async () => { video().dispatchEvent(new Event("playing")); });
+    await command({ name: "seek", seconds: 3000 });
+    await command({ name: "set_quality", value: "720p" });
+    expect(replans()).toHaveLength(1);
+    await answer(0, "skipped");
+    expect(sent()[1]).toMatchObject({ operation: "quality_change", planId: "skipped", quality: "720p" });
+    expect(replans()[1].position).toBe(3000);
+  });
+
+  it("is applied to the new session when the player starts again meanwhile", async () => {
+    await open();
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "set_quality", value: "480p" });
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await fail(1);
+    expect(server.starts).toHaveLength(2);
+    // The first pick's answer is for the closed session.
+    await answer(0, "stale");
+    expect(sent()[2]).toMatchObject({ planId: "start2", quality: "480p" });
+  });
 });
