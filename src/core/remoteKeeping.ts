@@ -19,6 +19,7 @@ import type { Roster } from "./remoteRoster";
 
 /** How often a screen in a group is looked at (Android's `LOOK_MS`). */
 export const KEEP_LOOK_MS = 100;
+const ALONE_LOOK_MS = 250;
 /** Spare time on top of the expected start of a screen that joins. */
 const START_MARGIN_SECONDS = 1.5;
 const START_SEEK_MARGIN_SECONDS = 1;
@@ -101,7 +102,8 @@ export function createKeeper(deps: KeeperDeps) {
   let meantUntilMs = 0;
   /** Where this TV is being sent, while the clock says nothing. */
   let target: number | null = null;
-  let lastKnown: number | null = null;
+  let lastKnown: { sessionId: string; position: number } | null = null;
+  let aloneAt = Number.NEGATIVE_INFINITY;
   let telling = 0;
   let askedAt = Number.NEGATIVE_INFINITY;
   let title: string | null = null;
@@ -156,9 +158,11 @@ export function createKeeper(deps: KeeperDeps) {
     const now = deps.now();
     const at = here(port);
     const loads = !state.ready || at === null;
-    const position = at ?? target ?? port.position() ?? lastKnown;
+    if (at !== null) target = null;
+    // Between two streams it is still where it was, in this session only.
+    const position = at ?? target ?? port.position() ?? (lastKnown?.sessionId === state.sessionId ? lastKnown.position : null);
     if (position === null) return null;
-    lastKnown = position;
+    lastKnown = { sessionId: state.sessionId, position };
     return { report: { position, uptimeMs: now, serverMs: deps.serverMs(now), playing: !state.paused }, loads };
   }
 
@@ -396,6 +400,8 @@ export function createKeeper(deps: KeeperDeps) {
 
   /** `catchUpOnly` leaves Play and Pause alone: only a new snapshot says something new about them. */
   function realign(catchUpOnly = false) {
+    // A screen that is still coming in is the join's to move.
+    if (joining) return;
     const pair = followed();
     const port = remotePlayerPort();
     const state = port?.state();
@@ -452,13 +458,22 @@ export function createKeeper(deps: KeeperDeps) {
 
   /** `idle`: no command waits or runs. The next snapshot can be a long poll away. */
   function look(idle: boolean) {
+    // Out of a group there is only a report to owe, and only to a screen that might join.
+    if (!joining && !waiting && !job && !watched && !self()?.group_id) {
+      pausedHere = false;
+      const now = deps.now();
+      if (now - aloneAt < ALONE_LOOK_MS || (deps.roster()?.snapshot.devices.length ?? 0) < 2) return;
+      aloneAt = now;
+      owesReport();
+      return;
+    }
     attach();
     const port = remotePlayerPort();
     const state = port?.state();
     if (state && !state.paused) pausedHere = false;
     if (state && !waiting) title = state.contentId;
     settle();
-    if (idle && !joining) realign(true);
+    if (idle) realign(true);
     owesReport();
     const now = deps.now();
     if (tracked && !tracked.paused && !line.steady && line.doubtMs < CORRECTION_MS && telling === 0 && now - askedAt >= ASK_MS) {
@@ -543,7 +558,7 @@ export function createKeeper(deps: KeeperDeps) {
    * A shared seek for a follower that plays: it stands a little past the target until its leader
    * arrives there. Null when this TV just seeks: it leads, is paused, or has no room left.
    */
-  function park(to: number): Promise<SeekResult> | null {
+  function park(to: number, byViewer = false): Promise<SeekResult> | null {
     const port = remotePlayerPort();
     const state = port?.state();
     if (!port || !state || !followed() || state.paused || state.duration > 0 && to + PARK_SECONDS + timings.seek >= state.duration) return null;
@@ -553,7 +568,7 @@ export function createKeeper(deps: KeeperDeps) {
     if (!playing) hold(port);
     else port.correcting();
     const aimed = to + PARK_SECONDS + (playing ? short : 0);
-    const sought = port.seek(aimed, false, true);
+    const sought = port.seek(aimed, byViewer, true);
     const began = deps.now();
     // It can still be shown where it was before, however steady that is.
     const lead = () => {
@@ -636,7 +651,7 @@ export function createKeeper(deps: KeeperDeps) {
   function log(event: string, port: RemotePlayerPort, leader: LeaderSample | null, step: CorrectionStep | null = null, always = false) {
     const now = deps.now();
     if (!always && event === logged && now - loggedAt < LOG_MS) return;
-    const at = here(port);
+    const at = here(port) ?? port.position();
     if (at === null) return;
     logged = event;
     loggedAt = now;

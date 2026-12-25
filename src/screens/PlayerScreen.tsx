@@ -895,7 +895,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     },
     seek: (seconds, onFailed, byViewer, correction) => {
       // The viewer's own, back from their group: a scan they have started since is left to them.
-      if (byViewer) { seekToPosition(seconds, onFailed); return true; }
+      if (byViewer) {
+        seekToPosition(seconds, onFailed);
+        if (correction) seekStep.current = null;
+        return true;
+      }
       portSeek.current = true;
       try {
         // Keeping in step is nobody's seek: it leaves a scan the viewer is making alone.

@@ -576,7 +576,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     };
     if (cmd.action === "seek") {
       if (!(cmd.position >= 0)) return failed;
-      const landed = (shared && !own ? keeper.park(cmd.position) : null) ?? port.seek(cmd.position, own);
+      const landed = (shared ? keeper.park(cmd.position, own) : null) ?? port.seek(cmd.position, own);
       controls.carriedOut(cmd.operation_id);
       const response = await commit(cmd, landed.then(result => result.kind === "failed" ? failed : applied), SEEK_REFUSAL_MS, applied);
       if (!shared || response.result !== "applied") return response;
@@ -609,6 +609,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   /** `direct_start`: an add may come without an offer, as to Android TV. */
   const identity = (name: string) => ({ name, platform: "roku" as const, features: [REMOTE_DIRECT_START] });
   let screenName = "";
+  let pingedAt = Number.NEGATIVE_INFINITY;
 
   /** A sync that doesn't wait, beside the long poll, for a report or a look at the leader. */
   async function ping(): Promise<boolean> {
@@ -620,7 +621,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     try {
       const snapshot = await timed(REQUEST_TIMEOUT_MS, new AbortController(), signal => deps.sync({ ...request, revision: roster?.snapshot.revision ?? 0, wait_ms: 0 }, signal));
       if (mine !== run) return false;
-      clock.record(sent, snapshot.server_ms, deps.now());
+      pingedAt = deps.now();
+      clock.record(sent, snapshot.server_ms, pingedAt);
       receive(snapshot, "reply");
       return true;
     } catch (cause) {
@@ -690,7 +692,9 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       const order = receive(snapshot, "sync");
       // A renewed id reset the clock, and this answer is still good for it.
       if (order === "renewed" && prompt) clock.record(sent, snapshot.server_ms, received);
-      const step = order === "accepted" ? pollSucceeded(state, snapshot, revision, received - sent) : pollFailed(state);
+      // A report's answer can overtake the long poll's: that one is old, not a failure.
+      const fine = order === "accepted" || order === "stale" && pingedAt >= sent;
+      const step = fine ? pollSucceeded(state, snapshot, revision, received - sent) : pollFailed(state);
       state = step.state;
       if (dirty) await sleep(MIN_GAP_MS);
       else await until(() => dirty, step.delayMs);

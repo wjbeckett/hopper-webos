@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteCommand, RemoteOperationRequest, RemoteResponseRequest, RemoteSnapshot, RemoteSyncRequest } from "../api/remotePlayback";
 import { ApiError } from "../api/errors";
-import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
+import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, JOINING_STATUS, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
 import { currentAppNotice } from "./appNotice";
 import { groupControls } from "./remoteGroupControl";
 import { registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
@@ -286,6 +286,32 @@ describe("a start", () => {
     await deliver([startCommand({ operation_action: "add" })]);
     expect(results()).toEqual(["declined"]);
     expect(opened).toEqual([]);
+  });
+
+  it("comes in beside a group for an add, and only then answers started", async () => {
+    const phone = { id: "phone", name: "Phone", platform: "android", leader: false, session_id: "S9", content_id: "m1", file_id: "7", position: 600, paused: false };
+    const began = Date.now();
+    const snapshot = server.snapshot;
+    // The phone plays on, and every snapshot says where it has got to.
+    server.snapshot = () => ({ ...snapshot(), devices: [{ ...phone, position: 600 + (Date.now() - began) / 1000 }] });
+    await begin();
+    await deliver([startCommand({ operation_action: "add" })]);
+    // Opened ahead of the others and paused: four seconds to start, one and a half to spare.
+    expect(opened[0]).toMatchObject({ paused: true, joining: true });
+    expect(opened[0].position).toBeGreaterThan(605);
+    expect(currentRemoteStatus()).toBe(JOINING_STATUS);
+    const player = fakePlayer({ paused: true });
+    player.at = opened[0].position;
+    opened[0].outcome({ kind: "started", sessionId: "S1", attemptId: ATTEMPT, position: player.at, paused: true });
+    await pass(2_000);
+    expect(results()).toEqual([]);
+    expect(player.calls).not.toContain("play");
+    await pass(15_000);
+    expect(player.calls).toContain("play");
+    player.at += 1;
+    await pass(5_000);
+    expect(results()).toEqual(["started"]);
+    expect(currentRemoteStatus()).toBeNull();
   });
 
   it("opens the player and answers started once, with the first frame's position", async () => {
