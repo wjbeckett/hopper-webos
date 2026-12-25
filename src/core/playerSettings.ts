@@ -130,6 +130,14 @@ export function endedOnNextUp(cardOpen: boolean, videoEnded: boolean) {
 }
 
 /**
+ * Phone remote commands that would move or restart a title that has ended under the Up Next card (#561):
+ * the card would go on reading as ended, and leaving would save the new position.
+ */
+export function refusedOnEndedCard(command: string, ended: boolean) {
+  return ended && ["seek", "select_audio_track", "select_subtitle_track", "set_quality"].includes(command);
+}
+
+/**
  * Back on the Up Next card (#428): while the title still plays it closes the card and playback carries on,
  * as on Apple TV; once it has ended it leaves the player. The same with no countdown, in a shuffle and
  * with no next title.
