@@ -513,6 +513,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const gapAction = heroGap ? gapHeroAction(heroGap, seasonRequest) : null;
   // Sending, and once requested while focus is on it, the button stays a stop, so focus isn't thrown off it.
   const gapActionOff = !gapAction || !gapAction.enabled && !(gapAction.keepsFocus === "always" || gapAction.keepsFocus === "focused" && activeButton === "play");
+  // A question whose card or offer has gone is dropped, or it would open by itself on the next one.
+  const requestAskable = Boolean(heroGap) && asksFirst(requestAction(seasonRequest));
+  useEffect(() => {
+    if (confirmingRequest && !requestAskable) closeRequestQuestion();
+  }, [confirmingRequest, requestAskable]);
   const synopsis = gapHero ? gapHero.preview : focusedEpisode
     ? hidesEpisodeOverview(focusedEpisode, spoilerPreferences) ? "" : [focusedEpisode.Name, focusedEpisode.Overview ?? ""].filter(Boolean).join(" · ")
     : show.Overview ?? "";
