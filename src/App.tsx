@@ -49,7 +49,7 @@ import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
-import { startRemoteDevices, type RemoteDevicesHost } from "./core/remoteDevices";
+import { freeForRemoteStart, startRemoteDevices, type RemoteDevicesHost } from "./core/remoteDevices";
 import type { RemoteStartRequest } from "./core/remotePlayerPort";
 import type { LaunchIntent } from "./control/protocol";
 import { showRemoteNotice } from "./components/remoteNotice";
@@ -430,10 +430,13 @@ export default function App() {
   /** The start whose title is being read, before its player opens. */
   const remoteOpening = useRef<RemoteStartRequest | null>(null);
   const wakeScreensaver = useRef<() => void>(() => undefined);
-  const freeForRemote = () => Boolean(remoteProfileRef.current) && document.visibilityState === "visible" &&
-    routeRef.current.name !== "player" && routeRef.current.name !== "watch-party" && !currentParty() &&
-    !(routeRef.current.name === "main" && sectionRef.current === "profiles") &&
-    !document.querySelector('.player-shell, [data-modal="true"]');
+  const restoredRef = useRef(navigationRestored);
+  restoredRef.current = navigationRestored;
+  const freeForRemote = () => freeForRemoteStart({
+    profileOpen: Boolean(remoteProfileRef.current), restored: restoredRef.current, visible: document.visibilityState === "visible",
+    route: routeRef.current.name, section: sectionRef.current, inParty: Boolean(currentParty()),
+    covered: Boolean(document.querySelector('.player-shell, [data-modal="true"]'))
+  });
   const remoteHost = useRef<RemoteDevicesHost>(undefined!);
   remoteHost.current = {
     canOpen: freeForRemote,

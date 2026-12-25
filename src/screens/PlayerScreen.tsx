@@ -804,6 +804,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * it could not be sent again: the server takes its attempt id once.
    */
   const lateSubtitle = useRef<number>(undefined);
+  /** Subtitles the viewer (or their phone) has chosen in this player. */
+  const subtitlePicks = useRef(0);
   /** hls.js is loading a stream and hasn't been told to play it. */
   const hlsLoading = useRef(false);
   /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
@@ -879,7 +881,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     remotePort.failed(code);
   }, [session, sourcePosition]);
 
-  const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS) => {
+  const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS, unasked = false) => {
     // A seek, quality pick or restart answered after the film ended (#446): stop it, don't play it.
     if (filmEndingRef.current.hasEnded()) { void stopPlayback(session, next.plan.session_id).catch(() => undefined); return; }
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
@@ -900,7 +902,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       pausedBeforeStart.current = true;
       if (!remotePort.holding()) setPlaying(false);
     }
-    remotePort.installed(pausedBeforeStart.current);
+    remotePort.installed(pausedBeforeStart.current, unasked);
     hlsLoading.current = false;
     tvHlsPlayer.current = false;
     seekStep.current = null;
@@ -974,7 +976,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Another device's pause or hold (#526) leaves them as they are.
       if (pausedBeforeStart.current) {
         pausedBeforeStart.current = false;
-        if (!remotePort.parks()) setHud(true);
+        if (!remotePort.parks() && !unasked) setHud(true);
         return;
       }
       void video.play().catch(reason => {
@@ -1839,7 +1841,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Installs the replacement, started where the viewer has gone since it was asked for. A plan that
    * can't start there is installed as it came and then seeks there, as any seek does.
    */
-  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState) => {
+  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false) => {
     const seeks = replacementSeeks.current;
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
@@ -1848,7 +1850,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // and a failure of the new stream counts as a new one.
     if (restartId.current && restartId.current === recovery.current?.id && recovery.current.order < replacement.order) restartId.current = 0;
     if (target != null) clearPendingSeek();
-    installPlan(state);
+    installPlan(state, undefined, unasked);
     if (seekAfter != null) seekToPosition(seekAfter, heldSeekFailed.current);
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
@@ -2250,15 +2252,30 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const pick = operation === "quality_change";
     if (pick) bufferQuality.controller.onQualityPickSent();
     const replacement = beginReplacement();
+    const picksBefore = subtitlePicks.current;
     changes.current.set(replacement, pick);
     // Not while a newer pick is on its way: the buffering controller is still waiting for that one.
     const pickRefused = () => { if (pick && !changeOnItsWay(replacement, true)) bufferQuality.controller.onQualityPickRefused(); };
     try {
-      const next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle }, null, undefined, capKbps);
+      let next = await replanPlaybackV3(session, active, operation, sourcePosition(), quality, { audio, subtitle }, null, undefined, capKbps);
       // Restarted or left meanwhile: this answer is for a stream that is gone.
       if (!stillReplaces(replacement)) {
         pickRefused();
         return false;
+      }
+      // Nobody asked for this one (`lateSubtitle`), so a change the viewer has made since wins. One still
+      // on its way replaces the stream itself: the subtitle is added after that, unless they chose one.
+      if (quiet && changeOnItsWay(replacement)) {
+        if (subtitlePicks.current === picksBefore) lateSubtitle.current = subtitle?.index;
+        return false;
+      }
+      // Another audio track switched in the TV's player meanwhile, with no new plan.
+      const audioNow = stateRef.current!.plan.selected_tracks.audio;
+      const switched = quiet && audioNow?.index !== active.plan.selected_tracks.audio?.index;
+      if (switched && isDirectPlay(next.plan)) {
+        const chosen = { ...next.plan, selected_tracks: { ...next.plan.selected_tracks, audio: audioNow } };
+        const track = playingAudioTracks.current[audioNow?.index ?? -1];
+        next = { ...next, plan: track ? withSwitchedAudio(chosen, track) : chosen };
       }
       qualityRef.current = quality;
       if (pick) qualityFromSettings.current = false;
@@ -2267,7 +2284,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (pick) bufferQuality.controller.onViewerQualityChange();
       // In a party the room's stall count and reload pacing start over with the new quality.
       if (pick) partyPlayback.binding.current?.onQualityChanged();
-      installReplacement(replacement, next);
+      installReplacement(replacement, next, quiet);
+      // A converted stream carries one audio track: ask for the one chosen since.
+      if (switched && !isDirectPlay(next.plan)) void replan("track_change", quality, audioNow, next.plan.selected_tracks.subtitle, undefined, true);
       if (quiet) return true;
       if (panel && hudTab !== "Audio") {
         // A subtitle row is found by its own track, not by the "current" marker: React may not have
@@ -2320,6 +2339,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   function selectSubtitle(track?: SubtitleInventory) {
     skipBackSubtitles.end();
     lateSubtitle.current = undefined;
+    subtitlePicks.current += 1;
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
     void replan("track_change", qualityRef.current, plan?.selected_tracks.audio, track ? { id: track.track_id, index: track.combined_index } : undefined);
   }
@@ -3755,7 +3775,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!active || awaitingStart.current) return;
     remotePort.presented(active.plan.session_id, active.playbackAttemptId);
     const index = lateSubtitle.current;
-    if (index === undefined) return;
+    if (index === undefined || changeOnItsWay()) return;
     lateSubtitle.current = undefined;
     const track = active.plan.subtitle.inventory.find(candidate => candidate.combined_index === index);
     if (track) void replan("track_change", qualityRef.current, active.plan.selected_tracks.audio, { id: track.track_id, index }, undefined, true);

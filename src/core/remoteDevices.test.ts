@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteCommand, RemoteResponseRequest, RemoteSnapshot, RemoteSyncRequest } from "../api/remotePlayback";
 import { ApiError } from "../api/errors";
-import { createRemoteDevices, FAILED_NOTICE, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
+import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
 import { currentAppNotice } from "./appNotice";
 import { registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
 import { currentRemoteStatus } from "./remoteStatus";
@@ -405,5 +405,84 @@ describe("a command for the player", () => {
     devices.resume();
     await pass();
     expect([server.syncs.length, results().length]).toEqual([count, 0]);
+  });
+});
+
+describe("review cases", () => {
+  it("takes no title before the page from the last launch is back", () => {
+    const app = { profileOpen: true, restored: true, visible: true, route: "main", section: "home", inParty: false, covered: false };
+    expect(freeForRemoteStart(app)).toBe(true);
+    expect([
+      { restored: false }, { profileOpen: false }, { visible: false }, { route: "player" }, { route: "watch-party" },
+      { section: "profiles" }, { inParty: true }, { covered: true }
+    ].map(change => freeForRemoteStart({ ...app, ...change }))).toEqual(Array(8).fill(false));
+  });
+
+  it("reports the state of the moment the position was read", async () => {
+    const player = fakePlayer();
+    await begin();
+    const count = server.syncs.length;
+    // Paused while the next report waits for the clock to change.
+    server.change([]);
+    await pass(20);
+    player.state.paused = true;
+    await pass(1_000);
+    expect(server.syncs.slice(count).map(sync => sync.paused)).not.toContain(false);
+  });
+
+  it("keeps a cached position's own time between two streams", async () => {
+    const player = fakePlayer();
+    await begin();
+    await pass(11_000);
+    const read = server.syncs[server.syncs.length - 1].sampled_at_ms!;
+    expect(read).toBeTypeOf("number");
+    player.state.ready = false;
+    await pass(25_000);
+    const last = server.syncs[server.syncs.length - 1];
+    expect(last).toMatchObject({ session_id: "S1", position: 100 });
+    expect(last.sampled_at_ms).toBeLessThanOrEqual(read + 1_000);
+  });
+
+  it.each(["yield", "stop"])("does not stop a player for a %s that ran out while the position was read", async action => {
+    const player = fakePlayer();
+    await begin();
+    await deliver([mounted(action, { expires_at_ms: Date.now() + 40 })], 2_000);
+    expect(player.calls).toEqual([]);
+    expect(results()).toEqual(["failed"]);
+  });
+
+  it.each([408, 429])("asks for the capabilities again after a %i", async status => {
+    let asked = 0;
+    devices = createRemoteDevices({
+      capabilities: () => asked++ ? Promise.resolve(support) : Promise.reject(new ApiError({ path: "/c", status })),
+      sync: (request, signal) => server.sync(request, signal),
+      respond: response => server.respond(response),
+      name: () => Promise.resolve(name),
+      host,
+      now: () => Date.now()
+    });
+    devices.resume();
+    await pass(3_000);
+    expect(asked).toBe(2);
+    expect(server.syncs.length).toBeGreaterThan(0);
+  });
+
+  it.each([["pause", "applied"], ["yield", "ended"]])("keeps what a %s already did when the app hides", async (action, result) => {
+    const player = fakePlayer();
+    await begin();
+    let stopped: (ok: boolean) => void = () => undefined;
+    if (action === "yield") player.port.stop = () => { player.calls.push("stop"); return new Promise(resolve => { stopped = resolve; }); };
+    const sent = mounted(action);
+    // A pause acts at once and then reads where it stopped; a yield reads first and then stops.
+    player.state.paused = false;
+    player.port.pause = () => { player.calls.push("pause"); return true; };
+    await deliver([sent], action === "pause" ? 20 : 500);
+    devices.suspend();
+    stopped(true);
+    await pass();
+    devices.resume();
+    await pass(3_000);
+    expect(results()).toEqual([result]);
+    expect(player.calls.filter(call => call === (action === "pause" ? "pause" : "stop"))).toHaveLength(1);
   });
 });

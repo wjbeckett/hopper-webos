@@ -224,13 +224,16 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     paused: () => quiet.drop("play"),
     /** What caused this media event: the port ("remote" or "hold"), or null for anything else. */
     quiet: (event: "play" | "pause") => quiet.take(event),
-    /** A new stream replaces the one on screen; `parked`: it is to wait on its first frame. */
-    installed(parked: boolean) {
+    /**
+     * A new stream replaces the one on screen; `parked`: it is to wait on its first frame. `unasked`:
+     * nobody at this TV asked for it, so its play leaves the controls alone.
+     */
+    installed(parked: boolean, unasked = false) {
       ready = false;
       lastRead = undefined;
       quiet.clear();
       // A seek of the port's that needed a new stream plays it by itself: that is ours too.
-      if (seeking && !parked) quiet.expect("play", "remote");
+      if ((seeking || unasked) && !parked) quiet.expect("play", "remote");
     },
     /** The stream has a frame: playing, or stopped on it. */
     presented(sessionId: string, attemptId: string) {

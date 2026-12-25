@@ -303,6 +303,64 @@ describe("the server's attempt id is used once (#526)", () => {
     }
   });
 
+  describe("Auto's subtitle, added after the first frame", () => {
+    const subtitle = { track_id: "file:1:subtitle:0", combined_index: 0, codec: "srt", language: "en" };
+    const audio = [{ codec: "aac", language: "en", default: true }, { codec: "aac", language: "fr" }];
+    const plain = { ...watch };
+    afterEach(() => { Object.assign(watch, plain); delete (HTMLMediaElement.prototype as { audioTracks?: unknown }).audioTracks; });
+
+    async function pending(delivery = "remux") {
+      Object.assign(watch, { effective_subtitle_language: "en", effective_subtitle_mode: "always", versions: [{ ...file(1), audio_tracks: audio, subtitle_tracks: [{ index: 0, codec: "srt", language: "en" }] }] });
+      setup = { inventory: [subtitle], delivery };
+      await open({});
+      await vi.waitFor(() => expect(server.starts).toHaveLength(1), { timeout: 3000 });
+      await settle();
+      await load();
+      expect(server.replans).toHaveLength(1);
+    }
+
+    /** The viewer picks the second track in the player's Audio menu. */
+    async function pickFrench() {
+      await run(() => host!.querySelector<HTMLButtonElement>('.player-chrome button[aria-label^="Audio"]')!.click());
+      await run(() => Array.from(host!.querySelectorAll<HTMLButtonElement>("button.option-row"))[1].click());
+    }
+
+    it("leaves hidden controls hidden", async () => {
+      await pending();
+      await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(controls()).toBe(false);
+      await run(() => server.replans[0].answer());
+      await load();
+      expect(media.paused).toBe(false);
+      expect(controls()).toBe(false);
+    });
+
+    it("keeps an audio track switched in the TV's player meanwhile", async () => {
+      const tracks = [{ enabled: true }, { enabled: false }];
+      Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", { configurable: true, get: () => tracks });
+      await pending("original_http");
+      await pickFrench();
+      expect(tracks.map(track => track.enabled)).toEqual([false, true]);
+      expect(server.replans).toHaveLength(1);
+      await run(() => server.replans[0].answer());
+      await load();
+      expect(tracks.map(track => track.enabled)).toEqual([false, true]);
+      expect(port().state().audioIndex).toBe(1);
+    });
+
+    it("gives way to a change still on its way", async () => {
+      await pending();
+      await pickFrench();
+      expect(server.replans).toHaveLength(2);
+      // Its answer is dropped, so the viewer's own still finds the stream it was asked for.
+      await run(() => server.replans[0].answer());
+      await run(() => server.replans[1].answer());
+      await load();
+      expect(server.replans).toHaveLength(3);
+      expect(server.replans[2].tracks).toMatchObject({ subtitle: { index: 0 } });
+    });
+  });
+
   it("starts Try Again as a new attempt", async () => {
     setup = { startError: new PlaybackRefused("No.", "file_missing") };
     await open({});

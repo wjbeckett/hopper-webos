@@ -11,7 +11,7 @@ import {
   getRemoteSupport, remoteDisabled, respondRemotePlayback, syncRemotePlayback,
   type RemoteCommand, type RemoteResponseRequest, type RemoteSnapshot, type RemoteSupport, type RemoteSyncRequest
 } from "../api/remotePlayback";
-import { ApiError } from "../api/errors";
+import { ApiError, mayPass } from "../api/errors";
 import { tvName } from "../platform/tvName";
 import type { Session } from "../types";
 import { showAppNotice } from "./appNotice";
@@ -38,6 +38,19 @@ export type RemoteDevicesHost = {
   /** Takes `request` back: its player closes, or never opens. */
   cancel(request: RemoteStartRequest): void;
 };
+
+/**
+ * Whether the app can take a title another device sends. Not before the last page is back after a
+ * launch: restoring it would replace the player.
+ */
+export function freeForRemoteStart(app: {
+  profileOpen: boolean; restored: boolean; visible: boolean; route: string; section: string; inParty: boolean;
+  /** A player or a dialog is on screen. */
+  covered: boolean;
+}): boolean {
+  return app.profileOpen && app.restored && app.visible && app.route !== "player" && app.route !== "watch-party" &&
+    !(app.route === "main" && app.section === "profiles") && !app.inParty && !app.covered;
+}
 
 export type RemoteDevicesDeps = {
   capabilities(signal: AbortSignal): Promise<RemoteSupport>;
@@ -108,6 +121,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   let dirty = false;
   let waiting: AbortController | null = null;
   let command: RemoteCommand | null = null;
+  /** What comes of the running command's action, once it is under way and can't be undone. */
+  let committed: Promise<RemoteResponseRequest> | null = null;
   let start: RemoteStartRequest | null = null;
   /** The player last seen, which may have closed: its stops can still be waited for. */
   let lastPort: RemotePlayerPort | null = null;
@@ -193,7 +208,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   }
 
   /** What this TV plays, or null while it is to be listed as idle. */
-  async function sample(): Promise<RemoteSample | null> {
+  async function sample(attempt = 0): Promise<RemoteSample | null> {
     const port = remotePlayerPort();
     if (!port) return lastSample = null;
     lastPort = port;
@@ -201,17 +216,30 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const sessionId = state.sessionId;
     if (state.failed || !sessionId || state.fileId === undefined || !remoteEligible(state.kind)) return lastSample = null;
     if (refused?.sessionId === sessionId && refused.times > 1) return null;
-    const read = state.ready ? await readPosition(port) : null;
-    // Between two streams of one session it is still where it was: idle would take it out of the list.
-    const position = read?.position ?? (lastSample?.sessionId === sessionId ? lastSample.position : null);
-    if (position === null) return null;
-    const age = read && !state.paused ? Math.max(0, deps.now() - read.atMs) : 0;
-    const time = sampledAt(serverNow() - age).sampled_at_ms;
-    return lastSample = {
-      contentId: state.contentId, fileId: state.fileId, sessionId, position, paused: state.paused,
-      audioIndex: state.audioIndex, subtitleIndex: state.subtitleIndex,
-      ...(time === undefined ? {} : { sampledAtMs: time })
+    const before = playerKey();
+    // A player that keeps changing is read without waiting, so its state and position agree.
+    const waits = attempt < 2;
+    let read: Reading | null = null;
+    if (state.ready && waits) read = await readPosition(port);
+    else if (state.ready) {
+      const position = port.position();
+      read = position === null ? null : { position, atMs: deps.now() };
+    }
+    // Paused, replaced or gone while the position was read: build the report again.
+    if (waits && (remotePlayerPort() !== port || playerKey() !== before)) return sample(attempt + 1);
+    const details = {
+      contentId: state.contentId, fileId: state.fileId, sessionId, paused: state.paused,
+      audioIndex: state.audioIndex, subtitleIndex: state.subtitleIndex
     };
+    if (!read) {
+      // Between two streams of one session it is still where it was: idle would take it out of the list.
+      // The position keeps the time it was read at.
+      if (lastSample?.sessionId !== sessionId) return null;
+      return lastSample = { ...details, position: lastSample.position, ...(lastSample.sampledAtMs === undefined ? {} : { sampledAtMs: lastSample.sampledAtMs }) };
+    }
+    const age = state.paused ? 0 : Math.max(0, deps.now() - read.atMs);
+    const time = sampledAt(serverNow() - age).sampled_at_ms;
+    return lastSample = { ...details, position: read.position, ...(time === undefined ? {} : { sampledAtMs: time }) };
   }
 
   // -------------------------------------------------------------------------
@@ -285,6 +313,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const at = epoch;
     const gone = () => mine !== run || at !== epoch;
     command = cmd;
+    committed = null;
     let response: RemoteResponseRequest | null;
     try {
       response = await execute(cmd);
@@ -394,6 +423,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   /** `yield` (the title moves elsewhere) and `stop`: the final position, the stop, then `ended`. */
   async function leave(cmd: RemoteCommand): Promise<RemoteResponseRequest | null> {
     const failed: RemoteResponseRequest = { command_id: cmd.id, result: "failed" };
+    const mine = run;
+    const at = epoch;
     await waitFor(cmd);
     const current = () => remotePlayerPort() ?? (lastPort?.state().sessionId === cmd.session_id ? lastPort : null);
     // A player that still loads learns its session in a moment.
@@ -406,16 +437,35 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (cmd.operation_action === "next" && port.state().sessionId !== cmd.session_id) return null;
     if (!matches(cmd, port)) return failed;
     const read = await readPosition(port);
+    // Taken back, or another player, while that was read: nothing is stopped.
+    if (mine !== run || at !== epoch || !live(cmd) || current() !== port || !matches(cmd, port)) return failed;
     const position = read?.position ?? (lastSample?.sessionId === cmd.session_id ? lastSample!.position : undefined);
-    const time = read ? sampledAt(serverNow()) : {};
-    port.pause();
-    if (!await within(port.stop(), commandRemainingMs(cmd, serverNow()))) return failed;
-    lastPort = null;
-    lastSample = null;
-    return {
+    const ended: RemoteResponseRequest = {
       command_id: cmd.id, result: "ended", session_id: cmd.session_id,
-      ...(position === undefined ? {} : { position: Math.max(0, position), ...time })
+      ...(position === undefined ? {} : { position: Math.max(0, position), ...(read ? sampledAt(serverNow()) : {}) })
     };
+    const remaining = commandRemainingMs(cmd, serverNow());
+    port.pause();
+    return commit(cmd, port.stop().then(accepted => {
+      if (!accepted) return failed;
+      lastPort = null;
+      lastSample = null;
+      return ended;
+    }), remaining, failed);
+  }
+
+  /**
+   * The outcome of an action under way, `late` if it takes over `ms`. It doesn't end with the loop: if
+   * the app hides meanwhile, the server still hears what was done when it delivers the command again.
+   */
+  function commit(cmd: RemoteCommand, work: Promise<RemoteResponseRequest>, ms: number, late: RemoteResponseRequest) {
+    return committed = new Promise<RemoteResponseRequest>(resolve => {
+      const timer = window.setTimeout(() => resolve(late), ms);
+      void work.catch((): RemoteResponseRequest => ({ command_id: cmd.id, result: "failed" })).then(response => {
+        window.clearTimeout(timer);
+        resolve(response);
+      });
+    });
   }
 
   /** `play`, `pause` and `seek`, at the server's moment. */
@@ -429,10 +479,10 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const applied: RemoteResponseRequest = { command_id: cmd.id, result: "applied", session_id: cmd.session_id };
     if (cmd.action === "seek") {
       if (!(cmd.position >= 0)) return failed;
-      const result = await within(port.seek(cmd.position), SEEK_REFUSAL_MS);
-      return result?.kind === "failed" ? failed : applied;
+      return commit(cmd, port.seek(cmd.position).then(result => result.kind === "failed" ? failed : applied), SEEK_REFUSAL_MS, applied);
     }
     if (!(cmd.action === "play" ? port.play() : port.pause())) return failed;
+    committed = Promise.resolve(applied);
     const read = await readPosition(port);
     return read ? { ...applied, position: Math.max(0, read.position), ...sampledAt(serverNow()) } : applied;
   }
@@ -457,7 +507,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
         support = await timed(REQUEST_TIMEOUT_MS, new AbortController(), signal => deps.capabilities(signal));
         break;
       } catch (cause) {
-        if (mine !== run || cause instanceof ApiError && cause.status >= 400 && cause.status < 500) return;
+        // Refused for good. "Too busy" and "timed out" (408, 429) pass, and are asked again.
+        if (mine !== run || cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && !mayPass(cause)) return;
         await sleep(backoff);
         backoff = Math.min(CAPABILITY_BACKOFF_MS, backoff * 2);
         if (mine !== run) return;
@@ -547,9 +598,13 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (!running) return;
     running = false;
     run++;
-    // Not carried out: said so if the server delivers it again.
-    if (command) ledger.answered({ command_id: command.id, result: "failed" });
+    // What was done is kept for when the server delivers the command again; the rest has failed.
+    if (command && committed) {
+      const at = epoch;
+      void committed.then(done => { if (!stopped && at === epoch) ledger.answered(done); });
+    } else if (command) ledger.answered({ command_id: command.id, result: "failed" });
     command = null;
+    committed = null;
     dropStart();
     unwatchPlayer();
     waiting?.abort();
