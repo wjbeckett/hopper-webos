@@ -15,6 +15,7 @@ import type { Account, ServerEntry } from "../types";
 export function ChangeAccountScreen({
   root,
   currentAccountId,
+  shownServerId,
   onChoose,
   onAddAccount,
   onAddServer
@@ -22,13 +23,15 @@ export function ChangeAccountScreen({
   root: boolean;
   /** The account open when this screen was asked for, if any. */
   currentAccountId?: string;
+  /** The server to open on, where it isn't the active one. */
+  shownServerId?: string;
   onChoose: (server: ServerEntry, account: Account) => void;
   onAddAccount: (server: ServerEntry) => void;
   onAddServer: () => void;
 }) {
   const [servers] = useState(() => {
     const all = serverRegistry.all();
-    const activeId = serverRegistry.active()?.id;
+    const activeId = shownServerId ?? serverRegistry.active()?.id;
     return [...all.filter(server => server.id === activeId), ...all.filter(server => server.id !== activeId)];
   });
   const [shownId, setShownId] = useState(servers[0]?.id);

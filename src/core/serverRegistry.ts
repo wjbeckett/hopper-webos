@@ -162,12 +162,6 @@ export async function migrateSignIns(): Promise<void> {
   if (sealed) legacy.forEach(entry => clearSecrets(entry.url));
 }
 
-function touch(entries: ServerEntry[], id: string) {
-  const entry = entries.find(item => item.id === id)!;
-  entry.lastUsedAt = Date.now();
-  return entry;
-}
-
 /** The account a sign-in belongs to: the same server user, else (no user id) the active account. */
 function accountFor(entry: ServerEntry, userId: string | undefined): Account | undefined {
   if (userId) return entry.accounts.find(account => account.userId === userId);
@@ -323,15 +317,6 @@ export const serverRegistry = {
     if (localStorage.getItem(ACTIVE_KEY) === id) {
       localStorage.removeItem(ACTIVE_KEY);
     }
-  },
-
-  activate(id: string) {
-    const entries = readAll();
-    if (!entries.some(item => item.id === id)) return null;
-    const entry = touch(entries, id);
-    writeAll(entries);
-    localStorage.setItem(ACTIVE_KEY, id);
-    return withActive(entry);
   },
 
   /** Makes this account, and its server, the active ones. */

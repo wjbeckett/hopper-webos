@@ -264,6 +264,8 @@ export default function App() {
   const viaAccounts = useRef(false);
   /** The sign-in Settings opened server setup from: choosing it again is not a change of server. */
   const serverChangeFrom = useRef<Session | null>(null);
+  /** The server Add an account was chosen on: Change Account opens on it again after Back. */
+  const addingOn = useRef<string | undefined>(undefined);
   /** Re-renders Change Account when what it shows changed under it. */
   const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
@@ -297,6 +299,8 @@ export default function App() {
       setSession(null);
       setNavigationRestored(false);
       setRoute({ name: "main" });
+      // Whoever signs in next may be on another server.
+      forgetOpenPages();
       setAuthRoute(signedOutEntry());
     };
     // Refused before the app was listening. If it was before the app read the saved sign-in too,
@@ -1020,6 +1024,7 @@ export default function App() {
 
   function signOut() {
     if (session) signOutAccount(session);
+    addingOn.current = undefined;
     releaseChild();
     accountsReturn.current = null;
     viaAccounts.current = false;
@@ -1048,6 +1053,7 @@ export default function App() {
   function changeAccount() {
     accountsReturn.current = session;
     viaAccounts.current = false;
+    addingOn.current = undefined;
     setSignedOutOf("");
     setSession(null);
     setNavigationRestored(false);
@@ -1058,6 +1064,7 @@ export default function App() {
   function chooseAccount(server: ServerEntry, account: Account) {
     const returning = accountsReturn.current;
     serverRegistry.activateAccount(server.id, account.id);
+    addingOn.current = undefined;
     setServerUrl(effectiveServerUrl(server.url));
     setSignedOutOf("");
     if (!account.session) {
@@ -1088,8 +1095,9 @@ export default function App() {
     setRoute({ name: "main" });
   }
 
+  /** The server isn't made the active one until someone signs in: a launch would open its saved profile. */
   function addAccountOn(server: ServerEntry) {
-    serverRegistry.activate(server.id);
+    addingOn.current = server.id;
     setServerUrl(effectiveServerUrl(server.url));
     viaAccounts.current = true;
     setAuthRoute("device-login");
@@ -1402,6 +1410,7 @@ export default function App() {
           key={accountsRefresh}
           root={!returning}
           currentAccountId={currentAccountId}
+          shownServerId={addingOn.current}
           onChoose={chooseAccount}
           onAddAccount={addAccountOn}
           onAddServer={() => { viaAccounts.current = true; setAuthRoute("server-setup"); }}
