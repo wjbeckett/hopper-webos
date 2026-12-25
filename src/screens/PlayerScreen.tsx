@@ -80,7 +80,7 @@ import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../cor
 import { endsWithPage } from "../core/filmEnding";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -273,7 +273,7 @@ function lgMediaKey(event: KeyboardEvent): LgMediaKey | undefined {
  * so the page behind it can read the server's answer; `landOn` is the episode to return to.
  */
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
-export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string };
+export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string; ended?: boolean };
 
 export function PlayerScreen({ session, item, startPosition, choices, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void }) {
   useEffect(() => { interruptThemeMusic(); }, []);
@@ -586,7 +586,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   const [autoPlayNext, setAutoPlayNext] = useState(true);
   const [nextUpSeconds, setNextUpSeconds] = useState(DEFAULT_NEXT_UP_PROMPT_SECONDS);
   // `playback.next_up_enabled` (server settings revision 33; silo-apple #1219): Off plays an episode to
-  // the end with no Up Next, then closes. A server without the key leaves it on. Shuffle keeps its queue.
+  // the end with no Up Next, then closes (a card the viewer opened stays). A server without the key leaves it on. Shuffle keeps its queue.
   const [nextUpSetting, setNextUpSetting] = useState<unknown>(true);
   const nextUpEnabled = nextUpOpensItself(nextUpSetting, shuffle != null);
   const [upNext, setUpNext] = useState<SiloItem | null>(null);
@@ -1140,7 +1140,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     if (ui.current.autoSeekRate !== 0 || ui.current.cleanSeek) setHud(false);
     cancelScrub();
     stopCleanSeek();
-    if (shuffle || (nextUpEnabled && resolveNextEpisode && item.Type === "Episode")) {
+    if (endShowsNextUp({ cardOpen: upNextCard != null, shuffled: shuffle != null, enabled: nextUpEnabled, episode: Boolean(resolveNextEpisode) && item.Type === "Episode" })) {
       onApproachingEnd(true);
       return;
     }
@@ -1149,7 +1149,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     const leave = () => onEnded?.({ stopped });
     if (filmEndingRef.current.filmEnded(stopped, leave)) remoteStateChanged();
     else leave();
-  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek]);
+  }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek, upNextCard != null]);
 
   const keepWatching = useCallback(() => {
     upNextHandled.current = true;
@@ -1276,6 +1276,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   useEffect(() => {
     if (!nextUpEnabled) setUpNextCountdown(null);
   }, [nextUpEnabled]);
+
+  // Keep Watching goes at the end; if focus was on it, it moves to the card's first button.
+  useEffect(() => {
+    if (!upNextCard?.videoEnded || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector<HTMLElement>(".player-next-up-panel [data-tv-focusable='true']")?.focus({ preventScroll: true });
+  }, [upNextCard?.videoEnded]);
 
   // Audio Guidance turned on while the card was counting: the count stops, and the viewer chooses (#459).
   const listening = useSyncExternalStore(subscribeAudioGuidance, audioGuidanceOn);
@@ -2265,7 +2271,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
   /** Plays; during the TV player's start, undoes a pause the viewer made while it loaded. */
   function playVideo() {
     const video = videoRef.current;
-    if (!video || filmEndingRef.current.hasEnded()) return;
+    if (!video || filmEndingRef.current.hasEnded() || endedOnNextUp(ui.current.upNextOpen, video.ended)) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
@@ -2458,10 +2464,12 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
     // The title's position, not the stream's clock: a resumed stream starts its clock near 0.
     // Read it before closing: destroying hls.js detaches the video, which can reset its clock.
     const position = savedPosition();
+    // Left from the card after the end: the title shows as watched, not stopped at its last second.
+    const ended = endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true);
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
-    onBack(position, { stopped, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
+    onBack(position, { stopped, ended, landOn: !shuffle && reachedEnd.current && upNext ? upNext : undefined, notice });
   }
 
   /** On Deck (#431), the next film in a box set (#446), another episode (#454): leaves this title as Back does, its position saved, and starts the pick on its own. */
@@ -3405,6 +3413,7 @@ export function PlayerScreen({ session, item, startPosition, choices, onBack, on
         tryAgain();
         return { ok: true as const };
       }
+      if (refusedOnEndedCard(command.name, endedOnNextUp(ui.current.upNextOpen, video?.ended === true))) return refused("This has finished playing.");
       switch (command.name) {
         case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (viewerPaused()) playVideo(); break;
         case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else pauseVideo(); break;

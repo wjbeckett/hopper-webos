@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself } from "./playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, nextUpPromptSeconds, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard } from "./playerSettings";
 
 describe("when Up Next opens (#233)", () => {
   it("opens on crossing the chosen point before the end of the file", () => {
@@ -35,5 +35,45 @@ describe("nextUpOpensItself (Next Up Off)", () => {
 
   it("keeps a shuffle moving with Next Up off", () => {
     expect(nextUpOpensItself(false, true)).toBe(true);
+  });
+});
+
+describe("the end of the media", () => {
+  const end = { cardOpen: false, shuffled: false, enabled: true, episode: true };
+
+  it("closes the player with Next episode Off and no card", () => {
+    expect(endShowsNextUp({ ...end, enabled: false })).toBe(false);
+  });
+
+  it("keeps a card the viewer opened with Next episode Off", () => {
+    expect(endShowsNextUp({ ...end, enabled: false, cardOpen: true })).toBe(true);
+  });
+
+  it("shows the card for an episode or a shuffle, and not for a film", () => {
+    expect(endShowsNextUp(end)).toBe(true);
+    expect(endShowsNextUp({ ...end, episode: false, shuffled: true })).toBe(true);
+    expect(endShowsNextUp({ ...end, episode: false })).toBe(false);
+  });
+});
+
+describe("an ended title under the Up Next card", () => {
+  it("counts as ended only with the card open", () => {
+    expect(endedOnNextUp(true, true)).toBe(true);
+    // Between the parts of a book, or a Watch Party's last frame.
+    expect(endedOnNextUp(false, true)).toBe(false);
+    expect(endedOnNextUp(true, false)).toBe(false);
+  });
+});
+
+describe("phone commands on an ended Up Next card (#561)", () => {
+  it("refuses what would move or restart the title", () => {
+    for (const command of ["seek", "select_audio_track", "select_subtitle_track", "set_quality"]) {
+      expect(refusedOnEndedCard(command, true)).toBe(true);
+      expect(refusedOnEndedCard(command, false)).toBe(false);
+    }
+  });
+
+  it("still takes Stop, Play Next and mute", () => {
+    for (const command of ["stop", "play_next", "set_muted", "set_volume"]) expect(refusedOnEndedCard(command, true)).toBe(false);
   });
 });

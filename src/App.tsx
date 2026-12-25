@@ -38,7 +38,7 @@ import type { SectionBrowseArgs } from "./screens/SectionBrowseScreen";
 import type { AudiobookGroup } from "./api/silo";
 import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap, type PlaybackChoices } from "./api/playback";
 import { loadSubtitlePreferences } from "./api/subtitlePreference";
-import { applyResumeState, applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
+import { applyServerUserData, applyWatchedState, publishPlaybackSettled, publishWatchState } from "./core/watchState";
 import { resolveCardPlay } from "./api/cardPlay";
 import { RowReturn } from "./navigation/rowReturn";
 import { CardPlayStarting } from "./components/CardPlayStarting";
@@ -1521,7 +1521,7 @@ export default function App() {
             openSimilar(own ? { ...own, item: shown } : { name: "details", item: shown, back: route.back }, pick);
           }}
           onBack={(position, exit) => {
-            const shown = applyResumeState(route.item, position);
+            const shown = leftForOnDeck(route.item, position, exit.ended === true);
             publishOwn(shown);
             settleAfterPlayer(route, exit.stopped);
             leavePlayer(route, shown, exit.landOn);

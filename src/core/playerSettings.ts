@@ -114,6 +114,30 @@ export function nextUpOpensItself(enabledSetting: unknown, shuffled: boolean) {
 }
 
 /**
+ * What an episode's or a shuffled title's end does: the Up Next card, else the player closes. A card the
+ * viewer already has open stays, also with Next episode Off, where nothing counts down on it.
+ */
+export function endShowsNextUp({ cardOpen, shuffled, enabled, episode }: { cardOpen: boolean; shuffled: boolean; enabled: boolean; episode: boolean }) {
+  return cardOpen || shuffled || (enabled && episode);
+}
+
+/**
+ * The title has ended with the Up Next card over it: leaving shows it watched, and Play doesn't start it
+ * again behind the card. A video can also read as ended with no card (between the parts of a book).
+ */
+export function endedOnNextUp(cardOpen: boolean, videoEnded: boolean) {
+  return cardOpen && videoEnded;
+}
+
+/**
+ * Phone remote commands that would move or restart a title that has ended under the Up Next card (#561):
+ * the card would go on reading as ended, and leaving would save the new position.
+ */
+export function refusedOnEndedCard(command: string, ended: boolean) {
+  return ended && ["seek", "select_audio_track", "select_subtitle_track", "set_quality"].includes(command);
+}
+
+/**
  * Back on the Up Next card (#428): while the title still plays it closes the card and playback carries on,
  * as on Apple TV; once it has ended it leaves the player. The same with no countdown, in a shuffle and
  * with no next title.
