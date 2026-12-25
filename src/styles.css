@@ -6297,4 +6297,35 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) *::after {
 html[data-reduce-motion="true"] body > :not(#boot-splash) .loading-spinner,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .details-translate-spinner,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .player-loading svg,
+html[data-reduce-motion="true"] body > :not(#boot-splash) .remote-status span,
 html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner { animation-duration: .9s !important; }
+
+/* Another device's title on its way to this TV (#526). The spinner is its own element, moved by transform only. */
+.remote-status {
+  position: fixed;
+  z-index: 1000;
+  top: 40px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  padding: 14px 28px;
+  border: 2px solid rgba(255,255,255,.12);
+  border-radius: var(--radius-pill);
+  color: var(--foreground);
+  background: rgba(16,17,19,.94);
+  font-size: var(--text-20);
+  font-weight: calc(600 + var(--font-weight-boost));
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.remote-status span {
+  width: 20px;
+  height: 20px;
+  margin-right: 16px;
+  border: 3px solid rgba(255,255,255,.25);
+  border-top-color: var(--foreground);
+  border-radius: 50%;
+  animation: remote-status-turn .9s linear infinite;
+}
+@keyframes remote-status-turn { to { transform: rotate(360deg); } }

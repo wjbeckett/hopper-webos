@@ -8,7 +8,7 @@
  * The server refuses a request with a field it doesn't know, so the types here hold the
  * contract's fields under the contract's names and nothing else.
  *
- * Every call sends the profile headers, like any other request. Nothing in the app calls this yet.
+ * Every call sends the profile headers, like any other request. `core/remoteDevices.ts` calls it.
  */
 import { ApiError } from "./errors";
 import { requestV2 } from "./silo";
@@ -41,8 +41,8 @@ export function remoteSupport(capabilities: { allowed?: unknown; features?: unkn
   return { devices, move: has(REMOTE_MOVE), group: has(REMOTE_GROUP), launch: has(REMOTE_LAUNCH), sampleTime: has(REMOTE_SAMPLE_TIME) };
 }
 
-export async function getRemoteSupport(session: Session): Promise<RemoteSupport> {
-  return remoteSupport(record(await requestV2<unknown>(session, "/playback/capabilities")));
+export async function getRemoteSupport(session: Session, signal?: AbortSignal): Promise<RemoteSupport> {
+  return remoteSupport(record(await requestV2<unknown>(session, "/playback/capabilities", { signal })));
 }
 
 /** The server turned the remote devices off. The capabilities say when they are back. */
@@ -267,8 +267,8 @@ export function requestRemotePlayback(session: Session, request: RemoteOperation
 }
 
 /** Answers a command this screen received. A retry sends the same answer again. */
-export function respondRemotePlayback(session: Session, request: RemoteResponseRequest): Promise<RemoteSnapshot> {
-  return snapshotFrom(session, "/responses", request);
+export function respondRemotePlayback(session: Session, request: RemoteResponseRequest, signal?: AbortSignal): Promise<RemoteSnapshot> {
+  return snapshotFrom(session, "/responses", request, signal);
 }
 
 // ---------------------------------------------------------------------------

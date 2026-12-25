@@ -1,7 +1,7 @@
 /**
  * The player's side of Silo's remote devices (#526): what a remote start asks of it, and the port
  * the remote engine drives it through, with the rules for both. `screens/playerRemotePort.ts` is the
- * player's implementation. Nothing in the app starts a remote playback or reads the port yet.
+ * player's implementation, and `core/remoteDevices.ts` the engine that uses it.
  *
  * Positions are seconds on the file's own timeline. Times named `...Ms` are `performance.now()`.
  */
@@ -121,6 +121,8 @@ export type SeekResult = { kind: "landed"; position: number } | { kind: "failed"
  */
 export interface RemotePlayerPort {
   state(): RemotePlayerState;
+  /** Where the picture is now, or null while the clock says nothing. `watch` is the accurate reading. */
+  position(): number | null;
   /** Every change of the video's clock, while subscribed. Returns the unsubscribe. */
   watch(listener: (sample: PlayerSample) => void): () => void;
   play(): boolean;

@@ -2,7 +2,7 @@
  * The rules for the remote devices' long poll (#526), without the loop, the network or the player:
  * what a sync sends, which snapshot to believe, when to ask again, and which command to act on.
  * Ported from Android's `RemoteDevices.kt` (`presence`, `receive`, `poll`, `answer`, `record` and
- * `stampedAt`). Nothing in the app uses it yet.
+ * `stampedAt`). `core/remoteDevices.ts` runs the loop.
  *
  * Times named `...Ms` are this TV's, from one monotonic clock (`performance.now()`), except
  * `server_ms`, `expires_at_ms`, `execute_at_ms` and `sampled_at_ms`, which are the server's.
