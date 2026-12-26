@@ -393,7 +393,9 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     command = null;
     if (!response) {
       ledger.dropped(cmd.id);
-      dispatch();
+      // Still listed, it waits for the next snapshot: run at once it would answer the same, over and
+      // over, without ever letting the next one in.
+      if (roster?.snapshot.commands[0]?.id !== cmd.id) dispatch();
       return;
     }
     log("answering a command", { action: cmd.action, result: response.result });

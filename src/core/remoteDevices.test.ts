@@ -645,6 +645,18 @@ describe("the viewer's own controls in a group", () => {
   });
 });
 
+describe("episodes in a group", () => {
+  it("leaves a next episode autoplay reached first, without running the command over and over", async () => {
+    const player = fakePlayer({ sessionId: "S2" });
+    await begin();
+    const state = vi.spyOn(player.port, "state");
+    await deliver([mounted("yield", { operation_action: "next" })], 100);
+    expect(state.mock.calls.length).toBeLessThan(100);
+    expect(player.calls).toEqual([]);
+    expect(results()).toEqual([]);
+  });
+});
+
 describe("remote devices turned off by the server", () => {
   const screen = (id: string, leader: boolean) => ({ id, name: id, platform: "roku", leader, group_id: "g", session_id: id === "tv" ? "S1" : "S2", content_id: "m1", position: 100, paused: false });
   const off = () => new ApiError({ path: "/r", status: 403, code: "capability_disabled" });
