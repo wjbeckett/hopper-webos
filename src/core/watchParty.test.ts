@@ -34,6 +34,7 @@ vi.mock("../api/watchPartySocket", () => ({
 }));
 
 const party = await import("./watchParty");
+const { currentAppNotice } = await import("./appNotice");
 
 const session = { serverUrl: "https://silo.example.com", accessToken: "a", userId: "u", username: "", profileId: "p" } as Session;
 const snapshot = (extra: Record<string, unknown> = {}) => ({ roomId: "r1", phase: "lobby", members: [], ...extra });
@@ -274,6 +275,17 @@ describe("changing the title while the party plays", () => {
     await expect(party.replaceTitle({ contentId: "b" }, 4)).rejects.toEqual({ status: 409 });
     expect(api.selectNow).toHaveBeenCalledTimes(1);
     expect(api.getRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a refusal in a notice, which needs no lobby on screen", async () => {
+    await open();
+    api.getRoom.mockResolvedValue(playing());
+    api.selectNow.mockRejectedValue({ status: 500 });
+    await party.changeTitle({ contentId: "b" }, 4, "Heat");
+    expect(currentAppNotice()?.text).toBe("Couldn't switch the party to Heat.");
+    api.selectNow.mockRejectedValue({ status: 403 });
+    await party.changeTitle({ contentId: "b" }, 4, "Heat");
+    expect(currentAppNotice()?.text).toBe("Only the host can do that.");
   });
 
   it("follows only the newest title, and none once the viewer has left", async () => {
