@@ -17,6 +17,8 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
     paused: over.paused ?? false,
     held: false,
     short: over.short ?? 0,
+    /** What the next seeks land short by, one each, before `short` again. */
+    shorts: [] as number[],
     seekMs: 300,
     /** How long the next start from a paused picture takes. */
     startMs: 100,
@@ -89,7 +91,7 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
       return new Promise(resolve => {
         window.setTimeout(() => {
           tv.seeking = false;
-          tv.base = seconds - tv.short;
+          tv.base = seconds - (tv.shorts.shift() ?? tv.short);
           tv.since = Date.now();
           tv.stale = null;
           tv.claimed = tv.moving() ? null : seconds;
@@ -209,12 +211,11 @@ describe("a follower", () => {
   it("learns that a file lands short, and aims past it", async () => {
     const server = world();
     const tv = fakeTv({ position: 98, short: 3 });
-    const { logs } = setup(tv, server);
+    setup(tv, server);
     await pass(60_000);
-    expect(logs.some(line => line.includes("event=landed_short"))).toBe(true);
     expect(Math.abs(gapOf(tv, server))).toBeLessThan(0.25);
     expect(tv.held).toBe(false);
-    // Not one seek after another: the first showed the shortfall, the next made up for it.
+    // Not one seek after another: the first showed it lands further short than guessed, the next made up for it.
     expect(seeks(tv).length).toBeLessThanOrEqual(3);
   });
 
@@ -249,7 +250,8 @@ describe("a follower", () => {
     window.setTimeout(() => { server.other.base = 600; server.other.since = Date.now(); receive(); }, 800);
     keeper.applied("S1");
     await pass(8_000);
-    expect(seeks(tv)).toEqual(["seek 600.9"]);
+    // Past the target by what a direct-played file may come short by, and held there.
+    expect(seeks(tv)).toEqual(["seek 602.8"]);
     expect(tv.held).toBe(false);
     expect(Math.abs(gapOf(tv, server))).toBeLessThan(0.25);
   });
@@ -502,5 +504,57 @@ describe("joining", () => {
     expect(tv.paused).toBe(false);
     expect(tv.muted).toBe(false);
     expect(tv.calls).not.toContain("pause");
+  });
+});
+
+describe("landings as two TVs measured them: short by 0.5 to 1.6 s, never the same", () => {
+  const corrections = (logs: string[]) => logs.filter(line => /event=(join_)?correcting/.test(line));
+
+  it("puts a follower beside its leader with one correction, from 1664 ms behind", async () => {
+    const server = world();
+    const tv = fakeTv({ position: 98.34 });
+    tv.shorts = [1.371, 0.545, 1.55];
+    const { logs, timings } = setup(tv, server);
+    await pass(12_000);
+    expect(seeks(tv)).toHaveLength(1);
+    expect(corrections(logs)).toHaveLength(1);
+    expect(gapOf(tv, server)).toBeGreaterThan(-0.2);
+    expect(gapOf(tv, server)).toBeLessThan(0.15);
+    expect(timings.release).toBeLessThan(0.2);
+  });
+
+  it.each([
+    ["a start 1095 ms short", 1.095, [1.264, 0.657]],
+    ["a start 1606 ms short, then a seek 545 ms short", 1.606, [0.545, 1.371]],
+    ["a start that lands true and a seek 1550 ms short", 0.6, [1.55, 0.657]]
+  ])("joins after %s with one seek", async (_, opened, shorts) => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { keeper, logs } = setup(tv, server);
+    const cue = keeper.opening(command("start", { operation_action: "add", position: server.at(), session_id: undefined }), () => Date.now());
+    tv.open(cue.open!.position, opened);
+    tv.shorts = [...shorts];
+    tv.startMs = 514;
+    tv.seekMs = 1_100;
+    await pass(2_000);
+    let gap: number | undefined;
+    void keeper.join(cue.leader, () => false, Date.now() + 85_000).then(() => { gap = gapOf(tv, server); });
+    await pass(16_000);
+    expect(seeks(tv)).toHaveLength(1);
+    expect(gap).toBeGreaterThan(-0.25);
+    expect(gap).toBeLessThan(0.15);
+    expect(logs.some(line => line.includes("why=beside"))).toBe(true);
+  });
+
+  it("doesn't take a landing 400 ms short for a slow release", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { keeper, timings } = setup(tv, server);
+    const cue = keeper.opening(command("start", { operation_action: "add", position: server.at(), session_id: undefined }), () => Date.now());
+    tv.open(cue.open!.position, 0.4);
+    tv.startMs = 775;
+    void keeper.join(cue.leader, () => false, Date.now() + 85_000);
+    await pass(30_000);
+    expect(timings.release).toBeLessThan(0.2);
   });
 });

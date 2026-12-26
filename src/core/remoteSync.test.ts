@@ -90,16 +90,25 @@ describe("SyncTimings", () => {
 });
 
 describe("Shortfalls", () => {
-  it("keeps what each file's seeks came short by", () => {
+  it("aims past the worst of the last few, not their average", () => {
     const short = new Shortfalls();
     expect(short.of(7)).toBe(0);
-    short.record(7, 2.4);
-    expect(short.of(7)).toBe(2.4);
-    short.record(7, -1);
-    expect(short.of(7)).toBe(1.2);
+    for (const value of [1.264, 0.657, 1.371]) short.record(7, value);
+    expect(short.of(7)).toBe(1.371);
+    for (let i = 0; i < 5; i++) short.record(7, -0.1);
+    expect(short.of(7)).toBe(0);
     short.record(8, 60);
     expect(short.of(8)).toBe(10);
-    expect(short.of(undefined)).toBe(0);
+    expect(short.of(undefined, true)).toBe(0);
+  });
+
+  it("takes a direct-played file to land short until it has shown otherwise", () => {
+    const short = new Shortfalls();
+    expect(short.of(7, true)).toBe(1.6);
+    short.record(7, 0.545);
+    expect(short.of(7, true)).toBe(1.6);
+    short.record(8, 0.05);
+    expect(short.of(8, true)).toBe(0.05);
   });
 });
 

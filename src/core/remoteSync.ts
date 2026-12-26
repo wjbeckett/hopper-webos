@@ -187,23 +187,35 @@ export class SyncTimings {
 /** A file whose seeks land this far before the target is one to aim past. */
 export const SHORT_SECONDS = 0.5;
 const SHORT_CAP_SECONDS = 10;
+/** Aimed past on top of the worst landing seen: a landing is read up to 200 ms after it. */
+export const SPREAD_PAD_SECONDS = 0.25;
+/** What a direct-played file is taken to come short by at most, before it has shown otherwise (seen: 0.5 to 1.6 s). */
+const UNSEEN_DIRECT_SECONDS = 1.6;
+/** A direct-played file that has never come shorter than this lands where it is sent. */
+const ACCURATE_SECONDS = 0.3;
+const SHORTFALLS_KEPT = 5;
 
 /**
- * How far before its target each file's seeks have landed (#526 measurements: 2.5 s as a median in
- * an MP4, up to 9 s). A follower aims that much further on, and holds whatever it gained.
+ * How far before its target each file's seeks can land (#526 measurements: the keyframe before it,
+ * which differs with every target, so no average predicts the next). A follower aims past by the
+ * worst of the last few, so that a seek lands ahead of its leader, and holds whatever it gained.
  */
 export class Shortfalls {
-  private readonly files = new Map<number, number>();
+  private readonly files = new Map<number, number[]>();
 
-  of(fileId: number | undefined): number {
-    return (fileId === undefined ? undefined : this.files.get(fileId)) ?? 0;
+  /** `direct`: a direct-played file, which may land on keyframes. Silo's HLS lands where it is sent. */
+  of(fileId: number | undefined, direct = false): number {
+    if (fileId === undefined) return 0;
+    const seen = this.files.get(fileId);
+    if (!seen) return direct ? UNSEEN_DIRECT_SECONDS : 0;
+    const worst = Math.max(...seen);
+    return direct && worst > ACCURATE_SECONDS ? Math.max(worst, UNSEEN_DIRECT_SECONDS) : worst;
   }
 
   record(fileId: number | undefined, seconds: number) {
     if (fileId === undefined || !Number.isFinite(seconds)) return;
     const value = Math.min(SHORT_CAP_SECONDS, Math.max(0, seconds));
-    const before = this.files.get(fileId);
-    this.files.set(fileId, before === undefined ? value : (before + value) / 2);
+    this.files.set(fileId, [...this.files.get(fileId) ?? [], value].slice(-SHORTFALLS_KEPT));
   }
 }
 

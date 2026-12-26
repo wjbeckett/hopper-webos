@@ -16,7 +16,7 @@ import type { RemoteCommand, RemoteDevice, RemoteSnapshot } from "../api/remoteP
 import { remotePlayerPort, type RemotePlayerPort, type SeekResult } from "./remotePlayerPort";
 import {
   AHEAD_SECONDS, BEHIND_SECONDS, DriftCorrection, HOLD_LIMIT_SECONDS, Joining, LATE_SECONDS, LeaderLine, MEET_SECONDS, PositionTracker, projectedPosition, Reports,
-  SEEK_MARGIN_SECONDS, SHORT_SECONDS, Shortfalls, SteadyGap, SyncTimings, type CorrectionStep, type Report
+  SEEK_MARGIN_SECONDS, SHORT_SECONDS, Shortfalls, SPREAD_PAD_SECONDS, SteadyGap, SyncTimings, type CorrectionStep, type Report
 } from "./remoteSync";
 import type { Roster } from "./remoteRoster";
 
@@ -45,6 +45,8 @@ const STEP_MS = 200;
 const POLL_MS = 25;
 const SEEK_TIMEOUT_MS = 15_000;
 const MOVED_SECONDS = 0.1;
+/** A first step this far behind where a stopped picture said it was is a short landing: its clock is at most one 200 ms step off. */
+const LANDED_SHORT_SECONDS = 0.25;
 const MOVING_TIMEOUT_MS = 5_000;
 /** The player stops a little later than it is told to. */
 const STOPPED_MS = 100;
@@ -112,6 +114,8 @@ export function createKeeper(deps: KeeperDeps) {
   let pausedHere = false;
   /** The viewer played or paused while this TV was coming in: it isn't undone until a shared control. */
   let apart = false;
+  /** When the start of a join was asked for. */
+  let openedAt = 0;
   /** Where the last shared Play or seek was meant to take the leader, as position minus server seconds. */
   let meant: number | null = null;
   let meantUntilMs = 0;
@@ -280,6 +284,11 @@ export function createKeeper(deps: KeeperDeps) {
   // -------------------------------------------------------------------------
   // The cue (Android's `LeaderCue`)
 
+  const aimPast = (port: RemotePlayerPort) => {
+    const state = port.state();
+    return shortfalls.of(state.fileId, state.player === "direct");
+  };
+
   /** Seeks as a correction. Seconds until it landed, or null when it did not. */
   async function seekTo(mine: Job, to: number): Promise<number | null> {
     const port = mine.port;
@@ -299,10 +308,10 @@ export function createKeeper(deps: KeeperDeps) {
   async function seekAhead(mine: Job, leader: number, margin: number) {
     const port = mine.port;
     const state = port.state();
-    const short = shortfalls.of(state.fileId);
+    const short = aimPast(port);
     const playing = short > SHORT_SECONDS && !state.paused;
     const limit = state.duration > 0 ? state.duration - END_MARGIN_SECONDS : Number.POSITIVE_INFINITY;
-    const to = Math.min(limit, leader + timings.seek + margin + (playing ? short : 0));
+    const to = Math.min(limit, leader + timings.seek + margin + (playing ? short + SPREAD_PAD_SECONDS : 0));
     if (playing && waiting) { waiting = false; port.release(); }
     const seconds = await seekTo(mine, to);
     if (playing && !abandoned(mine)) hold(port);
@@ -310,18 +319,21 @@ export function createKeeper(deps: KeeperDeps) {
   }
 
   /** Seconds between being told to go on from `from` and a picture that moves, or null. */
-  async function startLag(mine: Job, from: number, began: number): Promise<number | null> {
+  async function startLag(mine: Job, from: number, began: number, shown: number | null): Promise<number | null> {
+    let stepped = false;
     while (deps.now() - began < MOVING_TIMEOUT_MS) {
       await sleep(POLL_MS);
       if (abandoned(mine)) return null;
       const at = mine.port.position();
       if (at === null) continue;
       // It was not where it said: a stopped picture reports the target of its last seek.
-      if (at < from - SHORT_SECONDS) {
-        const file = mine.port.state().fileId;
-        shortfalls.record(file, from - at);
-        deps.log(`remote_sync event=landed_short short_ms=${ms(from - at)} aim_past_ms=${ms(shortfalls.of(file))}`);
-        return null;
+      if (!stepped && at !== shown) {
+        stepped = true;
+        if (at < from - LANDED_SHORT_SECONDS) {
+          shortfalls.record(mine.port.state().fileId, from - at);
+          deps.log(`remote_sync event=landed_short short_ms=${ms(from - at)} aim_past_ms=${ms(aimPast(mine.port))}`);
+          return null;
+        }
       }
       const moved = at - from;
       if (moved >= MOVED_SECONDS) return (deps.now() - began) / 1000 - moved;
@@ -342,17 +354,22 @@ export function createKeeper(deps: KeeperDeps) {
       if (lead && !lead.steady && deps.now() - asked < UNSTEADY_MS) { await sleep(POLL_MS); continue; }
       // The group ended while this screen got ready. It plays on alone.
       const extra = mine.port.state().player === "hlsjs" ? HLSJS_HOLD_SECONDS : 0;
+      // What a seek aimed past is waited out here, however long the file made it.
+      const longest = MAX_WAIT_SECONDS + aimPast(mine.port);
       const wait = lead ? at - timings.release + extra - lead.position : 0;
-      if (lead && margin !== null && (wait < -LATE_SECONDS || wait > MAX_WAIT_SECONDS) && seeks < MAX_SEEKS) {
+      if (lead && margin !== null && (wait < -LATE_SECONDS || wait > longest) && seeks < MAX_SEEKS) {
         seeks++;
         await seekAhead(mine, lead.position, margin);
         continue;
       }
-      if (wait > MAX_WAIT_SECONDS || wait <= 0) {
+      if (wait > longest || wait <= 0) {
+        // Only a stop of a moment is what `release` times: a first start from a paused open is slower.
+        const held = waiting;
+        const shown = mine.port.position();
         const began = deps.now();
         go();
-        const lag = await startLag(mine, at, began);
-        if (lag !== null) timings.learn("release", lag);
+        const lag = await startLag(mine, at, began, shown);
+        if (held && lag !== null) timings.learn("release", lag);
         return "playing";
       }
       // Short steps, because the leader can seek or pause while this screen waits.
@@ -590,11 +607,12 @@ export function createKeeper(deps: KeeperDeps) {
     const port = remotePlayerPort();
     if (!port || !grouped(port) || !port.state().paused) return;
     const from = here(port);
+    const shown = port.position();
     if (from === null) return;
     const mine: Job = { cancelled: false, port };
     const began = deps.now();
     // After the Play, which is made in this same turn.
-    void Promise.resolve().then(() => startLag(mine, from, began)).then(lag => { if (lag !== null) timings.learn("resume", lag); });
+    void Promise.resolve().then(() => startLag(mine, from, began, shown)).then(lag => { if (lag !== null) timings.learn("resume", lag); });
   }
 
   /**
@@ -605,14 +623,15 @@ export function createKeeper(deps: KeeperDeps) {
     const port = remotePlayerPort();
     const state = port?.state();
     if (!port || !state || !followed() || state.paused) return null;
-    const short = shortfalls.of(state.fileId);
-    const playing = short > SHORT_SECONDS;
+    const past = aimPast(port);
+    const playing = past > SHORT_SECONDS;
+    const short = playing ? past + SPREAD_PAD_SECONDS : 0;
     // No room to aim past the target without reaching the end, which would finish the title.
-    if (state.duration > 0 && to + PARK_SECONDS + timings.seek + (playing ? short : 0) >= state.duration - END_MARGIN_SECONDS) return null;
+    if (state.duration > 0 && to + PARK_SECONDS + timings.seek + short >= state.duration - END_MARGIN_SECONDS) return null;
     title = state.contentId;
     if (!playing) hold(port);
     else port.correcting();
-    const aimed = to + PARK_SECONDS + (playing ? short : 0);
+    const aimed = to + PARK_SECONDS + short;
     const sought = port.seek(aimed, byViewer, true);
     const began = deps.now();
     // It can still be shown where it was before, however steady that is.
@@ -656,6 +675,8 @@ export function createKeeper(deps: KeeperDeps) {
       return position === null ? null : { position, paused: command.paused, steady: !group.found };
     };
     const lead = leader();
+    openedAt = deps.now();
+    deps.log(`remote_sync event=join_open leader_ms=${lead ? ms(lead.position) : "null"} leader_paused=${lead?.paused ?? "null"} start_ms=${ms(timings.start)}`);
     const ahead = lead?.paused ? -RUN_UP_SECONDS : timings.start + START_MARGIN_SECONDS;
     return { leader, open: lead ? { position: Math.max(0, lead.position + ahead), paused: true } : null };
   }
@@ -709,7 +730,7 @@ export function createKeeper(deps: KeeperDeps) {
           moved = true;
           if (raw < shown - SHORT_SECONDS) {
             shortfalls.record(port.state().fileId, shown - raw);
-            deps.log(`remote_sync event=landed_short short_ms=${ms(shown - raw)} aim_past_ms=${ms(shortfalls.of(port.state().fileId))}`);
+            deps.log(`remote_sync event=landed_short short_ms=${ms(shown - raw)} aim_past_ms=${ms(aimPast(port))}`);
           }
         }
         if ((here(port) ?? raw) >= lead.position - LATE_SECONDS / 2) break;
@@ -739,6 +760,9 @@ export function createKeeper(deps: KeeperDeps) {
     const watch = window.setInterval(() => { if (gone() || late() || spoke()) mine.cancelled = true; }, KEEP_LOOK_MS);
     /** The picture moves, or stands where a paused group is. */
     let there = false;
+    /** Why the corrections ended, for the log. */
+    let why = "paused";
+    deps.log(`remote_sync event=join_shown after_ms=${Math.round(deps.now() - openedAt)}`);
     try {
       // Somebody at this TV may press Play first. Then nothing holds it any longer.
       const cue = () => port.state().paused ? leader() : null;
@@ -749,7 +773,9 @@ export function createKeeper(deps: KeeperDeps) {
       there = end !== "abandoned";
       for (let tries = 0; there && !abandoned(mine) && !spoke() && !port.state().paused; tries++) {
         const behind = await measure(mine, leader);
+        why = behind === null ? "unmeasured" : "beside";
         if (behind === null || behind < BEHIND_SECONDS && -behind < AHEAD_SECONDS) break;
+        why = tries === JOIN_CORRECTIONS ? "tries" : "deadline";
         if (tries === JOIN_CORRECTIONS || deps.now() + JOIN_CORRECTION_MS > deadlineMs) break;
         const seeks = behind >= BEHIND_SECONDS || -behind >= HOLD_LIMIT_SECONDS;
         deps.log(`remote_sync event=join_correcting gap_ms=${ms(-behind)} path=${seeks ? "seek" : "stop"}`);
@@ -769,8 +795,10 @@ export function createKeeper(deps: KeeperDeps) {
       if (gone() || remotePlayerPort() !== port) return false;
       if (spoke()) apart = true;
       else if (!there) return false;
+      if (spoke()) why = "viewer";
+      else if (late()) why = "deadline";
       drift.joined(deps.now());
-      log("joined", port, leader(), null, true);
+      log("joined", port, leader(), null, true, ` why=${why} took_ms=${Math.round(deps.now() - openedAt)}`);
       return true;
     } finally {
       window.clearInterval(watch);
@@ -786,7 +814,7 @@ export function createKeeper(deps: KeeperDeps) {
   // -------------------------------------------------------------------------
 
   /** One line per event, for judging it on real devices, as Android's `remote_sync`. */
-  function log(event: string, port: RemotePlayerPort, leader: LeaderSample | null, step: CorrectionStep | null = null, always = false) {
+  function log(event: string, port: RemotePlayerPort, leader: LeaderSample | null, step: CorrectionStep | null = null, always = false, more = "") {
     const now = deps.now();
     if (!always && event === logged && now - loggedAt < LOG_MS) return;
     const at = here(port) ?? port.position();
@@ -797,7 +825,7 @@ export function createKeeper(deps: KeeperDeps) {
     deps.log(`remote_sync event=${event} at_ms=${Date.now()} position_ms=${ms(at)} gap_ms=${leader ? ms(at - leader.position) : "null"} ` +
       `path=${step === null ? "none" : step === "hold" ? "stop" : "seek"} player=${state.player ?? "unknown"} paused=${state.paused} ` +
       `start_ms=${ms(timings.start)} seek_ms=${ms(timings.seek)} release_ms=${ms(timings.release)} resume_ms=${ms(timings.resume)} ` +
-      `aim_past_ms=${ms(shortfalls.of(state.fileId))} rtt_ms=${deps.rttMs() ?? "null"}`);
+      `aim_past_ms=${ms(shortfalls.of(state.fileId, state.player === "direct"))} rtt_ms=${deps.rttMs() ?? "null"}${more}`);
   }
 
   /** The app is hidden, the sign-in changed or the server gave this TV a new id. */
