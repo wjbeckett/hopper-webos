@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation, TRANSLATION_POLL_SECONDS, TRANSLATION_QUIET_SECONDS } from "./descriptionTranslation";
+import { claimAutoTranslation, hasMachineTranslatedOverview, mergeTranslatedEpisodes, releaseAutoTranslation, runDescriptionTranslation, TRANSLATION_POLL_SECONDS, TRANSLATION_QUIET_SECONDS } from "./descriptionTranslation";
 
 const noWait = async () => undefined;
 
@@ -111,5 +111,24 @@ describe("hasMachineTranslatedOverview", () => {
     expect(hasMachineTranslatedOverview(["overview"])).toBe(true);
     expect(hasMachineTranslatedOverview(["tagline"])).toBe(false);
     expect(hasMachineTranslatedOverview(undefined)).toBe(false);
+  });
+});
+
+describe("mergeTranslatedEpisodes", () => {
+  const episodes = [
+    { Id: "e1", Overview: "One", PendingTranslationLanguage: "fr" },
+    { Id: "e2", Overview: "Two", PendingTranslationLanguage: "fr" }
+  ];
+
+  it("keeps the list when a read changed nothing", () => {
+    expect(mergeTranslatedEpisodes(episodes, episodes.map(episode => ({ ...episode })))).toBe(episodes);
+    expect(mergeTranslatedEpisodes(episodes, [])).toBe(episodes);
+  });
+
+  it("replaces only the episodes a read changed", () => {
+    const merged = mergeTranslatedEpisodes(episodes, [{ Id: "e1", Overview: "Un", PendingTranslationLanguage: undefined }, { ...episodes[1] }]);
+    expect(merged).not.toBe(episodes);
+    expect(merged[0]).toMatchObject({ Overview: "Un", PendingTranslationLanguage: undefined });
+    expect(merged[1]).toBe(episodes[1]);
   });
 });

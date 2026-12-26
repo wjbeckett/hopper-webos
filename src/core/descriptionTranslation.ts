@@ -67,6 +67,33 @@ export async function runDescriptionTranslation(options: {
   }
 }
 
+type TranslatedText = {
+  Id: string;
+  Overview?: string | null;
+  MachineTranslatedFields?: string[];
+  PendingTranslationLanguage?: string | null;
+};
+
+/**
+ * A season's episodes with the descriptions a later read brought. Episodes it didn't change keep
+ * their objects, and the list is the same one when none did, so a read that found nothing new
+ * redraws nothing.
+ */
+export function mergeTranslatedEpisodes<T extends TranslatedText>(episodes: T[], fresh: T[]): T[] {
+  const byId = new Map(fresh.map(episode => [episode.Id, episode]));
+  let changed = false;
+  const merged = episodes.map(episode => {
+    const row = byId.get(episode.Id);
+    if (!row) return episode;
+    const overview = row.Overview ?? episode.Overview;
+    if (overview === episode.Overview && row.PendingTranslationLanguage === episode.PendingTranslationLanguage
+      && String(row.MachineTranslatedFields) === String(episode.MachineTranslatedFields)) return episode;
+    changed = true;
+    return { ...episode, Overview: overview, MachineTranslatedFields: row.MachineTranslatedFields, PendingTranslationLanguage: row.PendingTranslationLanguage };
+  });
+  return changed ? merged : episodes;
+}
+
 const autoStarted = new Set<string>();
 
 /** "auto" mode starts a translation once per title and language while one is running or has landed. */

@@ -20,7 +20,7 @@ import { childFacts, childsApp } from "../core/childProfile";
 import { seriesEpisodeFacts, titleFacts } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
-import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
+import { claimAutoTranslation, hasMachineTranslatedOverview, mergeTranslatedEpisodes, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -492,14 +492,11 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       refetchPending: async () => {
         const fresh = await getEpisodes(session, series.Id, number, series.LibraryId);
         if (alive) {
-          const byId = new Map(fresh.map(episode => [episode.Id, episode]));
-          setEpisodesBySeason(current => ({
-            ...current,
-            [number]: (current[number] ?? []).map(episode => {
-              const row = byId.get(episode.Id);
-              return row ? { ...episode, Overview: row.Overview ?? episode.Overview, MachineTranslatedFields: row.MachineTranslatedFields, PendingTranslationLanguage: row.PendingTranslationLanguage } : episode;
-            })
-          }));
+          setEpisodesBySeason(current => {
+            const episodes = current[number] ?? [];
+            const merged = mergeTranslatedEpisodes(episodes, fresh);
+            return merged === episodes ? current : { ...current, [number]: merged };
+          });
         }
         return fresh.find(episode => episode.PendingTranslationLanguage)?.PendingTranslationLanguage;
       },
