@@ -79,6 +79,8 @@ let rawSuggestions: Suggestion[] = [];
 let votedIds = new Set<string>();
 /** Counts socket suggestion broadcasts, so an HTTP read that overlapped one keeps its newer tallies. */
 let socketSuggestionsSeq = 0;
+/** Counts socket room snapshots, so an HTTP answer that one overtook doesn't replace it. */
+let socketSnapshotSeq = 0;
 const listeners = new Set<Listener>();
 const capabilities = new Map<string, WatchPartyCapabilities>();
 
@@ -169,6 +171,9 @@ function onEvent(event: RoomEvent) {
       break;
     case "snapshot":
       if (event.room.roomId !== party.proof.roomId) return;
+      // An older state than the one here, such as one an HTTP answer has overtaken.
+      if (event.room.phase !== "ended" && event.room.generation < party.room.generation) return;
+      socketSnapshotSeq += 1;
       party = { ...party, room: event.room };
       attachEcho = event.room.attachedSessionId ? { epoch: connectionEpoch, sessionId: event.room.attachedSessionId } : null;
       if (event.room.phase === "ended") { finish("ended"); return; }
@@ -218,17 +223,26 @@ function finish(reason: PartyEndReason) {
   publish();
 }
 
-/** Takes a room answer from the HTTP side, when it is still this party's room. */
-function applyRoom(room: RoomSnapshot) {
+/**
+ * Takes a room answer from the HTTP side, when it is still this party's room and no older than the
+ * state here, as Android's repository does: a newer `generation` wins, and an equal one only when
+ * no socket snapshot arrived since the request started (`seqAtRequest`), so a slow answer never
+ * takes the room back.
+ */
+function applyRoom(room: RoomSnapshot, seqAtRequest: number) {
   if (!party || room.roomId !== party.proof.roomId) return;
+  const newer = room.phase === "ended" || room.generation > party.room.generation
+    || (room.generation === party.room.generation && socketSnapshotSeq === seqAtRequest);
+  if (!newer) return;
   party = { ...party, room };
   publish();
 }
 
 async function refreshRoom() {
   if (!party || !partySession) return;
+  const seq = socketSnapshotSeq;
   try {
-    applyRoom(await getRoom(partySession, party.proof));
+    applyRoom(await getRoom(partySession, party.proof), seq);
   } catch {
     // The socket's next snapshot covers it.
   }
@@ -239,7 +253,10 @@ export async function hostParty(session: Session, stage?: RoomSelection): Promis
   leaveParty();
   const entry = await createRoom(session, "host_pick");
   adopt(session, entry.proof, entry.room);
-  if (stage) applyRoom(await stageSelection(session, entry.proof, stage));
+  if (stage) {
+    const seq = socketSnapshotSeq;
+    applyRoom(await stageSelection(session, entry.proof, stage), seq);
+  }
 }
 
 /** Joins by an 8-character code. Leaves any party this TV is in. */
@@ -282,7 +299,8 @@ async function roomAction(call: (session: Session, proof: RoomProof) => Promise<
   const current = party;
   const session = partySession;
   if (!current || !session) throw new Error("You're not in a Watch Party.");
-  applyRoom(await call(session, current.proof));
+  const seq = socketSnapshotSeq;
+  applyRoom(await call(session, current.proof), seq);
 }
 
 export function stageTitle(selection: RoomSelection): Promise<void> {
@@ -332,16 +350,17 @@ export async function followSelection<T>(
   let target = room;
   for (;;) {
     if (!target.selectedContentId) return "lobby";
-    let item: T;
+    let answer: { item: T } | null;
     try {
-      item = await read(target.selectedContentId, target.selectedLibraryId);
+      answer = { item: await read(target.selectedContentId, target.selectedLibraryId) };
     } catch {
-      return stillWanted() ? "lobby" : null;
+      answer = null;
     }
     if (!stillWanted()) return null;
     const latest = party?.room.roomId === target.roomId ? party.room : null;
     if (!latest || latest.phase !== "playing") return "lobby";
-    if (latest.selectionRevision === target.selectionRevision) return { item, room: latest };
+    // A title that couldn't be read matters only while the room is still on it.
+    if (latest.selectionRevision === target.selectionRevision) return answer ? { item: answer.item, room: latest } : "lobby";
     target = latest;
   }
 }
@@ -623,9 +642,10 @@ export async function requestSourceFallback(selectionRevision: number, failedFil
   const session = partySession;
   const approved = FALLBACK_REASONS.find(candidate => candidate === reason?.trim().toLowerCase());
   if (!current || !session || !approved || current.room.selectionRevision !== selectionRevision) return false;
+  const seq = socketSnapshotSeq;
   try {
     const room = await reportSourceFallback(session, current.proof, selectionRevision, String(failedFileId), approved);
-    applyRoom(room);
+    applyRoom(room, seq);
     return room.selectionRevision !== selectionRevision;
   } catch {
     return false;
