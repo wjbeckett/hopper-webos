@@ -8,7 +8,7 @@ import { episodeCount } from "../core/episodeRange";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { readMemberStates } from "../core/watchParty";
 import { EpisodeList, episodeLine, memberSummary } from "../core/watchPartyEpisodes";
-import { focusNavigationTarget, placeRailItem, resetSlidingRail } from "../navigation/spatial";
+import { focusNavigationTarget, heldRailKeyTooSoon, placeRailItem, resetSlidingRail } from "../navigation/spatial";
 import type { Session, SiloItem } from "../types";
 import { ArtworkImage } from "./ArtworkImage";
 
@@ -101,6 +101,7 @@ export function WatchPartyEpisodes({ session, series, caps, members, suggest, co
     if (!event.key.startsWith("Arrow") || covered) return;
     event.preventDefault();
     event.stopPropagation();
+    if (heldRailKeyTooSoon(event)) return;
     const active = event.target as HTMLElement;
     const row = active.closest(".season-tabs, .episode-rail");
     let next: HTMLElement | null = null;
