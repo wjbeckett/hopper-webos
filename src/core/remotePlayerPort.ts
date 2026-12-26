@@ -78,6 +78,14 @@ export function remoteStartTitle(command: RemoteCommand): RemoteStartTitle | nul
   };
 }
 
+/**
+ * A screen joining a group opens ahead of the others, which near the end of a title could be past it
+ * and finish it: this far before the end at most.
+ */
+export function joinStart(position: number, duration: number | undefined): number {
+  return duration && duration > 0 ? Math.min(position, Math.max(0, duration - 2)) : position;
+}
+
 /** The start as the player's own choices: this file, and the tracks named. */
 export function remoteStartChoices(start: RemoteStartTitle): PlaybackChoices {
   return {
@@ -110,6 +118,12 @@ export type RemotePlayerState = {
   audioIndex?: number;
   /** -1 is Off. */
   subtitleIndex?: number;
+  /** Who plays the stream, for the sync log and hls.js's longer hold. */
+  player?: "direct" | "tv-hls" | "hlsjs";
+  /** The sleep timer paused it, so its group doesn't start it again. */
+  asleep?: boolean;
+  /** The viewer is moving along the timeline. */
+  scrubbing?: boolean;
 };
 
 export type SeekResult = { kind: "landed"; position: number } | { kind: "failed" } | { kind: "replaced" };
@@ -135,8 +149,17 @@ export interface RemotePlayerPort {
    * `HOLD_LIMIT_MS`.
    */
   release(): boolean;
-  /** Seeks without changing whether it plays. Resolves once the picture is there, or can't get there. */
-  seek(seconds: number, byViewer?: boolean): Promise<SeekResult>;
+  /**
+   * Seeks without changing whether it plays. Resolves once the picture is there, or can't get there.
+   * `correction`: it keeps a group in step, so the player doesn't step on past a short landing.
+   */
+  seek(seconds: number, byViewer?: boolean, correction?: boolean): Promise<SeekResult>;
+  /** A hold or a seek that keeps a group in step: the waits it causes say nothing about the network. */
+  correcting(): void;
+  /** How often the viewer has played or paused in this player, by any way but this port. */
+  presses(): number;
+  /** Silences the picture while it is moved to where it is to stand; false puts the sound back as it was. */
+  mute(on: boolean): void;
   /**
    * Leaves the player, or only waits if it has closed already. True once the server has accepted the
    * stop of everything it started, a start still under way included; false when it didn't, and in a

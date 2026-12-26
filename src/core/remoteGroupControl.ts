@@ -57,6 +57,8 @@ export type GroupControlDeps = {
   failed(): void;
   /** The server has turned remote devices off (`capability_disabled`). */
   disabled(): void;
+  /** A Pause was carried out on this TV alone. */
+  pausedHere?(): void;
 };
 
 /** `contentId` is what the leader played at the press, `ownContentId` what this TV did. */
@@ -112,7 +114,10 @@ export function createGroupControls(deps: GroupControlDeps) {
   function carryOutHere(asked: Asked[]) {
     const last = new Map<boolean, GroupPress>();
     asked.forEach(entry => last.set(seeks(entry.press), entry.press));
-    last.forEach(press => press.here());
+    last.forEach(press => {
+      press.here();
+      if (press.action === "pause") deps.pausedHere?.();
+    });
   }
 
   /** No server is going to carry out what is open or waiting, so this TV does. */
@@ -248,6 +253,8 @@ export function createGroupControls(deps: GroupControlDeps) {
     seekOrigin(sessionId: string | undefined, live: number): number {
       return (groupSource(deps.snapshot(), sessionId) && pending(sessionId, true)?.position) ?? live;
     },
+    /** A Play, Pause or seek of the viewer's for `sessionId` isn't carried out here yet. */
+    busy: (sessionId: string) => Boolean(pending(sessionId, false) || pending(sessionId, true)),
     /** A command for a control the viewer at this TV asked for. */
     own: (operationId: string) => own.includes(operationId),
     /** This TV has already gone its own way on `operationId`: its command is not to be run again. */

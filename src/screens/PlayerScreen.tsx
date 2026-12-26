@@ -68,9 +68,10 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
-import { remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
+import { joinStart, remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
 import { useRemotePlayerPort } from "./playerRemotePort";
 import { groupControls, type GroupAction } from "../core/remoteGroupControl";
+import { joiningAttempt } from "../core/remoteStatus";
 import { nextUpBack } from "../core/playerSettings";
 import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import { markerRanges, rangeKey, upNextStart } from "../core/markerTimeline";
@@ -893,13 +894,24 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Paused from elsewhere, so no pause screen; a hold or a start under way sends no event to say so.
       if (!was) setPausedHere(false);
     },
-    seek: (seconds, onFailed, byViewer) => {
+    seek: (seconds, onFailed, byViewer, correction) => {
       // The viewer's own, back from their group: a scan they have started since is left to them.
-      if (byViewer) { seekToPosition(seconds, onFailed); return true; }
+      if (byViewer) {
+        seekToPosition(seconds, onFailed);
+        if (correction) seekStep.current = null;
+        return true;
+      }
       portSeek.current = true;
-      try { userSeek(seconds, onFailed); } finally { portSeek.current = false; }
+      try {
+        // Keeping in step is nobody's seek: it leaves a scan the viewer is making alone.
+        if (correction) seekToPosition(seconds, onFailed);
+        else userSeek(seconds, onFailed);
+      } finally { portSeek.current = false; }
+      // The group aims past a short landing itself (#526); a step further on would undo its cue.
+      if (correction) seekStep.current = null;
       return true;
     },
+    quiet: () => bufferQuality.quiet(),
     exit: () => {
       leftForRemoteStop.current = true;
       exitPlayer();
@@ -1577,7 +1589,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
       // A party starts at the room's position exactly; the room's commands correct the rest.
       // So does a remote start (#526): exactly where the other device says, with no rewind.
-      const playbackStart = remote ? remote.position : party ? startPosition ?? 0 : startPosition === 0
+      const playbackStart = remote ? remote.joining ? joinStart(remote.position, selectedVersion.duration) : remote.position : party ? startPosition ?? 0 : startPosition === 0
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
       // A book of several files (#285): the position is the book's, so start the part it falls in,
@@ -2193,7 +2205,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const kind = offer.range.kind as PillKind;
     const bounds = { start: offer.range.start, end: offer.range.end };
     // A party or a group never skips on its own: each screen would seek alone. The pill asks instead.
-    const action = partyRef.current || inGroup() ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
+    // Nor does a screen still coming in to one, which isn't listed as in it yet.
+    const joining = remote != null && joiningAttempt() === remote.attemptId;
+    const action = partyRef.current || inGroup() || joining ? "offer" : markerAction(kind, introSkipMode, autoSkipCredits, autoSkipRecap);
     if (action === "skip") {
       if (!autoSkippedMarkers.current.has(key)) {
         autoSkippedMarkers.current.add(key);
@@ -3733,7 +3747,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // their combined index, the numbers a phone sends a Roku-type TV.
   remoteRef.current = {
     snapshot: () => {
-      const video = videoRef.current;
       return {
         contentId: item.Id,
         sessionId: plan?.session_id,
@@ -3753,7 +3766,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         activeQualityId: qualityRef.current,
         isQualitySwitching: busy && Boolean(plan),
         playbackSpeed: 1, // no speed control (no_playback_speed, #159)
-        isMuted: Boolean(video?.muted),
+        isMuted: remotePort.muted(),
         hasNextEpisode: Boolean(upNext),
         nextEpisodeTitle: upNext ? upNext.Name : undefined
       };
@@ -3802,9 +3815,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           if (!command.value) return refused("No quality given.");
           selectQuality({ label: command.value });
           break;
-        case "set_muted": if (video && command.enabled != null) video.muted = command.enabled; break;
+        case "set_muted": if (command.enabled != null) remotePort.setMuted(command.enabled); break;
         // The TV's volume can't be set by an app, so a level only mutes (0) or unmutes, as on Roku.
-        case "set_volume": if (video && command.volume != null) video.muted = command.volume <= 0; break;
+        case "set_volume": if (command.volume != null) remotePort.setMuted(command.volume <= 0); break;
         default: return refused("Not available on this TV.");
       }
       return { ok: true as const };
@@ -3836,7 +3849,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       duration: playingFile?.duration ?? 0,
       audioIndex: tracks?.audio?.index,
       // A plan without a subtitle track shows none.
-      subtitleIndex: tracks ? tracks.subtitle?.index ?? -1 : undefined
+      subtitleIndex: tracks ? tracks.subtitle?.index ?? -1 : undefined,
+      player: tvHlsPlayer.current ? "tv-hls" : hlsRef.current ? "hlsjs" : "direct",
+      asleep: slept.current,
+      scrubbing: ui.current.scrubPreview != null || Boolean(ui.current.cleanSeek) || ui.current.autoSeekRate !== 0
     };
   };
   /** The stream has a frame: what a remote start waits for (#526). */

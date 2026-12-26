@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteCommand, RemoteOperationRequest, RemoteResponseRequest, RemoteSnapshot, RemoteSyncRequest } from "../api/remotePlayback";
 import { ApiError } from "../api/errors";
-import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
+import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, JOINING_STATUS, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
 import { currentAppNotice } from "./appNotice";
 import { groupControls } from "./remoteGroupControl";
 import { registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
-import { currentRemoteStatus } from "./remoteStatus";
+import { currentRemoteStatus, joiningAttempt } from "./remoteStatus";
 
 const ATTEMPT = "11111111-2222-3333-4444-555555555555";
 
@@ -87,6 +87,9 @@ function fakePlayer(over: Partial<RemotePlayerState> = {}) {
       pause: (byViewer?: boolean) => { player.calls.push(byViewer ? "own pause" : "pause"); state.paused = true; return true; },
       hold: () => true,
       release: () => true,
+      correcting: () => undefined,
+      mute: () => undefined,
+      presses: () => 0,
       seek: (seconds: number, byViewer?: boolean) => { player.calls.push(`${byViewer ? "own " : ""}seek ${seconds}`); player.at = seconds; return Promise.resolve({ kind: "landed" as const, position: seconds }); },
       stop: () => { player.calls.push("stop"); player.unregister(); return Promise.resolve(player.stops); }
     }
@@ -155,9 +158,9 @@ afterEach(async () => {
 });
 
 describe("presence", () => {
-  it("registers as a Roku-class screen with no features, then waits for changes", async () => {
+  it("registers as a Roku-class screen that takes an add without an offer, then waits for changes", async () => {
     await begin();
-    expect(server.syncs[0]).toEqual({ name: "Living Room", platform: "roku", revision: 0, wait_ms: 0 });
+    expect(server.syncs[0]).toEqual({ name: "Living Room", platform: "roku", features: ["direct_start"], revision: 0, wait_ms: 0 });
     expect(server.syncs[1]).toMatchObject({ revision: 1, wait_ms: 10_000 });
     expect(server.open).toBe(1);
     await pass(25_000);
@@ -269,14 +272,96 @@ describe("presence", () => {
 });
 
 describe("a start", () => {
-  it("answers an offer, declines an add, and fails one while a title plays", async () => {
+  it("answers an offer, an add too, and fails one while a title plays", async () => {
     await begin();
     await deliver([command("offer")]);
     await deliver([command("offer", { id: "c2", operation_action: "add" })]);
     fakePlayer();
     await deliver([command("offer", { id: "c3" })]);
-    expect(results()).toEqual(["ready", "declined", "failed"]);
-    expect(wake).toHaveBeenCalledTimes(1);
+    expect(results()).toEqual(["ready", "ready", "failed"]);
+    expect(wake).toHaveBeenCalledTimes(2);
+  });
+
+  it("declines an add that comes with no offer while a title plays", async () => {
+    fakePlayer();
+    await begin();
+    await deliver([startCommand({ operation_action: "add" })]);
+    expect(results()).toEqual(["declined"]);
+    expect(opened).toEqual([]);
+  });
+
+  /** Once told to play, the fake player plays on beside a phone that was at 600 s when `began`. */
+  function playsOn(player: ReturnType<typeof fakePlayer>, began: number) {
+    const position = () => player.state.paused ? player.at : 600 + (Date.now() - began) / 1000;
+    player.port.position = position;
+    player.port.watch = listener => {
+      const timer = setInterval(() => listener({ position: position(), atMs: Date.now(), paused: player.state.paused }), 50);
+      return () => clearInterval(timer);
+    };
+  }
+
+  it("comes in beside a group for an add, and only then answers started", async () => {
+    const phone = { id: "phone", name: "Phone", platform: "android", leader: false, session_id: "S9", content_id: "m1", file_id: "7", position: 600, paused: false };
+    const began = Date.now();
+    const snapshot = server.snapshot;
+    // The phone plays on, and every snapshot says where it has got to.
+    server.snapshot = () => ({ ...snapshot(), devices: [{ ...phone, position: 600 + (Date.now() - began) / 1000 }] });
+    await begin();
+    await deliver([startCommand({ operation_action: "add" })]);
+    // Opened ahead of the others and paused: four seconds to start, one and a half to spare.
+    expect(opened[0]).toMatchObject({ paused: true, joining: true });
+    expect(opened[0].position).toBeGreaterThan(605);
+    expect(currentRemoteStatus()).toBe(JOINING_STATUS);
+    const player = fakePlayer({ paused: true });
+    player.at = opened[0].position;
+    playsOn(player, began);
+    opened[0].outcome({ kind: "started", sessionId: "S1", attemptId: ATTEMPT, position: player.at, paused: true });
+    await pass(2_000);
+    expect(results()).toEqual([]);
+    expect(player.calls).not.toContain("play");
+    await pass(15_000);
+    expect(player.calls).toContain("play");
+    await pass(5_000);
+    expect(results()).toEqual(["started"]);
+    expect(currentRemoteStatus()).toBeNull();
+  });
+
+  /** A phone that plays on at 600 s, and an `add` or `next` that this TV is opening. */
+  async function joiningBesideAPhone(operation: "add" | "next") {
+    const phone = { id: "phone", name: "Phone", platform: "android", leader: false, session_id: "S9", content_id: "m1", file_id: "7", position: 600, paused: false };
+    const began = Date.now();
+    const snapshot = server.snapshot;
+    server.snapshot = () => ({ ...snapshot(), devices: [{ ...phone, position: 600 + (Date.now() - began) / 1000 }] });
+    await begin();
+    await deliver([startCommand({ operation_action: operation })]);
+    const player = fakePlayer({ paused: true });
+    player.at = opened[0].position;
+    playsOn(player, began);
+    opened[0].outcome({ kind: "started", sessionId: "S1", attemptId: ATTEMPT, position: player.at, paused: true });
+    await pass(1_000);
+    return player;
+  }
+
+  it("says nothing failed when Back leaves a title while it joins", async () => {
+    const player = await joiningBesideAPhone("add");
+    player.unregister();
+    await pass(2_000);
+    expect(results()).toEqual(["failed"]);
+    expect(currentAppNotice()).toBeFalsy();
+  });
+
+  it("comes into a group's next episode as it does for an add", async () => {
+    await joiningBesideAPhone("next");
+    expect(opened[0]).toMatchObject({ paused: true, joining: true });
+    expect(opened[0].position).toBeGreaterThan(605);
+  });
+
+  it("is joining until the server has taken `started`", async () => {
+    await joiningBesideAPhone("add");
+    expect(joiningAttempt()).toBe(ATTEMPT);
+    await pass(20_000);
+    expect(results()).toEqual(["started"]);
+    expect(joiningAttempt()).toBeNull();
   });
 
   it("opens the player and answers started once, with the first frame's position", async () => {

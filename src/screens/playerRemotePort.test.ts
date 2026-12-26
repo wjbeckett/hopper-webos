@@ -478,6 +478,32 @@ describe("the port's edges", () => {
     await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   }
 
+  it("counts the viewer's Play and Pause, and none of the port's", async () => {
+    await playing();
+    await run(() => port().hold());
+    await run(() => port().release());
+    await run(() => port().pause());
+    await run(() => port().play());
+    expect(port().presses()).toBe(0);
+    await run(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaPause", keyCode: 19, bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "MediaPause", keyCode: 19, bubbles: true }));
+    });
+    expect([port().presses(), media.paused]).toEqual([1, true]);
+  });
+
+  it.each([["set_muted", { enabled: true }, true], ["set_volume", { volume: 0 }, true], ["set_muted", { enabled: false }, false]])(
+    "keeps a phone's %s through the port's own mute", async (name, value, muted) => {
+      await playing();
+      const phone = () => vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
+      await run(() => port().mute(true));
+      await run(() => phone().command({ name, ...value } as never));
+      expect(video().muted).toBe(true);
+      expect(phone().snapshot().isMuted).toBe(muted);
+      await run(() => port().mute(false));
+      expect(video().muted).toBe(muted);
+    });
+
   it("does nothing once its player has closed", async () => {
     await playing();
     const held = port();
@@ -612,6 +638,29 @@ describe("the viewer's presses in a group (#526)", () => {
       expect(media.paused).toBe(false);
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
       expect(media.paused).toBe(paused);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a hold without playing once the sleep timer has run out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      const click = (selector: string, text?: string) => act(async () => {
+        Array.from(host!.querySelectorAll<HTMLElement>(selector)).find(element => text == null || element.textContent?.startsWith(text))!.click();
+      });
+      await act(async () => { port().hold(); });
+      await click("button[aria-label='Playback']");
+      await click("button", "Sleep timer");
+      await click("button", "15m");
+      vi.setSystemTime(Date.now() + 15 * 60_000);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      // A correction is called off the moment the timer runs out.
+      const plays = media.plays;
+      await act(async () => { port().release(); });
+      expect([media.plays, media.paused, port().state().held, port().state().asleep]).toEqual([plays, true, false, true]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(media.paused).toBe(true);
     } finally {
       vi.useRealTimers();
     }

@@ -14,6 +14,8 @@ const NOTICE_MS = 4_000;
 const PROGRESS_CHECK_MS = 250;
 /** The playhead standing still this long while playing is a wait, reported or not. */
 const STUCK_MS = 750;
+/** How long after a group's correction a wait is the seek's: a TV's HLS seek took up to 3.5 s (#526). */
+export const CORRECTION_QUIET_MS = 8_000;
 
 /** The controller's view of a plan. `adoptionId` is unique per adoption; the server plan_id can repeat. */
 export function bufferingPlanOf(plan: PlaybackPlan, adoptionId: string, quality: string) {
@@ -103,6 +105,8 @@ export function usePlayerBufferingQuality(options: {
   const starting = useRef(false);
   /** The watch's pause transition, so a viewer's pause during the start ends a wait in progress. */
   const pauseWatch = useRef<() => void>(() => undefined);
+  /** Until then waits are a Silo Control correction's, not the network's (#526). */
+  const quietUntil = useRef(0);
 
   const controller = useMemo(() => new BufferingQualityController({
     clock: () => performance.now(),
@@ -134,12 +138,15 @@ export function usePlayerBufferingQuality(options: {
     if (!video) return;
     let phase: "playing" | "waiting" | "paused" = "paused";
     let rendererCheck: number | undefined;
+    let correctionCheck: number | undefined;
     let rendererSince = 0;
     let lastTime = -1;
     let stillSince = 0;
     const stopRendererCheck = () => { window.clearInterval(rendererCheck); rendererCheck = undefined; };
+    const stopCorrectionCheck = () => { window.clearInterval(correctionCheck); correctionCheck = undefined; };
     const playing = () => {
       stopRendererCheck();
+      stopCorrectionCheck();
       starting.current = false;
       flags.current = { seeking: false, reload: false };
       if (phase === "playing") return;
@@ -151,11 +158,25 @@ export function usePlayerBufferingQuality(options: {
       if ((video.paused && !starting.current) || phase === "waiting") return;
       phase = "waiting";
       stopRendererCheck();
-      const cause = flags.current.seeking ? "seek" : flags.current.reload ? "reload" : bufferedAheadMs(video) > RENDERER_WAIT_BUFFER_MS ? "renderer" : "network";
+      stopCorrectionCheck();
+      const corrected = performance.now() < quietUntil.current;
+      const cause = corrected || flags.current.seeking ? "seek" : flags.current.reload ? "reload" : bufferedAheadMs(video) > RENDERER_WAIT_BUFFER_MS ? "renderer" : "network";
       // Only a network stall starts the recovery window over; other waits only stop its clock.
       if (cause === "network") recovery.interrupted();
       else recovery.held();
       controller.onWaiting(cause);
+      // A correction's wait that outlasts it is an ordinary one.
+      if (corrected) {
+        correctionCheck = window.setInterval(() => {
+          // Paused during its seek: judged once it is meant to play again.
+          if (performance.now() < quietUntil.current || video.paused && !starting.current) return;
+          stopCorrectionCheck();
+          flags.current.seeking = false;
+          phase = "playing";
+          waiting();
+        }, WAIT_CHECK_MS);
+        return;
+      }
       if (cause !== "renderer") return;
       rendererSince = performance.now();
       rendererCheck = window.setInterval(() => {
@@ -171,6 +192,7 @@ export function usePlayerBufferingQuality(options: {
     const paused = () => {
       stopRendererCheck();
       if (video.seeking || phase === "paused") return;
+      stopCorrectionCheck();
       phase = "paused";
       // The end of the media is not a pause: its summary keeps the window it played.
       if (video.ended) recovery.held();
@@ -211,6 +233,7 @@ export function usePlayerBufferingQuality(options: {
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopRendererCheck();
+      stopCorrectionCheck();
       window.clearInterval(watch);
       video.removeEventListener("playing", onPlayingEvent);
       video.removeEventListener("waiting", waiting);
@@ -296,7 +319,10 @@ export function usePlayerBufferingQuality(options: {
 
   const setMode = useCallback((mode: BufferingQualityMode) => controller.setMode(mode), [controller]);
 
-  return { controller, pill, notice, adopt, trackMediaRequest, noteTransportError, noteStarting, setMode };
+  /** A Silo Control correction is being made (#526): the waits that follow are its own. */
+  const quiet = useCallback(() => { quietUntil.current = performance.now() + CORRECTION_QUIET_MS; }, []);
+
+  return { controller, pill, notice, adopt, trackMediaRequest, noteTransportError, noteStarting, setMode, quiet };
 }
 
 export const BUFFERING_COPY = {
