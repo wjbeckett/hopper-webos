@@ -2872,11 +2872,19 @@ textarea:hover:not(:focus) {
   min-width: 360px;
 }
 
-/* A hidden copy of the pinned names, to measure how many fit. */
-.nav-measure {
+/* A hidden copy of the pinned names, to measure how many fit. Clipped to nothing, or a long row
+   of them would widen the page. */
+.nav-measure-clip {
   position: absolute;
   top: 0;
   left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.nav-measure {
+  width: max-content;
   display: flex;
   visibility: hidden;
   pointer-events: none;

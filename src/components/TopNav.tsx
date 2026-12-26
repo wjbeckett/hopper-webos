@@ -13,6 +13,9 @@ type CalloutIconName = "sparkles" | "grid" | "collections" | "heart" | "bookmark
 /** Libraries to a page of More: with its page row and a view menu, inside 1080px at the largest text. */
 const MORE_PAGE_SIZE = 8;
 
+/** The width a library's views take beside its row: the gap and the menu's own width. */
+const VIEWS_ROOM = 9 + 280;
+
 function isLibraryMenu(id: NavId): id is LibraryGroup {
   return id === "movies" || id === "series" || id === "music" || id === "audiobooks";
 }
@@ -88,7 +91,7 @@ export function TopNav({
   const opening = (library: SiloLibrary) => openingView(libraryChoices, library, hasCollections(library));
   // How many pinned libraries are on the menu itself; the rest are under More.
   const [fit, setFit] = useState({ shown: Number.POSITIVE_INFINITY, crowded: false });
-  const [, setResized] = useState(0);
+  const [resized, setResized] = useState(0);
   const headerRef = useRef<HTMLElement>(null);
   const overflow = pins.slice(Math.min(fit.shown, pins.length));
   const navItems: { id: NavId; label: string; library?: SiloLibrary }[] = [
@@ -104,6 +107,9 @@ export function TopNav({
     ...(childsApp(session) ? [] : [{ id: "calendar" as const, label: "Calendar" }])
   ];
   const hasMenu = (id: NavId) => isLibraryMenu(id) || id === "forYou" || id === "more" || id.startsWith("library-");
+
+  // What the row holds apart from the choice of pins shown, which the measuring itself makes.
+  const rowKey = [...navItems.filter(item => !item.library && item.id !== "more").map(item => item.id), ...pins.map(library => library.name)].join("|");
 
   // Measured before it is painted, from the other items and a hidden copy of the pinned names.
   useLayoutEffect(() => {
@@ -123,8 +129,8 @@ export function TopNav({
     const total = used + names.slice(0, shown).reduce((sum, width) => sum + width + gap, 0) + (shown < names.length ? more + gap : 0);
     // Too wide to stay centred without running under the clock: start beside the logo.
     const crowded = total > 2 * (end - (box.left + box.width / 2));
-    if (shown !== fit.shown || crowded !== fit.crowded) setFit({ shown, crowded });
-  });
+    setFit(current => current.shown === shown && current.crowded === crowded ? current : { shown, crowded });
+  }, [rowKey, resized]);
 
   // Fonts arriving, the profile's text size, the clock and the window change those widths without a render here.
   const hasPins = pins.length > 0;
@@ -217,10 +223,18 @@ export function TopNav({
     );
   }
 
+  /** A list of libraries moves left as far as the views beside it need to stay on the screen. */
+  function keepViewsOnScreen(menu: HTMLDivElement | null) {
+    if (!menu) return;
+    menu.style.transform = "";
+    const over = menu.getBoundingClientRect().right + VIEWS_ROOM - (window.innerWidth - 16);
+    if (over > 0) menu.style.transform = `translateX(calc(-50% - ${over}px))`;
+  }
+
   /** Libraries to pick from, each opening its views beside it. */
   function cascade(section: AppSection, entries: SiloLibrary[], header: string, pager?: React.ReactNode) {
     return (
-      <div className="nav-callout nav-library-callout" role="menu" aria-label={header}>
+      <div className="nav-callout nav-library-callout" role="menu" aria-label={header} ref={keepViewsOnScreen}>
         <div data-nav-callout-group>
           {entries.map((library) => (
             <div className="nav-library-entry" key={library.id}>
@@ -283,9 +297,11 @@ export function TopNav({
         <HopperLockup />
       </div>
       {pins.length ? (
-        <div className="nav-measure" aria-hidden="true">
-          {pins.map(library => <span key={library.id} data-measure-pin><span className="nav-item-name">{library.name}</span></span>)}
-          <span data-measure-more>More</span>
+        <div className="nav-measure-clip" aria-hidden="true">
+          <div className="nav-measure">
+            {pins.map(library => <span key={library.id} data-measure-pin><span className="nav-item-name">{library.name}</span></span>)}
+            <span data-measure-more>More</span>
+          </div>
         </div>
       ) : null}
       <nav aria-label="Primary navigation" className={pins.length && fit.crowded ? "is-crowded" : undefined}>
@@ -310,7 +326,14 @@ export function TopNav({
                 aria-label={item.id === "search" ? "Search" : undefined}
                 aria-haspopup={hasMenu(item.id) ? "menu" : undefined}
                 aria-expanded={openMenu === item.id}
-                onFocus={() => { setMorePage(0); showMenu(item.id); }}
+                onFocus={() => {
+                  // More opens on the page that holds the library in use.
+                  if (item.id === "more" && openMenu !== "more") {
+                    const at = active === "pinned" ? overflow.findIndex(entry => entry.id === activeLibraryId) : -1;
+                    setMorePage(Math.max(0, Math.floor(at / MORE_PAGE_SIZE)));
+                  }
+                  showMenu(item.id);
+                }}
                 onClick={(event) => {
                   if (library) { selectSection("pinned", library.id, opening(library)); return; }
                   // More isn't a page: OK goes into its menu.

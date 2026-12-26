@@ -117,6 +117,22 @@ describe("libraries in the top menu (#621)", () => {
     expect(rows()[0]).toBe("Library 1");
   });
 
+  it("opens More on the page of the library in use, and keeps its views on the screen", async () => {
+    const many = Array.from({ length: 11 }, (_, at) => ({ id: at + 1, name: `Library ${at + 1}`, type: "movies" }));
+    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const width = this.tagName === "NAV" ? 500 : 100;
+      // The list of libraries ends 100px short of the screen.
+      const right = this.classList.contains("nav-library-callout") ? window.innerWidth - 100 : width;
+      return { left: right - width, right, width, top: 0, bottom: 40, height: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    await render(Object.fromEntries(many.map(library => [library.id, { pinned: true }])), "pinned", 10, many);
+    await focus(tab("more"));
+    expect(document.querySelector("[data-nav-library='10']")).not.toBeNull();
+    expect(document.querySelectorAll("[data-nav-library]")).toHaveLength(3);
+    expect(document.querySelector<HTMLElement>(".nav-library-callout")!.style.transform).toBe("translateX(calc(-50% - 205px))");
+    measured.mockRestore();
+  });
+
   it("lists under More the pinned libraries that don't fit", async () => {
     // A row 700 wide with 100-wide items: room for no pin beside the five of the menu and More.
     const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
