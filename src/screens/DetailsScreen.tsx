@@ -103,21 +103,25 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const playRef = useRef<HTMLButtonElement>(null);
   const onView = useMetadataAiOnView(session);
   const [translation, setTranslation] = useState<"idle" | "translating" | "failed">("idle");
-  const translationFor = useRef("");
+  /** The run in progress: one object per run, so a retry replaces one that is still reading quietly. */
+  const translationFor = useRef<{ id: string; language: string } | null>(null);
   const translateRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    translationFor.current = "";
     setTranslation("idle");
-    // Leaving the title stops a run in progress (it ends "abandoned" and frees the automatic claim).
-    return () => { translationFor.current = ""; };
+    // Leaving the title stops a run in progress and frees its automatic claim at once.
+    return () => {
+      const run = translationFor.current;
+      translationFor.current = null;
+      if (run) releaseAutoTranslation(run.id, run.language);
+    };
   }, [item.Id]);
 
   /** Android TV's translateDescription: request it, then read the item until the pending language clears. */
   async function translateDescription() {
     const language = detail.PendingTranslationLanguage;
     if (!language || translation === "translating") return;
-    const runKey = `${session.serverUrl}|${detail.Id}|${language}`;
-    translationFor.current = runKey;
+    const run = { id: detail.Id, language };
+    translationFor.current = run;
     setTranslation("translating");
     let latest: SiloItem | undefined;
     const result = await runDescriptionTranslation({
@@ -126,12 +130,14 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         latest = await getCatalogItem(session, detail.Id);
         return latest.PendingTranslationLanguage;
       },
-      isCurrent: () => translationFor.current === runKey
+      isCurrent: () => translationFor.current === run,
+      onQuiet: () => setTranslation("failed")
     });
-    // Not translated: let automatic mode try again the next time the title is opened.
-    if (result !== "translated") releaseAutoTranslation(detail.Id, language);
+    // Replaced by a retry, or the page was left (which has freed the claim).
     if (result === "abandoned") return;
-    translationFor.current = "";
+    // Not translated: let automatic mode try again the next time the title is opened.
+    if (result === "failed") releaseAutoTranslation(detail.Id, language);
+    translationFor.current = null;
     if (result === "failed") { setTranslation("failed"); return; }
     // The button goes with the pending language; focus moves to the new overview.
     const hadFocus = document.activeElement === translateRef.current;

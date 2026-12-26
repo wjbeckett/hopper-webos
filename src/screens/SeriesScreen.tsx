@@ -20,7 +20,7 @@ import { childFacts, childsApp } from "../core/childProfile";
 import { seriesEpisodeFacts, titleFacts } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
-import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
+import { claimAutoTranslation, hasMachineTranslatedOverview, mergeTranslatedEpisodes, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -141,12 +141,16 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const spoilerPreferences = useEpisodeSpoilerPreferences(session);
   const onView = useMetadataAiOnView(session);
   const [translation, setTranslation] = useState<"idle" | "translating" | "failed">("idle");
-  const translationFor = useRef("");
+  /** The run in progress: one object per run, so a retry replaces one that is still reading quietly. */
+  const translationFor = useRef<{ id: string; language: string } | null>(null);
   useEffect(() => {
-    translationFor.current = "";
     setTranslation("idle");
-    // Leaving the series stops a run in progress (it ends "abandoned" and frees the automatic claim).
-    return () => { translationFor.current = ""; };
+    // Leaving the series stops a run in progress and frees its automatic claim at once.
+    return () => {
+      const run = translationFor.current;
+      translationFor.current = null;
+      if (run) releaseAutoTranslation(run.id, run.language);
+    };
   }, [series.Id]);
   const [choices, setChoices] = useState<PlaybackChoices>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -438,8 +442,8 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   async function translateSeries() {
     const language = show.PendingTranslationLanguage;
     if (!language || translation === "translating") return;
-    const runKey = `${session.serverUrl}|${show.Id}|${language}`;
-    translationFor.current = runKey;
+    const run = { id: show.Id, language };
+    translationFor.current = run;
     setTranslation("translating");
     let latest: SiloItem | undefined;
     const result = await runDescriptionTranslation({
@@ -448,12 +452,14 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         latest = await getCatalogItem(session, show.Id);
         return latest.PendingTranslationLanguage;
       },
-      isCurrent: () => translationFor.current === runKey
+      isCurrent: () => translationFor.current === run,
+      onQuiet: () => setTranslation("failed")
     });
-    // Not translated: let automatic mode try again the next time the series is opened.
-    if (result !== "translated") releaseAutoTranslation(show.Id, language);
+    // Replaced by a retry, or the page was left (which has freed the claim).
     if (result === "abandoned") return;
-    translationFor.current = "";
+    // Not translated: let automatic mode try again the next time the series is opened.
+    if (result === "failed") releaseAutoTranslation(show.Id, language);
+    translationFor.current = null;
     if (result === "failed") { setTranslation("failed"); return; }
     const hadFocus = document.activeElement?.classList.contains("series-translate") === true;
     setTranslation("idle");
@@ -486,24 +492,25 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
       refetchPending: async () => {
         const fresh = await getEpisodes(session, series.Id, number, series.LibraryId);
         if (alive) {
-          const byId = new Map(fresh.map(episode => [episode.Id, episode]));
-          setEpisodesBySeason(current => ({
-            ...current,
-            [number]: (current[number] ?? []).map(episode => {
-              const row = byId.get(episode.Id);
-              return row ? { ...episode, Overview: row.Overview ?? episode.Overview, MachineTranslatedFields: row.MachineTranslatedFields, PendingTranslationLanguage: row.PendingTranslationLanguage } : episode;
-            })
-          }));
+          setEpisodesBySeason(current => {
+            const episodes = current[number] ?? [];
+            const merged = mergeTranslatedEpisodes(episodes, fresh);
+            return merged === episodes ? current : { ...current, [number]: merged };
+          });
         }
         return fresh.find(episode => episode.PendingTranslationLanguage)?.PendingTranslationLanguage;
       },
       isCurrent: () => alive
     }).then(result => {
-      // Failed, or left for another season or screen: returning to the season asks again.
-      // The server hands back the job already running rather than starting a second one.
-      if (result !== "translated") releaseAutoTranslation(season.Id, language);
+      // Failed: returning to the season asks again.
+      if (result === "failed") releaseAutoTranslation(season.Id, language);
     });
-    return () => { alive = false; };
+    // Left for another season or screen: the reads stop, and returning asks again. The server
+    // hands back the job already running rather than starting a second one.
+    return () => {
+      alive = false;
+      releaseAutoTranslation(season.Id, language);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onView, activeSeason?.Id, pendingEpisodeLanguage]);
 
