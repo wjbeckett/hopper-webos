@@ -138,12 +138,15 @@ export function usePlayerBufferingQuality(options: {
     if (!video) return;
     let phase: "playing" | "waiting" | "paused" = "paused";
     let rendererCheck: number | undefined;
+    let correctionCheck: number | undefined;
     let rendererSince = 0;
     let lastTime = -1;
     let stillSince = 0;
     const stopRendererCheck = () => { window.clearInterval(rendererCheck); rendererCheck = undefined; };
+    const stopCorrectionCheck = () => { window.clearInterval(correctionCheck); correctionCheck = undefined; };
     const playing = () => {
       stopRendererCheck();
+      stopCorrectionCheck();
       starting.current = false;
       flags.current = { seeking: false, reload: false };
       if (phase === "playing") return;
@@ -155,6 +158,7 @@ export function usePlayerBufferingQuality(options: {
       if ((video.paused && !starting.current) || phase === "waiting") return;
       phase = "waiting";
       stopRendererCheck();
+      stopCorrectionCheck();
       const corrected = performance.now() < quietUntil.current;
       const cause = corrected || flags.current.seeking ? "seek" : flags.current.reload ? "reload" : bufferedAheadMs(video) > RENDERER_WAIT_BUFFER_MS ? "renderer" : "network";
       // Only a network stall starts the recovery window over; other waits only stop its clock.
@@ -163,9 +167,10 @@ export function usePlayerBufferingQuality(options: {
       controller.onWaiting(cause);
       // A correction's wait that outlasts it is an ordinary one.
       if (corrected) {
-        rendererCheck = window.setInterval(() => {
-          if (performance.now() < quietUntil.current) return;
-          stopRendererCheck();
+        correctionCheck = window.setInterval(() => {
+          // Paused during its seek: judged once it is meant to play again.
+          if (performance.now() < quietUntil.current || video.paused && !starting.current) return;
+          stopCorrectionCheck();
           flags.current.seeking = false;
           phase = "playing";
           waiting();
@@ -187,6 +192,7 @@ export function usePlayerBufferingQuality(options: {
     const paused = () => {
       stopRendererCheck();
       if (video.seeking || phase === "paused") return;
+      stopCorrectionCheck();
       phase = "paused";
       // The end of the media is not a pause: its summary keeps the window it played.
       if (video.ended) recovery.held();
@@ -227,6 +233,7 @@ export function usePlayerBufferingQuality(options: {
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopRendererCheck();
+      stopCorrectionCheck();
       window.clearInterval(watch);
       video.removeEventListener("playing", onPlayingEvent);
       video.removeEventListener("waiting", waiting);

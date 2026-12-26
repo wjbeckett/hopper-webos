@@ -113,8 +113,10 @@ const device = (id: string, over: Partial<RemoteDevice> = {}): RemoteDevice =>
 /** The other screen, which plays from `position` since the test began. */
 function world(options: { position?: number; paused?: boolean; leads?: boolean; grouped?: boolean } = {}) {
   const began = Date.now();
-  const other = { base: options.position ?? 100, since: began, paused: options.paused ?? false, grouped: options.grouped ?? true };
-  const at = () => other.paused ? other.base : other.base + (Date.now() - other.since) / 1000;
+  const other = { base: options.position ?? 100, since: began, paused: options.paused ?? false, grouped: options.grouped ?? true, rate: 1 };
+  const at = () => other.paused ? other.base : other.base + (Date.now() - other.since) / 1000 * other.rate;
+  /** Loading (under 1) or playing again (1), from where it is. */
+  const rate = (value: number) => { other.base = at(); other.since = Date.now(); other.rate = value; };
   let reports = 0;
   /** Two real reports never say exactly the same. */
   const told = () => at() + (reports++ % 2) * 0.001;
@@ -126,7 +128,7 @@ function world(options: { position?: number; paused?: boolean; leads?: boolean; 
       device("phone", { leader: leads && grouped, position: told(), paused: other.paused, ...(grouped ? {} : { group_id: undefined }) })
     ])(other.grouped)
   });
-  return { other, at, snapshot };
+  return { other, at, snapshot, rate };
 }
 
 let cleanups: Array<() => void> = [];
@@ -474,6 +476,44 @@ describe("joining", () => {
     expect(result.joined).toBe(false);
     expect(tv.paused).toBe(true);
     expect(tv.muted).toBe(false);
+  });
+
+  it("isn't joined while the leader can't be measured and there is time", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run, receive, logs } = start(tv, server);
+    tv.base = cue.open!.position;
+    run();
+    for (let i = 0; i < 200 && tv.paused; i++) await pass(50);
+    // The leader loads as this TV starts: every report puts it somewhere new, for longer than one measurement.
+    server.rate(0.3);
+    const polling = window.setInterval(receive, 200);
+    await pass(9_000);
+    expect(result.joined).toBeUndefined();
+    window.clearInterval(polling);
+    server.rate(1);
+    receive();
+    await pass(30_000);
+    expect(result.joined).toBe(true);
+    expect(logs.some(line => line.includes("why=beside"))).toBe(true);
+    expect(Math.abs(result.gap!)).toBeLessThan(0.25);
+  });
+
+  it("stops at the frame of a group that paused while it measured", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run, receive } = start(tv, server);
+    tv.base = cue.open!.position;
+    run();
+    for (let i = 0; i < 200 && tv.paused; i++) await pass(50);
+    server.other.base = server.at();
+    server.other.paused = true;
+    receive();
+    await pass(30_000);
+    expect(result.joined).toBe(true);
+    expect(tv.paused).toBe(true);
+    expect(tv.muted).toBe(false);
+    expect(Math.abs(tv.at() - server.other.base)).toBeLessThan(0.25);
   });
 
   it("stops correcting at the deadline and says it has started", async () => {

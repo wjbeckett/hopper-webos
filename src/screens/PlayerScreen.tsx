@@ -3747,7 +3747,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // their combined index, the numbers a phone sends a Roku-type TV.
   remoteRef.current = {
     snapshot: () => {
-      const video = videoRef.current;
       return {
         contentId: item.Id,
         sessionId: plan?.session_id,
@@ -3767,7 +3766,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         activeQualityId: qualityRef.current,
         isQualitySwitching: busy && Boolean(plan),
         playbackSpeed: 1, // no speed control (no_playback_speed, #159)
-        isMuted: Boolean(video?.muted),
+        isMuted: remotePort.muted(),
         hasNextEpisode: Boolean(upNext),
         nextEpisodeTitle: upNext ? upNext.Name : undefined
       };
@@ -3816,9 +3815,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           if (!command.value) return refused("No quality given.");
           selectQuality({ label: command.value });
           break;
-        case "set_muted": if (video && command.enabled != null) video.muted = command.enabled; break;
+        case "set_muted": if (command.enabled != null) remotePort.setMuted(command.enabled); break;
         // The TV's volume can't be set by an app, so a level only mutes (0) or unmutes, as on Roku.
-        case "set_volume": if (video && command.volume != null) video.muted = command.volume <= 0; break;
+        case "set_volume": if (command.volume != null) remotePort.setMuted(command.volume <= 0); break;
         default: return refused("Not available on this TV.");
       }
       return { ok: true as const };

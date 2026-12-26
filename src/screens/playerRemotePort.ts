@@ -247,6 +247,13 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
   return {
     port,
     holding: () => held,
+    /** The viewer's mute, which a port's own waits behind. */
+    setMuted(muted: boolean) {
+      const video = host().video();
+      if (mutedBefore !== undefined) mutedBefore = muted;
+      else if (video) video.muted = muted;
+    },
+    muted: () => mutedBefore ?? Boolean(host().video()?.muted),
     /** A new stream is to stop on its first frame, without the controls. */
     parks: () => held || still,
     /** The viewer (or the player for them) played or paused: that ends a hold and a remote pause. */

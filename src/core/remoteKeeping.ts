@@ -777,15 +777,31 @@ export function createKeeper(deps: KeeperDeps) {
       // Wait beside it. The server tells this screen when to play.
       if (end === "leader-paused") await runUp(mine, leader);
       there = end !== "abandoned";
-      for (let tries = 0; there && !abandoned(mine) && !spoke() && !port.state().paused; tries++) {
+      for (let tries = 0; there && !abandoned(mine) && !spoke() && !port.state().paused;) {
         const behind = await measure(mine, leader);
-        why = behind === null ? "unmeasured" : "beside";
-        if (behind === null || behind < BEHIND_SECONDS && -behind < AHEAD_SECONDS) break;
+        if (behind === null) {
+          why = "unmeasured";
+          // The group paused meanwhile: this TV isn't told to, so it stops here and finds the frame.
+          if (leader()?.paused && !abandoned(mine) && !spoke()) {
+            pausing();
+            port.pause();
+            await runUp(mine, leader);
+            why = "paused";
+            break;
+          }
+          // Nobody can say yet, the leader loading perhaps: asked again while a correction has time.
+          if (deps.now() + JOIN_CORRECTION_MS > deadlineMs) break;
+          await sleep(KEEP_LOOK_MS);
+          continue;
+        }
+        why = "beside";
+        if (behind < BEHIND_SECONDS && -behind < AHEAD_SECONDS) break;
         why = tries === JOIN_CORRECTIONS ? "tries" : "deadline";
         if (tries === JOIN_CORRECTIONS || deps.now() + JOIN_CORRECTION_MS > deadlineMs) break;
         const seeks = behind >= BEHIND_SECONDS || -behind >= HOLD_LIMIT_SECONDS;
         deps.log(`remote_sync event=join_correcting gap_ms=${ms(-behind)} path=${seeks ? "seek" : "stop"}`);
         if (!hold(port)) break;
+        tries++;
         if (seeks) {
           const lead = leader();
           if (lead && !lead.paused) await seekAhead(mine, lead.position, SEEK_MARGIN_SECONDS);

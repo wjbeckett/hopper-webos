@@ -492,6 +492,18 @@ describe("the port's edges", () => {
     expect([port().presses(), media.paused]).toEqual([1, true]);
   });
 
+  it.each([["set_muted", { enabled: true }, true], ["set_volume", { volume: 0 }, true], ["set_muted", { enabled: false }, false]])(
+    "keeps a phone's %s through the port's own mute", async (name, value, muted) => {
+      await playing();
+      const phone = () => vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1];
+      await run(() => port().mute(true));
+      await run(() => phone().command({ name, ...value } as never));
+      expect(video().muted).toBe(true);
+      expect(phone().snapshot().isMuted).toBe(muted);
+      await run(() => port().mute(false));
+      expect(video().muted).toBe(muted);
+    });
+
   it("does nothing once its player has closed", async () => {
     await playing();
     const held = port();
