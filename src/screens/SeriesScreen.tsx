@@ -20,6 +20,7 @@ import { childFacts, childsApp } from "../core/childProfile";
 import { seriesEpisodeFacts, titleFacts } from "../core/heroMetadata";
 import { ExpandableOverview } from "../components/ExpandableOverview";
 import { anchorOf, combinedOverview, episodeCount, rangeSuffix } from "../core/episodeRange";
+import { airDate, captionTitle, runtime, seasonLabel, seasonNumber } from "../core/episodeCaption";
 import { claimAutoTranslation, hasMachineTranslatedOverview, mergeTranslatedEpisodes, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { useMetadataAiOnView } from "./useMetadataAiOnView";
 import { ArtworkImage } from "../components/ArtworkImage";
@@ -39,7 +40,7 @@ import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 import { ResumeProgress } from "../components/ResumeProgress";
 import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences, type EpisodeSpoilerPreferences } from "../core/episodeSpoilers";
-import { episodeLabel, labelsByAirDate } from "../core/episodeLabel";
+import { episodeLabel } from "../core/episodeLabel";
 import { airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "../core/nextAiring";
 import { upcomingText } from "../core/upcomingEpisode";
 import { airedText, airsButtonText, asksFirst, gapDateFacts, missingCountText, requestAction, requestLabel, stackAiredText, type RequestAction, type SeasonRequest } from "../core/gapCards";
@@ -65,46 +66,8 @@ type Props = {
 };
 
 
-function seasonNumber(season: SiloItem) {
-  return season.IndexNumber ?? season.ParentIndexNumber ?? 0;
-}
-
-function seasonLabel(season: SiloItem) {
-  const number = seasonNumber(season);
-  if (number === 0) return "Specials";
-  return season.Name && season.Name !== "Untitled" ? season.Name : `Season ${number}`;
-}
-
 function code(episode: SiloItem) {
   return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${episode.ParentIndexNumber ?? 0}:E${episode.IndexNumber ?? 0}${rangeSuffix(episode)}`);
-}
-
-function captionTitle(episode: SiloItem) {
-  // A date-labelled series (#231) leads with the title alone: the air date is on the line below.
-  // An untitled episode shows its air date, or its code when undated.
-  if (labelsByAirDate(episode.EpisodeLabels)) {
-    const title = episode.Name && episode.Name !== "Untitled" ? episode.Name.trim() : "";
-    if (title) return title;
-  }
-  const season = String(episode.ParentIndexNumber ?? 0).padStart(2, "0");
-  const number = String(episode.IndexNumber ?? 0).padStart(2, "0");
-  if (labelsByAirDate(episode.EpisodeLabels)) return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${season}E${number}`);
-  return `S${season}E${number}${rangeSuffix(episode, 2)} · ${episode.Name}`;
-}
-
-function airDate(episode: SiloItem) {
-  const raw = episode.AirDate ?? episode.ReleaseDate;
-  if (!raw) return "";
-  const date = new Date(raw.length <= 10 ? `${raw}T00:00:00` : raw);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function runtime(minutes?: number) {
-  if (!minutes || minutes <= 0) return "";
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return hours ? (rest ? `${hours}h ${rest}m` : `${hours}h`) : `${rest} min`;
 }
 
 export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {

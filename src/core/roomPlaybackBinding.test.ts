@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "../api/watchParty";
 import type { TransportCommand } from "../api/watchPartySocket";
-import { IDLE_OBSERVATION, preparationReady, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+import { IDLE_OBSERVATION, preparationReady, titleFinished, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
 
 const SERVER_AHEAD_MS = 10_000;
 
@@ -377,5 +377,33 @@ describe("preparationReady", () => {
     expect(preparationReady(transition(1_500), obs({ bufferedAheadSeconds: 0 }), 0)).toBe(true);
     expect(preparationReady(transition(1_500), obs({ state: "buffering" }), 0)).toBe(false);
     expect(preparationReady(transition(1_500), obs({ playWhenReady: true }), 0)).toBe(false);
+  });
+});
+
+describe("titleFinished", () => {
+  const at = (extra: Partial<RoomPlayerObservation>): RoomPlayerObservation =>
+    ({ ...IDLE_OBSERVATION, sessionId: "s1", selectionRevision: 3, state: "ready", durationSeconds: 100, ...extra });
+
+  it("counts an ended player, and a paused one with less than a second left", () => {
+    expect(titleFinished(at({ state: "ended", sourcePositionSeconds: 100 }), room())).toBe(true);
+    expect(titleFinished(at({ sourcePositionSeconds: 99.5 }), room())).toBe(true);
+    expect(titleFinished(at({ sourcePositionSeconds: 98.9 }), room())).toBe(false);
+    expect(titleFinished(at({ sourcePositionSeconds: 99.5, playWhenReady: true }), room())).toBe(false);
+  });
+
+  it("doesn't count a seek in flight, another title's player or an unknown length", () => {
+    expect(titleFinished(at({ state: "ended", seekPending: true }), room())).toBe(false);
+    expect(titleFinished(at({ state: "ended", selectionRevision: 2 }), room())).toBe(false);
+    expect(titleFinished(at({ durationSeconds: 0 }), room())).toBe(false);
+  });
+
+  it("is read by the binding while the room plays", () => {
+    const h = harness();
+    h.state.obs = { ...h.state.obs, durationSeconds: 100, sourcePositionSeconds: 99.5 };
+    h.binding.tick();
+    expect(h.binding.finished).toBe(true);
+    h.state.snapshot = room({ phase: "lobby" });
+    h.binding.tick();
+    expect(h.binding.finished).toBe(false);
   });
 });
