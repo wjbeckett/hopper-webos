@@ -156,6 +156,8 @@ export interface RemotePlayerPort {
   seek(seconds: number, byViewer?: boolean, correction?: boolean): Promise<SeekResult>;
   /** A hold or a seek that keeps a group in step: the waits it causes say nothing about the network. */
   correcting(): void;
+  /** How often the viewer has played or paused in this player, by any way but this port. */
+  presses(): number;
   /** Silences the picture while it is moved to where it is to stand; false puts the sound back as it was. */
   mute(on: boolean): void;
   /**

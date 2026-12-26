@@ -89,6 +89,7 @@ function fakePlayer(over: Partial<RemotePlayerState> = {}) {
       release: () => true,
       correcting: () => undefined,
       mute: () => undefined,
+      presses: () => 0,
       seek: (seconds: number, byViewer?: boolean) => { player.calls.push(`${byViewer ? "own " : ""}seek ${seconds}`); player.at = seconds; return Promise.resolve({ kind: "landed" as const, position: seconds }); },
       stop: () => { player.calls.push("stop"); player.unregister(); return Promise.resolve(player.stops); }
     }

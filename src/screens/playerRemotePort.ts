@@ -75,6 +75,14 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
   const quiet = new QuietMedia();
   /** How the sound was before the port muted it, while it has. */
   let mutedBefore: boolean | undefined;
+  /** The viewer's own Play and Pause, and how deep the port is in its own. */
+  let pressed = 0;
+  let own = 0;
+  /** The player's Play or Pause for the port, which isn't a press. */
+  function ours(action: () => void) {
+    own++;
+    try { action(); } finally { own--; }
+  }
   const watchers = new Set<(sample: PlayerSample) => void>();
   let watchTimer: number | undefined;
   let lastRead: number | undefined;
@@ -98,7 +106,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     if (!video || !held || !acts()) return false;
     // The sleep timer ran out: a Play here would end it, so the hold ends with the TV paused.
     if (host().state().asleep) {
-      host().pause();
+      ours(() => host().pause());
       still = true;
       return true;
     }
@@ -106,7 +114,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     still = false;
     if (video.paused) quiet.expect("play", "hold");
     if (host().starting()) host().park(false);
-    else if (video.paused) host().play();
+    else if (video.paused) ours(() => host().play());
     return true;
   }
 
@@ -152,7 +160,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
       if (!video || !acts()) return false;
       // A stopped video plays, now or when its stream is ready: that event is ours.
       if (video.paused && !byViewer) quiet.expect("play", "remote");
-      host().play();
+      ours(() => host().play());
       return true;
     },
     pause(byViewer) {
@@ -160,7 +168,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
       if (!video || !acts()) return false;
       // A held video is stopped already, so no event comes; the player's Pause sets its state.
       if (!byViewer && !video.paused && !host().starting()) quiet.expect("pause", "remote");
-      host().pause();
+      ours(() => host().pause());
       still = true;
       return true;
     },
@@ -182,6 +190,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     },
     release,
     correcting() { if (acts()) host().quiet(); },
+    presses: () => pressed,
     mute(on) {
       const video = host().video();
       if (!video) return;
@@ -242,6 +251,7 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     parks: () => held || still,
     /** The viewer (or the player for them) played or paused: that ends a hold and a remote pause. */
     released() {
+      if (!own) pressed++;
       endHold();
       still = false;
     },

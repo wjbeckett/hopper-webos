@@ -21,6 +21,18 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
     /** How long the next start from a paused picture takes. */
     startMs: 100,
     muted: false,
+    presses: 0,
+    /** The viewer at the TV plays or pauses. */
+    viewer(action: "play" | "pause") {
+      tv.presses++;
+      if (action === "play") {
+        if (tv.paused || tv.held) { tv.paused = tv.held = false; tv.go(); }
+      } else {
+        tv.stop();
+        tv.paused = true;
+        tv.held = false;
+      }
+    },
     seeking: false,
     /** The last step a stopped clock shows. */
     stale: null as number | null,
@@ -86,6 +98,7 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
       });
     },
     correcting() { tv.calls.push("quiet"); },
+    presses: () => tv.presses,
     mute(on: boolean) { tv.muted = on; tv.calls.push(on ? "mute" : "unmute"); },
     stop: () => Promise.resolve(true)
   };
@@ -98,19 +111,18 @@ const device = (id: string, over: Partial<RemoteDevice> = {}): RemoteDevice =>
 /** The other screen, which plays from `position` since the test began. */
 function world(options: { position?: number; paused?: boolean; leads?: boolean; grouped?: boolean } = {}) {
   const began = Date.now();
-  const other = { base: options.position ?? 100, since: began, paused: options.paused ?? false };
+  const other = { base: options.position ?? 100, since: began, paused: options.paused ?? false, grouped: options.grouped ?? true };
   const at = () => other.paused ? other.base : other.base + (Date.now() - other.since) / 1000;
   let reports = 0;
   /** Two real reports never say exactly the same. */
   const told = () => at() + (reports++ % 2) * 0.001;
-  const grouped = options.grouped ?? true;
   const leads = options.leads ?? true;
   const snapshot = (): RemoteSnapshot => ({
     self_id: "tv", revision: 1, server_ms: Date.now(), groups: [], commands: [], operations: [],
-    devices: [
+    devices: ((grouped: boolean) => [
       device("tv", { leader: !leads && grouped, ...(grouped ? {} : { group_id: undefined }) }),
       device("phone", { leader: leads && grouped, position: told(), paused: other.paused, ...(grouped ? {} : { group_id: undefined }) })
-    ]
+    ])(other.grouped)
   });
   return { other, at, snapshot };
 }
@@ -326,7 +338,7 @@ describe("joining", () => {
   const add = (position = 100) => command("start", { operation_action: "add", position, session_id: undefined });
 
   function start(tv: ReturnType<typeof fakeTv>, server: ReturnType<typeof world>, deadline = 85_000) {
-    const { keeper, logs } = setup(tv, server);
+    const { keeper, logs, receive } = setup(tv, server);
     const cue = keeper.opening(add(server.at()), () => Date.now());
     const result: { joined?: boolean; gap?: number } = {};
     let gone = false;
@@ -335,7 +347,7 @@ describe("joining", () => {
       result.gap = gapOf(tv, server);
       keeper.joinEnded();
     });
-    return { keeper, logs, cue, result, run, takeBack: () => { gone = true; } };
+    return { keeper, logs, cue, result, run, receive, takeBack: () => { gone = true; } };
   }
 
   it("opens ahead and lets go when the leader arrives", async () => {
@@ -423,5 +435,72 @@ describe("joining", () => {
     expect(result.joined).toBe(false);
     expect(tv.paused).toBe(true);
     expect(tv.muted).toBe(false);
+  });
+
+  it("stops correcting at the deadline and says it has started", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run } = start(tv, server, 25_000);
+    tv.open(cue.open!.position, 1.264);
+    // A correction's seek that would only land long after the deadline.
+    tv.seekMs = 40_000;
+    await pass(2_000);
+    run();
+    await pass(24_000);
+    expect(seeks(tv)).toHaveLength(1);
+    expect(result.joined).toBeUndefined();
+    await pass(1_500);
+    expect(result.joined).toBe(true);
+    expect(tv.held).toBe(false);
+    expect(tv.paused).toBe(false);
+  });
+
+  it("fails at the deadline while the picture has not moved yet", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ position: 106, paused: true });
+    const { result, run } = start(tv, server, 3_000);
+    run();
+    await pass(4_000);
+    expect(result.joined).toBe(false);
+  });
+
+  it("leaves a Pause pressed while it waited, then and once it is in the group", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { keeper, cue, result, run, receive } = start(tv, server);
+    tv.base = cue.open!.position;
+    run();
+    await pass(1_000);
+    tv.viewer("pause");
+    await pass(8_000);
+    expect(result.joined).toBe(true);
+    expect(tv.paused).toBe(true);
+    expect(tv.calls).not.toContain("play");
+    server.other.grouped = true;
+    receive();
+    keeper.realign();
+    await pass(5_000);
+    expect(tv.paused).toBe(true);
+    // A shared control is the group's again.
+    keeper.aim(command("play", { execute_at_ms: Date.now() }));
+    keeper.realign();
+    await pass(5_000);
+    expect(tv.paused).toBe(false);
+  });
+
+  it("leaves a Play pressed during the muted run-up", async () => {
+    const server = world({ grouped: false, paused: true });
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run } = start(tv, server);
+    tv.open(cue.open!.position, 5);
+    run();
+    await pass(1_500);
+    expect(tv.muted).toBe(true);
+    tv.viewer("play");
+    await pass(10_000);
+    expect(result.joined).toBe(true);
+    expect(tv.paused).toBe(false);
+    expect(tv.muted).toBe(false);
+    expect(tv.calls).not.toContain("pause");
   });
 });

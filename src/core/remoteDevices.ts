@@ -485,7 +485,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (cue && result?.kind === "started" && live(cmd)) {
       timings.learn("start", (deps.now() - opened) / 1000);
       // The player can still fail, close or be taken back while it waits for the others.
-      const gone = () => mine !== run || start !== request || !offered(cmd) || deps.now() >= opened + budget || !remotePlayerPort() || remotePlayerPort()!.state().failed;
+      const gone = () => mine !== run || start !== request || !offered(cmd) || !remotePlayerPort() || remotePlayerPort()!.state().failed;
       const joined = await keeper.join(cue.leader, gone, opened + budget);
       if (mine !== run || start !== request) return null;
       // A player that has gone meanwhile was closed here, with Back.

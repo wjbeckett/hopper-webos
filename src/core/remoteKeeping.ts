@@ -110,6 +110,8 @@ export function createKeeper(deps: KeeperDeps) {
   let pauseComes = false;
   /** This TV paused by itself although its group plays on: the server couldn't be reached. */
   let pausedHere = false;
+  /** The viewer played or paused while this TV was coming in: it isn't undone until a shared control. */
+  let apart = false;
   /** Where the last shared Play or seek was meant to take the leader, as position minus server seconds. */
   let meant: number | null = null;
   let meantUntilMs = 0;
@@ -244,6 +246,17 @@ export function createKeeper(deps: KeeperDeps) {
 
   const abandoned = (mine: Job) => mine.cancelled || remotePlayerPort() !== mine.port;
 
+  /** `work`, or undefined after `ms` or as soon as the job is called off. */
+  function unlessCalledOff<T>(mine: Job, work: Promise<T>, ms: number): Promise<T | undefined> {
+    let limit: number | undefined;
+    let check: number | undefined;
+    const off = new Promise<undefined>(resolve => {
+      limit = window.setTimeout(() => resolve(undefined), ms);
+      check = window.setInterval(() => { if (abandoned(mine)) resolve(undefined); }, KEEP_LOOK_MS);
+    });
+    return Promise.race([work, off]).finally(() => { window.clearTimeout(limit); window.clearInterval(check); });
+  }
+
   /** Runs one correction at a time, for `CORRECTION_MS` at most. */
   function run(work: (mine: Job) => Promise<void>) {
     const port = remotePlayerPort();
@@ -273,7 +286,7 @@ export function createKeeper(deps: KeeperDeps) {
     const began = deps.now();
     tracker.reset();
     port.correcting();
-    const result = await Promise.race([port.seek(to, false, true), sleep(SEEK_TIMEOUT_MS)]);
+    const result = await unlessCalledOff(mine, port.seek(to, false, true), SEEK_TIMEOUT_MS);
     tracker.reset();
     if (abandoned(mine) || result?.kind !== "landed") return null;
     const state = port.state();
@@ -432,6 +445,14 @@ export function createKeeper(deps: KeeperDeps) {
       return;
     }
     const { leader } = pair;
+    if (apart) {
+      // Until the viewer and the group agree again, by their press or by a shared control.
+      if (state.paused !== leader.paused) {
+        if (job || waiting) stopCorrecting();
+        return;
+      }
+      apart = false;
+    }
     const sessionId = state.sessionId!;
     // The follower can carry out its own press before the leader reports it.
     if (deps.pending(sessionId)) return gap.clear();
@@ -522,6 +543,7 @@ export function createKeeper(deps: KeeperDeps) {
 
   /** The server says where a Play or seek is to take the leader. */
   function aim(command: RemoteCommand) {
+    apart = false;
     const at = command.execute_at_ms;
     meant = at !== undefined && !command.paused && Number.isFinite(command.position) ? command.position - at / 1000 : null;
     meantUntilMs = (at ?? 0) + (command.action === "seek" ? LANDS_WITHIN_MS : STARTS_WITHIN_MS);
@@ -692,7 +714,8 @@ export function createKeeper(deps: KeeperDeps) {
         }
         if ((here(port) ?? raw) >= lead.position - LATE_SECONDS / 2) break;
       }
-      if (remotePlayerPort() !== port) return;
+      // A Play or Pause the viewer pressed meanwhile stands.
+      if (remotePlayerPort() !== port || port.presses()) return;
       pausing();
       port.pause();
     } finally {
@@ -702,22 +725,29 @@ export function createKeeper(deps: KeeperDeps) {
 
   /**
    * Comes in beside the leader. It returns once this TV has measured itself there, or has tried what
-   * it can before `deadlineMs`; false when it was called off.
+   * it can; false when it was called off (`gone`: taken back, failed or closed). Once the picture
+   * moves, `deadlineMs` only ends the corrections, and so does a Play or Pause by the viewer.
    */
   async function join(leader: () => LeaderSample | null, gone: () => boolean, deadlineMs: number): Promise<boolean> {
     const port = remotePlayerPort();
     if (!port) return false;
     attach();
     const mine: Job = { cancelled: false, port };
-    const watch = window.setInterval(() => { if (gone()) mine.cancelled = true; }, KEEP_LOOK_MS);
+    // A remote start's player counts from the start, so a press while it loaded counts too.
+    const spoke = () => port.presses() > 0;
+    const late = () => deps.now() >= deadlineMs;
+    const watch = window.setInterval(() => { if (gone() || late() || spoke()) mine.cancelled = true; }, KEEP_LOOK_MS);
+    /** The picture moves, or stands where a paused group is. */
+    let there = false;
     try {
       // Somebody at this TV may press Play first. Then nothing holds it any longer.
       const cue = () => port.state().paused ? leader() : null;
       // Nor does it end a sleep timer that ran out, which a Play here would.
-      const end = await release(mine, START_SEEK_MARGIN_SECONDS, () => { if (!port.state().asleep) port.play(); }, cue);
+      const end = await release(mine, START_SEEK_MARGIN_SECONDS, () => { if (!port.state().asleep && !spoke()) port.play(); }, cue);
       // Wait beside it. The server tells this screen when to play.
       if (end === "leader-paused") await runUp(mine, leader);
-      for (let tries = 0; !abandoned(mine) && !port.state().paused; tries++) {
+      there = end !== "abandoned";
+      for (let tries = 0; there && !abandoned(mine) && !spoke() && !port.state().paused; tries++) {
         const behind = await measure(mine, leader);
         if (behind === null || behind < BEHIND_SECONDS && -behind < AHEAD_SECONDS) break;
         if (tries === JOIN_CORRECTIONS || deps.now() + JOIN_CORRECTION_MS > deadlineMs) break;
@@ -736,7 +766,9 @@ export function createKeeper(deps: KeeperDeps) {
           await runUp(mine, leader);
         }
       }
-      if (abandoned(mine) || gone()) return false;
+      if (gone() || remotePlayerPort() !== port) return false;
+      if (spoke()) apart = true;
+      else if (!there) return false;
       drift.joined(deps.now());
       log("joined", port, leader(), null, true);
       return true;
@@ -778,6 +810,7 @@ export function createKeeper(deps: KeeperDeps) {
     meantUntilMs = 0;
     target = lastKnown = null;
     pausedHere = false;
+    apart = false;
     window.clearTimeout(asking);
     line.reset();
     drift = new DriftCorrection(timings);

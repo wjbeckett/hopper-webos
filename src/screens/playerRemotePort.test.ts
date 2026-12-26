@@ -478,6 +478,20 @@ describe("the port's edges", () => {
     await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   }
 
+  it("counts the viewer's Play and Pause, and none of the port's", async () => {
+    await playing();
+    await run(() => port().hold());
+    await run(() => port().release());
+    await run(() => port().pause());
+    await run(() => port().play());
+    expect(port().presses()).toBe(0);
+    await run(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaPause", keyCode: 19, bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "MediaPause", keyCode: 19, bubbles: true }));
+    });
+    expect([port().presses(), media.paused]).toEqual([1, true]);
+  });
+
   it("does nothing once its player has closed", async () => {
     await playing();
     const held = port();
