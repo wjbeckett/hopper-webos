@@ -139,16 +139,22 @@ export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities |
   return { kind: "none" };
 }
 
-export type SecondaryAction = "change-title" | "suggest";
+export type SecondaryAction =
+  | "change-title"
+  /** The host replaces what the party is playing. */
+  | "choose-something-else"
+  | "suggest";
 
 /**
  * The button beside the primary one, as Android's watchPartySecondaryAction: Change title for a
  * host-pick host with a title staged and Start showing; Suggest in a vote room beside Start, and
- * for any guest. Hopper shows Change title; suggestions come with voting.
+ * for any guest. While the room plays, a host who picks the titles may choose something else.
  */
 export function secondaryAction(room: RoomSnapshot, primary: PrimaryAction): SecondaryAction | null {
-  if (!confirmedLobby(room)) return null;
   const manages = managedBySelf(room);
+  // A voting room refuses a direct pick.
+  if (room.phase === "playing") return manages && room.selectionMode === "host_pick" ? "choose-something-else" : null;
+  if (!confirmedLobby(room)) return null;
   if (manages && room.selectionMode === "host_pick" && room.selectedContentId && primary.kind === "start") return "change-title";
   if (room.selectionMode === "vote" && primary.kind === "start") return "suggest";
   if (!manages && room.selfRole !== "unknown" && (room.selectionMode === "vote" || room.selectionMode === "host_pick")) return "suggest";

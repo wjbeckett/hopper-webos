@@ -42,6 +42,11 @@ const railAnimations = new WeakMap<HTMLElement, number>();
 const railInlineStyles = new WeakMap<HTMLElement, { snap: string; behavior: string }>();
 let railStepUntil = 0;
 
+/** A held Left or Right that comes before the row has finished its last step, and is let pass. */
+export function heldRailKeyTooSoon(event: { key: string; repeat: boolean }) {
+  return event.repeat && (event.key === "ArrowLeft" || event.key === "ArrowRight") && performance.now() < railStepUntil;
+}
+
 function easeOut(t: number) {
   return 1 - (1 - t) * (1 - t);
 }
@@ -260,6 +265,13 @@ function focusElement(element: HTMLElement) {
   element.focus({ preventScroll: true });
   const row = element.closest<HTMLElement>(RAIL_SELECTOR);
   if (row && !row.closest(".home-rails")) lastInRow.set(row, element);
+  // The Watch Party episode page (#592) lies over the picker and never scrolls: only its rows
+  // slide. Anything further would scroll the picker's shelves underneath.
+  if (element.closest(".party-episodes-page")) {
+    const slider = element.closest<HTMLElement>(".episode-rail, .season-tabs");
+    if (slider) slideRailItem(slider, element);
+    return;
+  }
   const libraryResults = element.closest<HTMLElement>(".library-results");
   if (libraryResults) {
     const elementRect = element.getBoundingClientRect();
@@ -841,7 +853,7 @@ export function installSpatialNavigation() {
     // transport focus. The Watch Party lobby over the player is an ordinary screen (#329).
     if (document.querySelector(".player-shell") && !document.querySelector(".party-over-player")) return;
     keyHeld = event.repeat;
-    if (event.repeat && (event.key === "ArrowLeft" || event.key === "ArrowRight") && performance.now() < railStepUntil) {
+    if (heldRailKeyTooSoon(event)) {
       event.preventDefault();
       return;
     }
