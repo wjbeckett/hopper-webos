@@ -554,13 +554,12 @@ export default function App() {
 
       const choices = readLibraryChoices(session);
       const shown = menuLibraries(libraries);
-      // The library the saved page belongs to: the pinned one, else a type's only one (#621).
-      const grouped = groupedLibraries(shown, saved.section, choices);
+      // The pinned library the saved page belongs to (#621).
       const savedLibrary = saved.section === "pinned"
         ? shown.find(library => library.id === saved.libraryId && isPinned(choices, library))
-        : grouped.length === 1 ? grouped[0] : undefined;
+        : undefined;
       const allowedSection = ["home", "forYou", "calendar", "requests", "library", "search", "settings", "favorites", "watchlist"].includes(saved.section)
-        || (saved.section === "pinned" ? Boolean(savedLibrary) : grouped.length > 0);
+        || (saved.section === "pinned" ? Boolean(savedLibrary) : groupedLibraries(shown, saved.section, choices).length > 0);
       if (!allowedSection) return;
       if (savedLibrary) {
         let landing = openingView(choices, savedLibrary);

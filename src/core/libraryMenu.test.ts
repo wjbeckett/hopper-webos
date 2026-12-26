@@ -33,10 +33,12 @@ describe("libraries in the top menu (#621)", () => {
 
   it("opens the saved view while the library offers it, else Recommended", () => {
     expect(openingView({}, films)).toBe("recommended");
-    expect(openingView({ "1": { opens: "browse" } }, films)).toBe("browse");
-    expect(openingView({ "1": { opens: "collections" } }, films)).toBe("collections");
-    expect(openingView({ "1": { opens: "collections" } }, films, false)).toBe("recommended");
-    expect(openingView({ "1": { opens: "genres" } }, films)).toBe("recommended");
+    expect(openingView({ "1": { pinned: true, opens: "browse" } }, films)).toBe("browse");
+    expect(openingView({ "1": { pinned: true, opens: "collections" } }, films)).toBe("collections");
+    expect(openingView({ "1": { pinned: true, opens: "collections" } }, films, false)).toBe("recommended");
+    expect(openingView({ "1": { pinned: true, opens: "genres" } }, films)).toBe("recommended");
+    // Without its own item a library has no choice.
+    expect(openingView({ "1": { opens: "browse" } }, films)).toBe("recommended");
     expect(libraryViews("audiobooks", false).map(view => view.id)).toEqual(["recommended", "browse", "authors", "series", "alphabet"]);
   });
 

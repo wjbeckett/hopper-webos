@@ -2,8 +2,8 @@ import type { AppSection, LibraryLanding } from "../components/TopNav";
 import type { Session, SiloLibrary } from "../types";
 
 /**
- * Libraries in the top menu (#621): a profile can give a library its own item, and choose the view
- * OK on its name opens. Kept on this TV, per server and profile; Silo has no setting for either.
+ * Libraries in the menu (#621): a profile can give a library its own item, and choose the view OK
+ * on that item opens. Kept on this TV, per server and profile; Silo has no setting for either.
  */
 export type LibraryGroup = "movies" | "series" | "music" | "audiobooks";
 export type LibraryKind = LibraryGroup | "mixed";
@@ -57,10 +57,13 @@ export function libraryViews(kind: LibraryKind, hasCollections = true): LibraryV
   return [recommended, browse, ...collections];
 }
 
-/** The view OK on a library's name opens: the saved one while the library offers it, else Recommended. */
+/**
+ * The view OK on a pinned library's item opens: the saved one while the library offers it, else
+ * Recommended. A library without its own item has no choice, so it opens Recommended.
+ */
 export function openingView(choices: LibraryChoices, library: SiloLibrary, hasCollections = true): LibraryLanding {
   const kind = libraryKind(library);
-  const saved = choices[library.id]?.opens;
+  const saved = isPinned(choices, library) ? choices[library.id].opens : undefined;
   return kind && libraryViews(kind, hasCollections).some(view => view.id === saved) ? saved! : "recommended";
 }
 

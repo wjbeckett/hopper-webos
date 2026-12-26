@@ -86,21 +86,13 @@ describe("libraries in the top menu (#621)", () => {
     expect(onSelect).toHaveBeenLastCalledWith("pinned", 2, "browse");
   });
 
-  it("opens a type with one library at that library's view", async () => {
-    await render({ "1": { opens: "collections" }, "2": { pinned: true }, "3": { opens: "browse" } });
-    await click(tab("movies"));
-    expect(onSelect).toHaveBeenLastCalledWith("movies", 1, "collections");
-    await click(tab("series"));
-    expect(onSelect).toHaveBeenLastCalledWith("series", 3, "browse");
-  });
-
-  it("opens the chosen view from a row in a type's menu, leaving the tab itself alone", async () => {
-    await render({ "2": { opens: "browse" } });
+  it("leaves a type's tab and rows as they were, whatever an unpinned library had saved", async () => {
+    await render({ "1": { opens: "browse" }, "2": { opens: "browse" }, "3": { pinned: true } });
     await focus(tab("movies"));
     await click(document.querySelector("[data-nav-library='2']")!);
-    expect(onSelect).toHaveBeenLastCalledWith("movies", 2, "browse");
-    await click(tab("movies"));
-    expect(onSelect).toHaveBeenLastCalledWith("movies", undefined, "recommended");
+    expect(onSelect).toHaveBeenLastCalledWith("movies", 2, "recommended");
+    await click(tab("series"));
+    expect(onSelect).toHaveBeenLastCalledWith("series", undefined, "recommended");
   });
 
   it("lists under More the pinned libraries that don't fit", async () => {
@@ -109,7 +101,7 @@ describe("libraries in the top menu (#621)", () => {
       const width = this.tagName === "NAV" ? 700 : 100;
       return { left: 0, right: width, width, top: 0, bottom: 40, height: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
     });
-    await render({ "2": { pinned: true }, "3": { pinned: true } }, "pinned", 3);
+    await render({ "2": { pinned: true }, "3": { pinned: true, opens: "browse" } }, "pinned", 3);
     measured.mockRestore();
     expect(tabs()).toEqual(["Search", "Home", "Movies", "More", "For You", "Calendar"]);
     expect(tab("more").getAttribute("aria-current")).toBe("page");
@@ -123,6 +115,6 @@ describe("libraries in the top menu (#621)", () => {
     await press("ArrowLeft");
     expect(focused()).toBe("Shows");
     await click(document.activeElement!);
-    expect(onSelect).toHaveBeenLastCalledWith("pinned", 3, "recommended");
+    expect(onSelect).toHaveBeenLastCalledWith("pinned", 3, "browse");
   });
 });

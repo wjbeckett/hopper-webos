@@ -37,7 +37,7 @@ export function TopNav({
   /** The library open, which says which pinned item is the active one. */
   activeLibraryId?: number | null;
   libraries: SiloLibrary[];
-  /** Which libraries have their own item, and the view each opens (#621). */
+  /** Which libraries have their own item, and the view each such item opens (#621). */
   libraryChoices?: LibraryChoices;
   requestsAvailable?: boolean;
   username: string;
@@ -223,7 +223,7 @@ export function TopNav({
                 aria-expanded={openLibrary === library.id}
                 onFocus={() => setOpenLibrary(library.id)}
                 onMouseEnter={() => setOpenLibrary(library.id)}
-                onClick={() => selectSection(section, library.id, opening(library))}
+                onClick={() => selectSection(section, library.id, section === "pinned" ? opening(library) : "recommended")}
               >
                 {/* A mixed library under Series takes the Series icon. */}
                 <CalloutIcon name={KIND_ICONS[section === "series" ? "series" : libraryKind(library)!]} />
@@ -295,9 +295,7 @@ export function TopNav({
                     event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-nav-library]")?.focus();
                     return;
                   }
-                  // A type with one library is that library's name, so it opens its view.
-                  const only = isLibraryMenu(item.id) && libraryMenus[item.id].libraries.length === 1 ? libraryMenus[item.id].libraries[0] : undefined;
-                  selectSection(item.id as AppSection, only?.id, only ? opening(only) : undefined);
+                  selectSection(item.id as AppSection);
                 }}
               >
                 {item.id === "search" ? (

@@ -980,7 +980,7 @@ export function SettingsScreen({
     );
   }
 
-  /** General → Libraries in the Top Menu (#621): each library's own item, and the view its name opens. */
+  /** General → Libraries in the Top Menu (#621): each library's own item, and the view that item opens. */
   function renderLibrariesPage() {
     return (
       <>
@@ -994,6 +994,7 @@ export function SettingsScreen({
         {Array.isArray(menuList) ? menuList.map(library => {
           const pinned = libraryChoices[library.id]?.pinned === true;
           const views = libraryViews(libraryKind(library)!, !bare.has(library.id));
+          // Only a library with its own item has an Opens choice.
           const opens = openingView(libraryChoices, library, !bare.has(library.id));
           const save = (change: Parameters<typeof writeLibraryChoice>[2]) => setLibraryChoices(writeLibraryChoice(session, library.id, change));
           const key = `library-opens-${library.id}`;
@@ -1002,7 +1003,7 @@ export function SettingsScreen({
             <section className="settings-group" key={library.id}>
               <h3>{library.name}</h3>
               {toggleRow(`library-pin-${library.id}`, "Own Menu Item", pinned, () => save({ pinned: !pinned }))}
-              {options.length <= 4
+              {!pinned ? null : options.length <= 4
                 ? segmentedRow(key, "Opens", options, opens, value => save({ opens: value }))
                 : valueRow(key, "Opens", views.find(view => view.id === opens)!.label, () => setPicker({
                   title: `${library.name} Opens`, choices: options, current: opens, returnKey: key,
@@ -1015,7 +1016,7 @@ export function SettingsScreen({
     );
   }
 
-  function renderTopMenu() {
+  function renderMenuSettings() {
     return (
       <section className="settings-group">
         <h3>Top Menu</h3>
@@ -1748,14 +1749,14 @@ export function SettingsScreen({
     if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
     if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
     if (key.startsWith("library-pin-")) return "Gives this library its own item in the top menu, out of Movies, Series, Music or Audiobooks. Kept on this TV.";
-    if (key.startsWith("library-opens-")) return "The view OK on the library's name opens. Its other views stay in the menu below the name. Kept on this TV.";
+    if (key.startsWith("library-opens-")) return "The view OK on this library's menu item opens. Its other views stay in the menu below it. Kept on this TV.";
     if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
     if (key.startsWith("child-pin")) return "Asked for before leaving a child's profile, or opening Settings on one. Kept on this TV only. The Home button still leaves Hopper.";
     if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
     if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
     if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
     switch (key) {
-      case "menu-libraries": return "Give a library its own item, and choose the view its name opens.";
+      case "menu-libraries": return "Give a library its own item, and choose the view it opens.";
       case "libraries-back": return "Back to General. The Back button does the same.";
       case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
       case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
@@ -1835,7 +1836,7 @@ export function SettingsScreen({
   } else if (category === "subtitles") {
     pane = <>{renderGroups(keysByCategory.subtitles)}{renderSkipBackSubtitles()}{renderSubtitleAppearance()}</>;
   } else if (category === "general") {
-    pane = librariesPage ? renderLibrariesPage() : <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderTopMenu()}{renderScreensaver()}</>;
+    pane = librariesPage ? renderLibrariesPage() : <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderMenuSettings()}{renderScreensaver()}</>;
   } else if (category === "appearance") {
     pane = <>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
