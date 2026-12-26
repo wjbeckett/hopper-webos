@@ -318,6 +318,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   partyRef.current = party;
   /** Counts the streams installed, so the room binding can tell new media from a seek within it. */
   const partyMount = useRef(0);
+  /** The room has moved to another selection: a start still on its way for this one is dropped. */
+  const leftSelection = useRef(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const sidecarTrack = useRef<TextTrack | null>(null);
@@ -1611,6 +1613,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     allowDolbyAudio(true);
     allowDirectPlay(true);
     directGivenUp.current = false;
+    leftSelection.current = false;
     allowNativeHls(true);
     // Before the plan, the button and a phone show what a press will change (#574): playing, unless a
     // pause is remembered or a remote start was asked for paused. A party's start is the room's.
@@ -1623,7 +1626,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Beside /watch, so a start waits for the settings only where they weren't read at launch (#422).
     const subtitlesReady = subtitlePreferencesReady(session);
     getWatchDetail(session, item).then(async (watch) => {
-      if (!alive) return;
+      if (!alive || leftSelection.current) return;
       // The same rule Details used to show this file (#197).
       // A remote start plays the file it names or nothing (#526).
       const fixedFileId = party?.fileId ?? remote?.fileId;
@@ -1652,7 +1655,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const automaticSubtitle = subtitleIndex == null;
       if (automaticSubtitle && startVersion.subtitle_tracks?.length) {
         await subtitlesReady;
-        if (!alive) return;
+        if (!alive || leftSelection.current) return;
         subtitleIndex = autoSubtitleIndex(session, watch, startVersion, choices?.audioIndex);
       }
       lateSubtitle.current = undefined;
@@ -1670,7 +1673,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
         // without it. Any other refusal is the answer, at once: a party acts on it.
         // Not under another device's attempt id (#526): the server has taken it, and takes no other.
-        if (!alive || attempt !== undefined || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
+        if (!alive || leftSelection.current || attempt !== undefined || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
           // Unanswered, the request may have opened a session nobody can name.
           landed(!(reason instanceof NetworkError));
           throw reason;
@@ -1678,14 +1681,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         clientDiagnostic("start refused with Auto's subtitle; starting without it", { reason: reason.reason });
         return start(-1).catch(again => { landed(!(again instanceof NetworkError)); throw again; });
       });
-      if (!alive || leftForRemoteStop.current) { void stopLate(started.plan.session_id).then(landed); return; }
+      if (!alive || leftForRemoteStop.current || leftSelection.current) { void stopLate(started.plan.session_id).then(landed); return; }
       landed(true);
       qualityRef.current = started.quality;
       qualityFromSettings.current = true;
       // A remote start is a position other screens share: don't begin far ahead of it.
       installPlan({ ...started, attemptedKeys: [] }, remote ? PLAY_THROUGH_SEEK_SECONDS : PLAY_THROUGH_RESUME_SECONDS);
     }).catch((reason) => {
-      if (!alive) return;
+      if (!alive || leftSelection.current) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
       const fail = () => failPlayback(playerErrorText("play", reason), `start: ${playerErrorCode(reason)}`, { reason: String(reason) });
       // A party's file this TV can't play goes to the room first (#329): it may move everyone to
@@ -2991,6 +2994,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       outageWait.current?.();
       outageWait.current = null;
       restartId.current = 0;
+      leftSelection.current = true;
       void closePlayback(false);
       onPartySelection?.(exit.room);
       return;
