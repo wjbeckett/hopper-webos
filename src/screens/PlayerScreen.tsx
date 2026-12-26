@@ -306,7 +306,7 @@ type SentChange = { planId: string; movedAt?: number };
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string; ended?: boolean };
 
-export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest;
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest;
   /** This player is the move to the next episode or pick: told, once, when that one doesn't start (#587). */
   onNextFailed?: (reason: string) => void;
   /** The next one didn't start: this player plays nothing and shows its finished title's Up Next card again. */
@@ -1013,6 +1013,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Keep Watching over a failed move after an early end, which Back means too. */
+  const keepReturned = useRef(nextFailed?.onKeepWatching);
+  keepReturned.current = nextFailed?.onKeepWatching;
   const retryNext = useRef(nextFailed?.onRetry);
   retryNext.current = nextFailed?.onRetry;
 
@@ -1528,7 +1531,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     upNextPendingEnd.current = null;
     reachedEnd.current = false;
     applyShuffleNext(shuffle.next, shuffle.scopeLabel);
-    getShuffle(session, shuffle.id).then(result => { if (alive) applyShuffleNext(result.next, result.scopeLabel); }).catch(() => undefined);
+    // Already moved on to `next` (#587): the server's own next is the one after it.
+    if (!shuffle.moved) getShuffle(session, shuffle.id).then(result => { if (alive) applyShuffleNext(result.next, result.scopeLabel); }).catch(() => undefined);
     return () => { alive = false; };
   }, [item.Id]);
 
@@ -3572,7 +3576,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
           // Through the ref: this handler can hold an older render's exitPlayer, without the next episode to land on.
-          if (nextUpBack(ui.current.upNextEnded) === "keep") keepWatching();
+          if (keepReturned.current) keepReturned.current();
+          else if (nextUpBack(ui.current.upNextEnded) === "keep") keepWatching();
           else leaveWhenHidden.current();
           return;
         }
@@ -4489,7 +4494,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               <button autoFocus data-tv-focusable="true" className="tv-button" onClick={() => advanceToNext(0)}>Play Next Up</button>
               {upNextCountdown ? <span className="player-next-up-count" aria-label={`Playing next in ${upNextCountdown.seconds} second${upNextCountdown.seconds === 1 ? "" : "s"}`}><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="26" className="track" /><circle cx="29" cy="29" r="26" className="arc" strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - Math.min(1, Math.max(0, upNextCountdown.seconds / upNextCountdown.total)))} /></svg><b>{upNextCountdown.seconds}</b></span> : null}
             </div>
-            {shuffle && !nextFailed ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
+            {shuffle && !shuffle.moved && !nextFailed ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : earlyEnd ? null : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
             <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>{onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</NoNextEpisode>}</p>

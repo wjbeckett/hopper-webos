@@ -46,6 +46,7 @@ import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
 import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
+import { keptWatching } from "./core/nextStart";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
@@ -147,7 +148,7 @@ type DetailRoute =
   | { name: "watch-party"; back: DetailRoute }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute }; stoppedAt?: number };
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute }; stoppedAt?: number; shuffleMoved?: PlayerRoute };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -1601,13 +1602,14 @@ export default function App() {
           autoAdvanceCount={route.autoAdvanceCount ?? 0}
           onNextFailed={route.movedFrom ? reason => setRoute({ ...route.movedFrom!, nextFailed: { reason, retry: route } }) : undefined}
           nextFailed={route.nextFailed ? { next: route.nextFailed.retry.item, reason: route.nextFailed.reason, onRetry: () => setRoute(route.nextFailed!.retry), stoppedAt: route.stoppedAt,
-            // Not in a shuffle, which has already moved on to the pick that failed.
-            onKeepWatching: route.stoppedAt != null && !route.shuffleId ? () => setRoute({ ...route, nextFailed: undefined, stoppedAt: undefined, startPosition: route.stoppedAt, resumeSaved: false }) : undefined } : undefined}
-          shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
+            onKeepWatching: route.stoppedAt != null ? () => setRoute(keptWatching(route, route.nextFailed!.retry)) : undefined } : undefined}
+          shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleMoved?.item ?? route.shuffleNext, moved: route.shuffleMoved != null } : undefined}
           onShuffleAdvance={(autoAdvanceCount, stoppedAt) => {
             // Left after its stream stopped early (#586): not watched, it keeps that place.
             publishWatchState(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
-            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, { ...movedOn(route), stoppedAt });
+            const movedFrom = { ...movedOn(route), stoppedAt };
+            if (route.shuffleMoved) setRoute({ ...route.shuffleMoved, autoAdvanceCount, movedFrom });
+            else void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, movedFrom);
           }}
           onPlayNext={(next, autoAdvanceCount, stoppedAt) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);

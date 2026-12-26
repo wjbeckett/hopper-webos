@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NetworkError } from "../api/errors";
 import { PlaybackRefused, startPlaybackV3, stopPlayback } from "../api/playback";
-import { NEXT_START_LIMIT_MS, nextStartFailureText } from "../core/nextStart";
+import { keptWatching, NEXT_START_LIMIT_MS, nextStartFailureText } from "../core/nextStart";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
@@ -156,6 +156,44 @@ describe("a next episode that fails after the last one stopped early (#586, #587
   });
 });
 
+describe("the returned card after an early end, and the player that plays on (#586, #587)", () => {
+  const onKeepWatching = vi.fn();
+  const shuffle = { id: "sh", next: second };
+  const back = () => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "GoBack", keyCode: 461, bubbles: true })); });
+
+  it.each([["", undefined], [" in a shuffle", shuffle]])("offers Keep Watching, and Back means it%s", async (_name, playing) => {
+    onKeepWatching.mockClear();
+    await render({ item: finished, shuffle: playing, nextFailed: { next: second, reason: "", onRetry, stoppedAt: 600, onKeepWatching } });
+    await wait(100);
+    expect(button("Keep Watching")).toBeDefined();
+    await back();
+    expect(onKeepWatching).toHaveBeenCalledTimes(1);
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("leaves at Back after a real end", async () => {
+    await render({ item: finished, nextFailed: { next: second, reason: "", onRetry } });
+    await wait(100);
+    await back();
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the pick the shuffle already moved to, without asking for the next", async () => {
+    const onShuffleAdvance = vi.fn();
+    vi.mocked(startPlaybackV3).mockResolvedValue(started as never);
+    await render({ item: finished, shuffle: { ...shuffle, moved: true }, onShuffleAdvance });
+    await wait(100);
+    await act(async () => { video().onloadedmetadata?.(new Event("loadedmetadata")); video().dispatchEvent(new Event("playing")); });
+    video().currentTime = 1799;
+    await act(async () => { video().dispatchEvent(new Event("ended")); });
+    expect(vi.mocked(fetch).mock.calls.map(call => String(call[0])).filter(url => url.includes("shuffle"))).toEqual([]);
+    expect(button("Pick Another")).toBeUndefined();
+    expect(host.querySelector(".player-next-up")!.textContent).toContain("Second");
+    await act(async () => button("Play Next Up")!.click());
+    expect(onShuffleAdvance).toHaveBeenCalledWith(0, undefined);
+  });
+});
+
 describe("what the card says", () => {
   const card = { shuffled: false, onDeck: true };
   it("gives the reason once, and names On Deck only when there is one", () => {
@@ -163,5 +201,15 @@ describe("what the card says", () => {
     expect(nextStartFailureText("No stream is free.", { ...card, onDeck: false })).toBe("Couldn't start the next episode: No stream is free. Try again, or go back.");
     expect(nextStartFailureText("", card)).toBe("Couldn't start the next episode. Try again or go back.");
     expect(nextStartFailureText("No stream is free.", { ...card, shuffled: true })).toBe("Couldn't start the next pick.");
+  });
+});
+
+describe("the route Keep Watching opens", () => {
+  type Route = { item: string; nextFailed?: unknown; stoppedAt?: number; startPosition?: number; resumeSaved?: boolean; shuffleId?: string; shuffleMoved?: Route };
+  const retry: Route = { item: "m2" };
+
+  it("plays the finished title from where it stopped, keeping a shuffle's failed pick next", () => {
+    expect(keptWatching<Route>({ item: "m1", stoppedAt: 600, nextFailed: {} }, retry)).toEqual({ item: "m1", startPosition: 600, resumeSaved: false });
+    expect(keptWatching<Route>({ item: "m1", stoppedAt: 600, shuffleId: "sh" }, retry).shuffleMoved).toBe(retry);
   });
 });
