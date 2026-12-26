@@ -9,13 +9,15 @@ import { focusAddedCards } from "../navigation/spatial";
 import type { OpenItem, Session, SiloCollection, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
+import { ShuffleButton, useShuffle, type OnShuffle } from "../components/ShuffleButton";
 
 /** Where Back returns to: the title, in the collection it was opened from. */
 type CollectionPlace = CardPlace & { collection: SiloCollection; opener?: string };
 
-export function CollectionsScreen({ session, onOpen, initialCollection, onLeave }: {
+export function CollectionsScreen({ session, onOpen, onShuffle, initialCollection, onLeave }: {
   session: Session;
   onOpen: OpenItem;
+  onShuffle: OnShuffle;
   /** Opened from a Home row of collections (#170): show this collection straight away. */
   initialCollection?: SiloCollection;
   /** Back from `initialCollection` returns to where it was opened, not to the Collections grid. */
@@ -41,6 +43,17 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
   const loadSentinel = useRef<HTMLDivElement>(null);
   /** The collection to open with the screen has been opened. */
   const openedInitial = useRef(false);
+  // Every collection here is one a profile made (#596).
+  const shuffle = useShuffle(session, selected ? { kind: "user_collection", id: selected.id } : null, async (kind, id) => {
+    // Back from the player returns to this collection, as it does from a title.
+    if (selected) rememberPlace<CollectionPlace>(session, "collections", { id: items[0]?.Id ?? "", index: 0, collection: selected, opener: initialCollection?.id });
+    try {
+      await onShuffle(kind, id);
+    } catch (cause) {
+      forgetPlace("collections");
+      throw cause;
+    }
+  });
 
   useEffect(() => {
     let alive = true;
@@ -141,8 +154,12 @@ export function CollectionsScreen({ session, onOpen, initialCollection, onLeave 
           event.stopPropagation();
         }
       }}>
-        <button type="button" className="tv-button secondary" data-tv-focusable="true" onClick={() => setSelected(null)}>‹ Collections</button>
-        <h1 className="collection-title">{selected.name}</h1>
+        <div data-nav-row="true" data-nav-entry="false"><button type="button" className="tv-button secondary" data-tv-focusable="true" onClick={() => setSelected(null)}>‹ Collections</button></div>
+        <div className="collection-title-row" data-nav-row="true" data-nav-entry="false">
+          <h1 className="collection-title">{selected.name}</h1>
+          {!itemsError && !itemsLoading && items.length && shuffle.supported ? <ShuffleButton onClick={() => void shuffle.start()} /> : null}
+        </div>
+        {shuffle.error ? <div className="error" role="alert">{shuffle.error}</div> : null}
         {itemsError ? (
           <LoadError title="Couldn't load this collection" cause={itemsError} busy={itemsLoading} placesFocus onRetry={() => void openCollection(selected, returned?.collection.id === selected.id ? returned : undefined)} />
         ) : itemsLoading ? <LoadingState label="Loading collection" /> : items.length ? (

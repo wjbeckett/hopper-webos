@@ -2438,6 +2438,14 @@ textarea:hover:not(:focus) {
   font-size: clamp(2rem, 3vw, 3rem);
 }
 
+/* Shuffle beside a collection's name, or a collection row's title (#596). */
+.collection-title-row, .section-title-shuffle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-24); }
+/* The space below clears a focused card's scale, so Up from it finds the row above (data-nav-row). */
+.collection-title-row { margin: 20px 0 32px; }
+.collection-screen .collection-title-row .collection-title { margin: 0; }
+.collection-title-row h1, .section-title-shuffle h1 { min-width: 0; }
+.collection-title-row .browse-shuffle, .section-title-shuffle .browse-shuffle { flex-shrink: 0; }
+
 .collection-card {
   min-width: 0;
   padding: 0;
@@ -5053,11 +5061,38 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .home-sections-button.compact { width: 76px; min-width: 76px; padding: 0; }
 .home-sections-button:focus { background: var(--foreground); color: #000; border-color: transparent; transform: scale(1.04); outline: none; }
 .home-sections-button:disabled { background: rgba(255,255,255,.04); color: rgba(255,255,255,.28); }
-.home-sections-icon { width: 36px; height: 36px; }
+.home-sections-icon, .home-sections-button .tv-button-icon { width: 36px; height: 36px; }
 .home-sections-list { display: flex; flex-direction: column; gap: var(--space-8); flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px; }
 .home-sections-row { padding: 12px 24px; flex-shrink: 0; }
 .home-sections-message { margin: 0; height: 200px; display: flex; align-items: center; justify-content: center; font-size: var(--text-28); color: var(--text-dim); }
 .home-sections-footer { margin: 0; font-size: var(--text-28); line-height: 2.25rem; color: var(--text-dim); }
+.home-sections-name { display: flex; align-items: center; gap: var(--space-12); min-width: 0; }
+.home-sections-name strong { min-width: 0; }
+.home-sections-name em { flex-shrink: 0; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,.16); color: var(--white); font-size: var(--text-28); line-height: 2rem; font-style: normal; }
+.home-sections-reset { flex-shrink: 0; }
+/* Over the editor (#595). */
+.home-sections-scrim.details-more-scrim, .home-sections-scrim .details-more-scrim { z-index: 60; background: rgba(0,0,0,.88); }
+.home-sections-options { width: min(720px, 80vw); gap: var(--space-12); padding: 36px !important; }
+.home-sections-options h2 { font-size: var(--text-28); line-height: 2.25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.add-row-picker { position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column; gap: var(--space-16); padding: 36px 96px 0; box-sizing: border-box; background: #000; }
+.add-row-head { display: flex; align-items: center; justify-content: space-between; }
+.add-row-head h1 { margin: 0; font-size: var(--text-42); line-height: 3.25rem; font-weight: calc(600 + var(--font-weight-boost)); color: var(--white); }
+.add-row-tabs { display: flex; gap: var(--space-16); }
+.add-row-tabs .home-sections-button[aria-pressed="true"]:not(:focus) { background: rgba(255,255,255,.22); }
+.add-row-notice { margin: 0; font-size: var(--text-28); color: var(--text-soft); }
+.add-row-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px 48px; }
+.add-row-list::-webkit-scrollbar { display: none; }
+.add-row-list h2 { margin: 16px 0 12px; font-size: var(--text-28); line-height: 2.25rem; color: var(--text-dim); }
+.add-row-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-16); }
+.add-row-card { display: flex; align-items: center; gap: var(--space-16); height: 156px; padding: 12px 20px; box-sizing: border-box; border-radius: var(--radius-12); border: 2px solid rgba(255,255,255,.09); background: rgba(255,255,255,.07); color: var(--white); font-family: inherit; text-align: left; }
+.add-row-card:focus { background: var(--foreground); color: #000; border-color: transparent; transform: scale(1.03); outline: none; }
+.add-row-card > svg { flex-shrink: 0; }
+.add-row-art { display: flex; align-items: center; justify-content: center; flex: 0 0 84px; height: 124px; overflow: hidden; border-radius: 8px; background: rgba(128,128,128,.25); }
+.add-row-art img { width: 100%; height: 100%; object-fit: cover; }
+.add-row-text { display: flex; flex: 1; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.add-row-text strong { font-size: var(--text-28); line-height: 2.125rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.add-row-text small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--text-24); line-height: 1.875rem; opacity: .75; }
+.add-row-status { display: flex; align-items: center; gap: var(--space-24); min-height: 76px; font-size: var(--text-28); color: var(--text-dim); }
 
 .settings-footer { margin: 4px 0 0; padding: 0 24px; font-size: var(--text-28); line-height: 2.25rem; color: var(--text-dim); }
 

@@ -457,10 +457,11 @@ export function focusNavigationTarget(element: HTMLElement) {
   focusElement(element);
 }
 
-/** On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
+/** A row marked data-nav-entry="false" (Shuffle beside a title) is not where its screen is entered.
+ *  On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
  *  selected control, or its first: Android TV enters such a screen there, not at a card below. */
 function firstNavRowEntry(): HTMLElement | undefined {
-  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']"))
+  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']:not([data-nav-entry='false'])"))
     .find(candidate => candidate.offsetParent !== null);
   return row ? navRowEntry(row) : undefined;
 }
@@ -896,9 +897,14 @@ export function installSpatialNavigation() {
           const point = center(active);
           const candidates = rows.filter(row => row !== active).map(element => ({ element, point: center(element) }));
           const horizontal = modalDirection === "left" || modalDirection === "right";
-          const next = candidates.filter(candidate => horizontal
+          // A list that scrolls under its tabs (Add Row, #595): a row scrolled out of view is still
+          // the one above, though the tabs are nearer on screen.
+          const list = horizontal ? null : active.closest("[data-nav-list]");
+          const within = list ? candidates.filter(candidate => list.contains(candidate.element)
+            && (modalDirection === "down" ? candidate.point.y > point.y + 2 : candidate.point.y < point.y - 2)) : [];
+          const next = (within.length ? within : candidates).filter(candidate => horizontal
             ? Math.abs(candidate.point.y - point.y) < Math.max(active.offsetHeight, candidate.element.offsetHeight) * 0.7 && (modalDirection === "right" ? candidate.point.x > point.x : candidate.point.x < point.x)
-            : (modalDirection === "down" ? candidate.point.y > point.y : candidate.point.y < point.y))
+            : (modalDirection === "down" ? candidate.point.y > point.y + 2 : candidate.point.y < point.y - 2))
             .sort((a, b) => horizontal
               ? Math.abs(a.point.x - point.x) - Math.abs(b.point.x - point.x)
               : Math.abs(a.point.y - point.y) * 1000 + Math.abs(a.point.x - point.x) - (Math.abs(b.point.y - point.y) * 1000 + Math.abs(b.point.x - point.x)))[0]?.element;

@@ -53,6 +53,12 @@ export function updateHomeRails(session: Session, change: (rails: HomeRail[]) =>
   if (rails) cache.set(key, change(rails));
 }
 
+/** Drops one profile's rows, so Home reads them again (#595: its layout was reset). */
+export function dropHomeRails(session: Session) {
+  cache.delete(homeRailsKey(session));
+  readAt.delete(homeRailsKey(session));
+}
+
 /**
  * Keeps the objects from `previous` wherever the refreshed data is identical, and returns
  * `previous` itself when nothing changed. Home is refreshed on a timer and on server events;
