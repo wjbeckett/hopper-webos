@@ -67,9 +67,9 @@ describe("a later page of audiobook authors that fails (#589)", () => {
     expect(document.activeElement?.textContent).toBe("Bea");
   });
 
-  it("reads the list from the start when the server refuses the cursor", async () => {
+  it.each(["invalid_cursor", "identity_changed"])("reads the list from the start on %s", async code => {
     read.mockResolvedValueOnce({ groups: [group("Ann")], nextCursor: "c2" })
-      .mockRejectedValueOnce(apiError("/catalog/audiobook-groups", 400, "", { code: "invalid_cursor" }))
+      .mockRejectedValueOnce(apiError("/catalog/audiobook-groups", 400, "", { code }))
       .mockResolvedValueOnce({ groups: [group("Cal")] });
     await show();
     await scroll();

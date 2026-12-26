@@ -111,8 +111,9 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
 
   function retryMore() {
     if (loadingMore.current) return;
-    // A cursor the server no longer takes can't be asked again: read the list from the start.
-    if (moreError instanceof ApiError && moreError.code === "invalid_cursor") {
+    // A cursor that can't be used again: read the list from the start. Android's isExpiredCursor also
+    // counts identity_changed, which its own client raises; nothing in Hopper or the server does today.
+    if (moreError instanceof ApiError && (moreError.code === "invalid_cursor" || moreError.code === "identity_changed")) {
       setNonce(value => value + 1);
       return;
     }
