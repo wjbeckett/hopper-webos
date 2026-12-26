@@ -191,9 +191,11 @@ type Modal = null | "options" | "invite" | "confirm-end" | "confirm-leave";
 /**
  * The lobby over a running party player (#329), as Android TV and tvOS do it: Back in the player
  * opens it while the player keeps going underneath. Return to playback and Back close it. Leave,
- * End and Return everyone to lobby act through the room, which the player follows.
+ * End and Return everyone to lobby act through the room, which the player follows. Once the title
+ * has ended under it (`playbackEnded`), the host's main button is Return everyone to lobby and a
+ * guest has none, as on Android TV.
  */
-export function WatchPartyOverPlayer({ session, onClose }: { session: Session; onClose: () => void }) {
+export function WatchPartyOverPlayer({ session, playbackEnded, onClose }: { session: Session; playbackEnded: boolean; onClose: () => void }) {
   const party = useParty();
   const close = useRef(onClose);
   close.current = onClose;
@@ -212,12 +214,12 @@ export function WatchPartyOverPlayer({ session, onClose }: { session: Session; o
   if (!party) return null;
   return (
     <div className="party-over-player">
-      <PartyLobby key={party.proof.roomId} session={session} party={party} onWatch={() => close.current()} onReturnToPlayback={() => close.current()} />
+      <PartyLobby key={party.proof.roomId} session={session} party={party} playbackEnded={playbackEnded} onWatch={() => close.current()} onReturnToPlayback={() => close.current()} />
     </div>
   );
 }
 
-function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: Session; party: PartyState; onWatch: (watch: PartyWatch) => void; onReturnToPlayback?: () => void }) {
+function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded = false }: { session: Session; party: PartyState; onWatch: (watch: PartyWatch) => void; onReturnToPlayback?: () => void; playbackEnded?: boolean }) {
   const room = party.room;
   const caps = knownCapabilities(session);
   const [staged, setStaged] = useState<SiloItem | null>(null);
@@ -277,7 +279,7 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
   }, [room.phase, room.selectionRevision]);
 
   const suggestions = party.suggestions;
-  const primary = primaryAction(room, caps, suggestions);
+  const primary = primaryAction(room, caps, suggestions, playbackEnded);
   const rights = suggestionRights(room, caps, party.votesKnown);
   const winner = room.selectionMode === "vote" ? voteWinner(suggestions) : null;
   const connected = party.connection === "open";
@@ -306,7 +308,11 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
       if (moved.current && inLobby && !onPrimary) return;
       // Focus lost with a card the viewer was on: the card recovery below puts it on a neighbour.
       if (moved.current && !inLobby && lastIndex.current >= 0 && document.querySelector(".party-suggestions [data-tv-focusable='true']")) return;
-      (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
+      // A guest whose title has ended has no button in the row: Party options, as on Android TV.
+      const fallback = playbackEnded
+        ? document.querySelector<HTMLElement>(".party-lobby-buttons [data-tv-focusable='true']") ?? document.querySelector<HTMLElement>(".party-options-button")
+        : null;
+      (primaryRef.current ?? fallback ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
     };
     const frame = requestAnimationFrame(claim);
     const later = window.setTimeout(() => { if (!moved.current) claim(); }, 300);
@@ -333,6 +339,7 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
         else void run(startForEveryone, "Couldn't start. Check the room and try again.");
         break;
       case "return-to-playback": if (onReturnToPlayback) onReturnToPlayback(); else void watch(); break;
+      case "return-to-lobby": void run(returnEveryoneToLobby, "Couldn't return everyone to the lobby."); break;
       case "choose-title": openPicker("stage"); break;
       case "waiting-for-votes": if (rights.canSuggest) openPicker("suggest"); break;
       case "ready": if (!setLobbyReady(!primary.isReady)) setError("Couldn't reach the party. Try again in a moment."); break;
@@ -550,6 +557,7 @@ function PrimaryButton({ kind, isReady, hasSelection, winnerTitle, disabled, but
 }) {
   let label: string | null = null;
   if (kind === "return-to-playback") label = "Return to playback";
+  else if (kind === "return-to-lobby") label = "Return everyone to lobby";
   else if (kind === "start") label = winnerTitle ? `Start ${winnerTitle}` : "Start for everyone";
   else if (kind === "choose-title") label = hasSelection ? "Change title" : "Choose a title";
   else if (kind === "ready") label = isReady ? "Ready ✓" : "I'm ready";

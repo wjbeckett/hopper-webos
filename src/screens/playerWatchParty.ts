@@ -184,7 +184,7 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
   const [notice, setNotice] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ room: RoomSnapshot | null; connected: boolean; catchingUp: boolean; offerLower: boolean }>(() => ({ room: currentParty()?.room ?? null, connected: currentParty()?.connection === "open", catchingUp: false, offerLower: false }));
+  const [status, setStatus] = useState<{ room: RoomSnapshot | null; connected: boolean; catchingUp: boolean; offerLower: boolean; finished: boolean }>(() => ({ room: currentParty()?.room ?? null, connected: currentParty()?.connection === "open", catchingUp: false, offerLower: false, finished: false }));
   const [behind, setBehind] = useState<string[]>([]);
 
   useEffect(() => {
@@ -220,8 +220,8 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
       const room = party?.room ?? null;
       created.tick();
       setStatus(current => {
-        const next = { room, connected: party?.connection === "open", catchingUp: created.catchingUp, offerLower: created.lowerQualityOffered };
-        return current.room === next.room && current.connected === next.connected && current.catchingUp === next.catchingUp && current.offerLower === next.offerLower ? current : next;
+        const next = { room, connected: party?.connection === "open", catchingUp: created.catchingUp, offerLower: created.lowerQualityOffered, finished: created.finished };
+        return current.room === next.room && current.connected === next.connected && current.catchingUp === next.catchingUp && current.offerLower === next.offerLower && current.finished === next.finished ? current : next;
       });
       const names = leftBehind(previous, room);
       previous = room;
@@ -254,5 +254,5 @@ export function usePartyBinding(playback: PartyPlayback | undefined, port: RoomP
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playback?.roomId, playback?.revision, playback?.fileId]);
 
-  return { binding, notice, offerLower: !!playback && status.offerLower, lines: playback ? partyStatusLines(status.room, status.connected, status.catchingUp, behind) : [] };
+  return { binding, notice, offerLower: !!playback && status.offerLower, finished: !!playback && status.finished, lines: playback ? partyStatusLines(status.room, status.connected, status.catchingUp, behind) : [] };
 }

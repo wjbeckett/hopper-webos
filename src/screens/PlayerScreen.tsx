@@ -4371,7 +4371,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}
     </section> : null}
-    {party && partyLobby ? <WatchPartyOverPlayer session={session} onClose={closePartyLobby} /> : null}
+    {party && partyLobby ? <WatchPartyOverPlayer session={session} playbackEnded={partyPlayback.finished} onClose={closePartyLobby} /> : null}
   </main>;
 }
 
