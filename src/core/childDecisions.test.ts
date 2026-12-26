@@ -83,8 +83,11 @@ describe("what is behind the children's PIN", () => {
   it("goes through leaveChild wherever App opens Settings, the picker, Change Account or server setup", () => {
     const opens = app.split("\n").map(line => line.trim()).filter(line => /setSection\("(settings|profiles)"\)|\bonChangeAccount=|setAuthRoute\("server-setup"\)/.test(line));
     const unguarded = opens.filter(line => !/askThen\(|leaveChild\(/.test(line));
-    // What is left opens only from a screen the PIN already opened: Settings, Change Account, and changeServer, which Settings calls.
-    expect(unguarded).toHaveLength(3);
+    // What is left opens only from a screen the PIN already opened: Settings, Change Account (also the one
+    // over the page about an unusable server, #598), changeServer, which Settings calls, and Forget on that page.
+    expect(unguarded).toHaveLength(5);
+    // Forget this server asks before its question opens.
+    expect(app).toMatch(/askToForget=\{open => leaveChild\(/);
     expect(unguarded.some(line => line.startsWith("body = <SettingsScreen "))).toBe(true);
     expect(unguarded.some(line => line.startsWith("onAddServer="))).toBe(true);
     expect(unguarded).toContain('setAuthRoute("server-setup");');

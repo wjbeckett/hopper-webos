@@ -48,6 +48,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Sign in with a QR code or a code on another device, or with a username and password. If your server allows it, create an account on the TV with an invite code.
 - First-run setup for a brand-new Silo server.
 - Several accounts, on one server or several: Change Account in the profile menu switches between them, and Settings → Account & Server signs out of any of them. Switching to a saved account or server asks who's watching. Sign Out always asks first. Signing out clears what the TV kept for that account's profiles and ends the session on the server; if the server can't be reached or doesn't accept the sign-out, the account still leaves the TV but its session may stay open on the server.
+- If the saved server answers but can't be used (it needs setup, the address is no longer Silo, or the server or Hopper is too old), a page says which, with Try again, Manage servers, Change Account and Forget this server.
 
 **Profiles**
 - "Who's watching?" profile picker with PIN-protected profiles.
