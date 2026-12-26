@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { cardBadges, drawnPreset, OVERLAY_POSITIONS, type Badge, type CardOverlayPrefs, type CustomOverlay, type OverlayData, type OverlayStyle } from "../core/cardOverlays";
+import { cardBadges, drawnPreset, OVERLAY_POSITIONS, readableTextOn, type Badge, type CardOverlayPrefs, type CustomOverlay, type OverlayData, type OverlayStyle } from "../core/cardOverlays";
 import { useCardOverlays } from "../core/cardOverlayStore";
 import { withoutScores } from "../core/childProfile";
 import type { SiloItem } from "../types";
@@ -17,11 +17,21 @@ const rgba = (value: string) => {
   return `rgba(${(n >>> 24) & 255}, ${(n >> 16) & 255}, ${(n >> 8) & 255}, ${((n & 255) / 255).toFixed(3)})`;
 };
 
+/**
+ * The text on a Vibrant badge (#588): black or white for the fill it is drawn on. That fill is the
+ * style's own background (`#RRGGBBAA`) where it has one, and a see-through one leaves the text on
+ * the artwork, where it is white, as on tvOS.
+ */
+function vibrantText(accent: string | undefined, background: string | undefined) {
+  if (background) return Number.parseInt(background.slice(7), 16) >= 128 ? readableTextOn(background) : "#fff";
+  return accent ? readableTextOn(accent) : "#000";
+}
+
 /** A badge's colours for the preset and its accent (Android OverlayPresets.basePaint), as CSS. */
-function paint(preset: ReturnType<typeof drawnPreset>, accent: string | undefined) {
+function paint(preset: ReturnType<typeof drawnPreset>, accent: string | undefined, styleBackground: string | undefined) {
   switch (preset) {
     case "minimal": return { background: "transparent", color: accent ?? "rgba(255, 255, 255, .85)" };
-    case "vibrant": return { background: accent ?? "rgba(220, 220, 220, .95)", color: accent ? "#fff" : "#000" };
+    case "vibrant": return { background: accent ?? "rgba(220, 220, 220, .95)", color: vibrantText(accent, styleBackground) };
     case "pill": return { background: accent ? mix(accent, 0.2, [20, 20, 30, 0.7]) : "rgba(20, 20, 30, .7)", color: "#fff" };
     case "square": return { background: "rgba(0, 0, 0, .8)", color: accent ?? "#fff", borderLeftColor: accent };
     default: return { background: accent ? mix(accent, 0.28, [0, 0, 0, 0.6]) : "rgba(0, 0, 0, .6)", color: "#fff" };
@@ -57,7 +67,7 @@ export const CardBadges = memo(function CardBadges({ item, child }: { item: Silo
 function BadgeView({ badge, preset, style }: { badge: Badge; preset: ReturnType<typeof drawnPreset>; style: OverlayStyle | undefined }) {
   const [failed, setFailed] = useState(false);
   if (badge.wholeImage && !failed) return <img className="card-badge-image" src={badge.wholeImage} alt="" decoding="async" onError={() => setFailed(true)} />;
-  const colors = paint(preset, badge.accent);
+  const colors = paint(preset, badge.accent, style?.background);
   return (
     <span className="card-badge" style={{
       background: style?.background ? rgba(style.background) : colors.background,

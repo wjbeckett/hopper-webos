@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardBadges, customOverlays, defaultPrefs, drawnPreset, formatOutOfTen, parseOverlayPrefs, resolveOverlayPrefs } from "./cardOverlays";
+import { cardBadges, customOverlays, defaultPrefs, drawnPreset, formatOutOfTen, parseOverlayPrefs, resolveOverlayPrefs, readableTextOn } from "./cardOverlays";
 
 // A card from the live server: "Guarding Stars".
 const dv = { resolution: "2160p", hdr: "DV HDR10", audio: "Atmos", audioChannels: "5.1", videoCodec: "H.265", container: "MKV", aspectRatio: "16:9", multiSub: true, year: 2024, runtime: 125, ratingImdb: 7.35 };
@@ -97,5 +97,17 @@ describe("the administrator's own badges (#327)", () => {
     expect(cardBadges(data, defaultPrefs(), overlays)["bottom-left"]!.map(badge => badge.text)).toEqual(["WEB", "A", "B"]);
     const ordered = customOverlays([def({ id: "custom:b", label: "B" }), def({ id: "custom:a", label: "A" })], { version: 1, items: {}, order: ["custom:a"] }, images);
     expect(ordered.map(overlay => overlay.label)).toEqual(["A", "B"]);
+  });
+});
+
+describe("readableTextOn (#588)", () => {
+  it("takes whichever of black and white contrasts more with the fill", () => {
+    // IMDb gold, TMDB cyan and both Rotten Tomatoes accents.
+    for (const fill of ["#f5c518", "#01b4e4", "#fa320a", "#fa6400", "#ffffff"]) expect(readableTextOn(fill)).toBe("#000");
+    for (const fill of ["#000000", "#0000ff", "#8b0000", "#1f4e79"]) expect(readableTextOn(fill)).toBe("#fff");
+  });
+  it("ignores an alpha channel", () => {
+    expect(readableTextOn("#f5c518cc")).toBe("#000");
+    expect(readableTextOn("#101010ff")).toBe("#fff");
   });
 });
