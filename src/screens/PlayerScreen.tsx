@@ -2987,6 +2987,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   partyExit.current = (exit: PartyExit) => {
     if (unmounted.current) return;
     if (exit.kind === "selection") {
+      // Nothing starts the outgoing title again: a restart on its way is stopped when it answers.
+      outageWait.current?.();
+      outageWait.current = null;
+      restartId.current = 0;
       void closePlayback(false);
       onPartySelection?.(exit.room);
       return;
