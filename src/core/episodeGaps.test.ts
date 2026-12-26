@@ -54,12 +54,6 @@ describe("seasonRail", () => {
     expect(open.map(entry => entry.key)).toEqual([key, "g1", "g2", "g3", "g4", `${key}:end`, "e5"]);
   });
 
-  it("leaves out missing episodes and their stacks when they are turned off, keeping upcoming ones", () => {
-    const unavailable = [...[1, 2, 3, 4].map(n => ep(n, "2020-01-01", `g${n}`)), ep(6, "2020-01-01", "g6"), ep(7, "2027-01-01", "g7")];
-    const rail = seasonRail([ep(5)], unavailable, TODAY, new Set(), false);
-    expect(rail.map(entry => entry.key)).toEqual(["e5", "g7"]);
-  });
-
   it("is only the gaps when the season has no episodes with files", () => {
     expect(seasonRail([], [ep(1, "2027-02-01")], TODAY, new Set()).map(entry => entry.type)).toEqual(["gap"]);
   });

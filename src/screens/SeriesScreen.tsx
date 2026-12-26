@@ -28,7 +28,6 @@ import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices, WatchDetail } from "../api/playback";
 import type { DetailPerson, DetailTrailer } from "../api/silo";
 import { seasonRail, type EpisodeGap, type RailEntry } from "../core/episodeGaps";
-import { showMissingEpisodes } from "../core/missingEpisodes";
 import { isWatched, resumePosition, resumeSeason, seriesStarted } from "../core/episodeNavigation";
 import { recentHomeRails } from "../core/homeRailsCache";
 import { episodeOfCard, episodeOfTarget, homeCard, offeredEpisode } from "../core/lastWatched";
@@ -298,9 +297,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
 
   // What is upcoming, missing or "Tomorrow" turns on the viewer's day, which can change with the page open.
   const today = useLocalDay();
-  const [showMissing] = useState(showMissingEpisodes);
-  // Seasons the library has no file for (#578), where the server lists them. With missing episodes
-  // off, only the upcoming ones join the picker.
+  // Seasons the library has no file for (#578), where the server lists them.
   const [seasonsOffered, setSeasonsOffered] = useState(false);
   const [listedSeasons, setListedSeasons] = useState<UnavailableSeason[]>([]);
   const [unfoldedSeasons, setUnfoldedSeasons] = useState<ReadonlySet<string>>(() => new Set());
@@ -312,7 +309,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     getUnavailableSeasons(session, series.Id, today, series.LibraryId).then(list => { if (alive) setListedSeasons(list); }).catch(() => undefined);
     return () => { alive = false; };
   }, [seasonsOffered, session, series.Id, today]);
-  const unavailableSeasons = showMissing ? listedSeasons : listedSeasons.filter(season => season.state === "upcoming");
+  const unavailableSeasons = listedSeasons;
   const pickerEntries = seasonEntries(seasons, unavailableSeasons, unfoldedSeasons);
   /** The selected season when it is one with no files: there is nothing in it to play. */
   const fileless = unavailableSeasons.find(season => String(season.number) === mode && !seasons.some(owned => seasonNumber(owned) === season.number));
@@ -360,13 +357,13 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   }, [gapsAvailable, railSeasonId, seasons, lastAvailableSeason, session, series.Id]);
   // Air dates become the viewer's days once the series' air time and zone are read.
   const railEntries = useMemo(
-    () => seasonRail(railEpisodes, (unavailableBySeason[railSeasonNumber] ?? []).map(episode => onViewersDay(episode, show)), today, unfolded, showMissing),
+    () => seasonRail(railEpisodes, (unavailableBySeason[railSeasonNumber] ?? []).map(episode => onViewersDay(episode, show)), today, unfolded),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, showMissing, today, show.AirTime, show.AirTimezone]
+    [railEpisodes, unavailableBySeason, railSeasonNumber, unfolded, today, show.AirTime, show.AirTimezone]
   );
   const nextAiring = nextEpisodeText(nextAiringDay(show, airingSeasons(seasons, lastAvailableSeason).flatMap(season => unavailableBySeason[seasonNumber(season)] ?? [])
     .concat(listedSeasons.filter(season => season.state === "upcoming").map(season => ({ AirDate: season.firstAirDate } as SiloItem))), today), today);
-  // A card that goes at midnight (missing ones are off) mustn't take focus with it.
+  // A card that goes at midnight mustn't take focus with it.
   const shownDay = useRef(today);
   useEffect(() => {
     if (shownDay.current === today) return;

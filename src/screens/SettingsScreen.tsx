@@ -44,7 +44,6 @@ import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
 import { audiobooksShown, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
-import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
@@ -437,7 +436,6 @@ export function SettingsScreen({
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
   const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
-  const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
@@ -1338,6 +1336,7 @@ export function SettingsScreen({
     const art = definitions.has("ui.title_art");
     const music = renderThemeMusic();
     const advisory = definitions.get(ADVISORY_AGE_KEY);
+    if (!art && !music && !advisory) return null;
     const show = values.get("ui.title_art") !== false;
     const all = sources.get("ui.title_art") === "profile";
     return (
@@ -1352,8 +1351,6 @@ export function SettingsScreen({
           const next = values.get(ADVISORY_AGE_KEY) !== true;
           void save(advisory, next).then(saved => { if (saved) setAdvisoryAgeShown(next); });
         }) : null}
-        {/* Kept on this TV (#304); the official apps always show them. */}
-        {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
       </section>
     );
   }
@@ -1704,7 +1701,6 @@ export function SettingsScreen({
       case "playback.next_up_prompt_seconds": return "How long before the end Next Up appears.";
       case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
       case "player.passout_threshold": return "Episodes played in a row before Silo asks if you're still watching.";
-      case "missing-episodes": return "On series pages, lists aired episodes and seasons that aren't in your library.";
       case "player.hdr_enabled":
       case "player.dolby_vision_enabled":
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
