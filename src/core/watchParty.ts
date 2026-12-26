@@ -369,9 +369,9 @@ export function readPickerRows(): Promise<RoomPicker> {
   return roomRead(getRoomPicker);
 }
 
-/** What each member in the room has watched of one title. */
-export function readMemberStates(contentId: string): Promise<MemberStates> {
-  return roomRead((session, proof) => getMemberStates(session, proof, [contentId]));
+/** What each member in the room has watched of these titles. */
+export function readMemberStates(contentIds: string[]): Promise<MemberStates> {
+  return roomRead((session, proof) => getMemberStates(session, proof, contentIds));
 }
 
 /** The room this TV is in, or null; for a screen to tell whether an answer is still current. */
