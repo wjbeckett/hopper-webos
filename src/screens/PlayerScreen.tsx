@@ -291,6 +291,15 @@ type StreamChange = {
 
 /** How often a pick that is waiting for another change looks whether it can be sent. */
 const PICK_WAIT_MS = 100;
+/**
+ * A pick whose stream was replaced is sent again only if Silo answers it within this long of the
+ * replacement. Later than that it was hung, and applying it would come out of nowhere.
+ */
+const PICK_RESEND_MS = 5_000;
+
+type PickKind = "quality" | "audio" | "subtitle";
+/** A change sent to Silo: the plan its request named, and when another plan took that one's place. */
+type SentChange = { planId: string; movedAt?: number };
 
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string; ended?: boolean };
@@ -332,7 +341,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Replans a pick waits for: other picks, the buffering controller's and a downloaded subtitle's.
    * Not a `quiet` one, which gives way to the viewer's.
    */
-  const awaitedChanges = useRef(new Set<Replacement>());
+  const awaitedChanges = useRef(new Map<Replacement, SentChange>());
+  /** The latest pick of each kind that isn't settled. `planId`: the plan its request named, once sent. */
+  const pendingPicks = useRef<Partial<Record<PickKind, { value: string | number | undefined; planId?: string }>>>({});
   /** Picks waiting for another change to end. */
   const waitingPicks = useRef(0);
   useEffect(() => registerRemotePlayer(item.Id, {
@@ -974,6 +985,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Paused on the stream being replaced. A change nobody at this TV asked for must not undo that.
     const stayPaused = unasked && (hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused());
     stateRef.current = next;
+    for (const sent of awaitedChanges.current.values()) if (sent.planId !== next.plan.plan_id) sent.movedAt ??= performance.now();
     failedAt.current = null;
     setFailure(null);
     partyMount.current += 1;
@@ -1201,7 +1213,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const active = stateRef.current;
     if (!active) return false;
     const replacement = beginReplacement();
-    awaitedChanges.current.add(replacement);
+    awaitedChanges.current.set(replacement, { planId: active.plan.plan_id });
     try {
       const next = await replanPlaybackV3(session, active, "quality_change", sourcePosition(), replan.qualityPreference, active.plan.selected_tracks, replan);
       if (!stillReplaces(replacement)) return false;
@@ -2350,7 +2362,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   const changeInFlight = () => reanchoring.current !== 0 || outageWait.current != null
     || restartId.current !== 0 && restartId.current !== recovery.current?.id
-    || [...awaitedChanges.current].some(change => stillReplaces(change));
+    || [...awaitedChanges.current].some(([change, sent]) => sent.planId === stateRef.current?.plan.plan_id && stillReplaces(change));
+
+  /** The unsettled pick of a kind that can still come to something: what that kind is about to be. */
+  function livePick(kind: PickKind) {
+    const pending = pendingPicks.current[kind];
+    return pending && (pending.planId == null || pending.planId === stateRef.current?.plan.plan_id) ? pending : undefined;
+  }
 
   /** On direct play the file carries every track: switches in the TV's player, with no new stream (#265). */
   function switchInPlayer({ id, index, track }: NonNullable<StreamChange["audio"]>) {
@@ -2374,10 +2392,25 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   async function replan(change: StreamChange, quiet = false): Promise<boolean> {
     if (!stateRef.current) return false;
+    if (quiet) return sendChange(change, true, () => false, () => undefined);
+    const kind: PickKind = change.quality ? "quality" : change.subtitle !== undefined ? "subtitle" : "audio";
+    const value = change.quality ? change.quality.label : change.audio ? change.audio.index : change.subtitle?.id ?? "off";
+    // The same pick again, while the first is on its way: it would only load the stream twice.
+    if (livePick(kind)?.value === value) return true;
+    const turn = ++latestPick.current[kind];
+    const pending: { value: typeof value; planId?: string } = { value };
+    pendingPicks.current[kind] = pending;
+    try {
+      return await sendChange(change, false, () => latestPick.current[kind] !== turn, planId => { pending.planId = planId; });
+    } finally {
+      if (pendingPicks.current[kind] === pending) delete pendingPicks.current[kind];
+    }
+  }
+
+  /** Sends one change for `replan`, once it can be. `sending`: told the plan each request names. */
+  async function sendChange(change: StreamChange, quiet: boolean, superseded: () => boolean, sending: (planId: string | undefined) => void): Promise<boolean> {
+    if (!stateRef.current) return false;
     const pick = change.quality != null;
-    const kind = pick ? "quality" : change.subtitle !== undefined ? "subtitle" : "audio";
-    const turn = quiet ? 0 : ++latestPick.current[kind];
-    const superseded = () => !quiet && latestPick.current[kind] !== turn;
     const operation = pick ? "quality_change" : "track_change";
     // A track id means nothing for another file.
     const fileAsked = playingFileId(stateRef.current.plan, version?.file_id);
@@ -2391,6 +2424,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     for (;;) {
       if (!quiet && changeInFlight()) {
         waited = true;
+        sending(undefined);
         setBusy(true);
         waitingPicks.current += 1;
         while (changeInFlight() && !superseded() && !unmounted.current) await new Promise(resolve => window.setTimeout(resolve, PICK_WAIT_MS));
@@ -2423,7 +2457,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const replacement = beginReplacement();
       const picksBefore = subtitlePicks.current;
       changes.current.set(replacement, pick);
-      if (!quiet) awaitedChanges.current.add(replacement);
+      const sent: SentChange = { planId: active.plan.plan_id };
+      if (!quiet) awaitedChanges.current.set(replacement, sent);
+      sending(sent.planId);
+      /** For a pick whose stream was replaced before the answer: too long ago to send it again. */
+      const hung = () => sent.movedAt != null && performance.now() - sent.movedAt > PICK_RESEND_MS;
       // The late subtitle, lost to a change of the viewer's: it goes on whatever stream that leaves.
       const deferAgain = () => {
         if (!quiet || unmounted.current || subtitlePicks.current !== picksBefore) return;
@@ -2437,7 +2475,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (!stillReplaces(replacement)) {
           deferAgain();
           if (quiet) return false;
-          continue;
+          if (!hung()) continue;
+          pickRefused(replacement);
+          return false;
         }
         // Nobody asked for this one (`lateSubtitle`), so a change the viewer has made since wins. One still
         // on its way replaces the stream itself: the subtitle is added after that, unless they chose one.
@@ -2480,11 +2520,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       } catch (reason) {
         if (serverEnded.current(reason)) return false;
         // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
-        // Silo may refuse it for naming the plan the viewer's change replaced. A pick is sent again.
-        if (!stillReplaces(replacement) || quiet && changeOnItsWay(replacement)) {
+        // Silo may refuse it for naming a plan since replaced, by the viewer's change or by a recovery
+        // asked for first (`stillReplaces` lets that one stand, so the plan is compared). A pick is
+        // sent again.
+        if (!stillReplaces(replacement) || stateRef.current!.plan.plan_id !== sent.planId || quiet && changeOnItsWay(replacement)) {
           deferAgain();
           if (quiet) return false;
-          continue;
+          if (!hung()) continue;
+          pickRefused(replacement);
+          return false;
         }
         pickRefused(replacement);
         clientDiagnostic("playback change failed", { operation, code: playerErrorCode(reason), reason: String(reason) });
@@ -2553,7 +2597,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!active) return false;
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
     const replacement = beginReplacement();
-    awaitedChanges.current.add(replacement);
+    awaitedChanges.current.set(replacement, { planId: active.plan.plan_id });
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
       const added = refreshed.plan.subtitle.inventory.filter(track => !known.has(track.track_id));
@@ -4296,7 +4340,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           </div>
         </div> : null}
         {hudTab === "Audio" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Audio</div>
-          {audioTracks.map((track, i) => { const current = track === selectedAudioTrack; return <button key={`${track.index ?? i}`} data-tv-focusable="true" data-audio-current={current ? "" : undefined} className={`option-row ${current ? "selected" : ""}`} onClick={() => { closePanel(); if (!current) selectAudio(track, track.index ?? i); }}><span>{audioTrackDescription(track, i)}</span>{current ? <small>✓</small> : null}</button>; })}
+          {audioTracks.map((track, i) => { const current = track === selectedAudioTrack; return <button key={`${track.index ?? i}`} data-tv-focusable="true" data-audio-current={current ? "" : undefined} className={`option-row ${current ? "selected" : ""}`} onClick={() => { closePanel(); const picked = livePick("audio"); if (picked ? picked.value !== (track.index ?? i) : !current) selectAudio(track, track.index ?? i); }}><span>{audioTrackDescription(track, i)}</span>{current ? <small>✓</small> : null}</button>; })}
           {audioDelaySupported() ? <button data-tv-focusable="true" data-hud-row="audio-delay" className="option-row" onClick={() => presentHudPicker("Audio delay", delayChoices(0, 1000, 50), String(audioDelayMs), "audio-delay", value => changeAudioDelay(Number(value)))}><span>Delay (PCM only)</span><small>{delayLabel(audioDelayMs)}</small></button> : null}
         </div> : null}
         {hudTab === "Subtitles" ? <div className="player-hud-list"><div className="player-hud-eyebrow">Subtitles</div>{!styleView ? <><button data-tv-focusable="true" data-hud-row={!activeSubtitle ? "subtitle-track" : undefined} data-subtitle-row="off" className="option-row" onClick={() => selectSubtitle()}><span>Off</span>{!activeSubtitle ? <small>Current</small> : null}</button>{subtitles.map(track => { const unplayable = subtitleUnplayable(track); return <button data-tv-focusable="true" data-hud-row={activeSubtitle?.track_id === track.track_id ? "subtitle-track" : undefined} data-subtitle-row={track.track_id} className="option-row" key={track.track_id} disabled={unplayable && activeSubtitle?.track_id !== track.track_id} onClick={() => { if (!unplayable) selectSubtitle(track); }}>{subtitleTitle(track) ? <span className="option-row-name">{subtitleName(track)}<small>{subtitleTitle(track)}</small></span> : <span>{subtitleName(track)}</span>}<small>{activeSubtitle?.track_id === track.track_id ? (unplayable ? "Current · Unsupported format" : "Current") : unplayable ? "Unsupported format" : subtitleDetail(track)}</small></button>; })}{secondaryChoices.length ? <><div className="player-hud-eyebrow">Secondary</div><button data-tv-focusable="true" data-hud-row="subtitle-secondary" className="option-row" onClick={() => presentHudPicker("Secondary subtitles", [{ label: "Off", value: "" }, ...secondaryChoices.map(track => ({ label: subtitleFullName(track), value: track.track_id }))], secondarySubtitle?.track_id ?? "", "subtitle-secondary", value => setSecondarySubtitleId(value || null))}><span>Secondary subtitles</span><small>{secondarySubtitle ? (secondaryFailed ? `${subtitleFullName(secondarySubtitle)} · Couldn't load` : subtitleFullName(secondarySubtitle)) : "Off"}</small></button></> : null}{aiFileId != null && (subtitleSearchAvailable === true || (aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled))) ? <><div className="player-hud-eyebrow">Options</div>{subtitleSearchAvailable === true ? <button data-tv-focusable="true" data-hud-row="subtitle-search" className="option-row" onClick={() => void openSubtitleSearch()}><span>Search online</span></button> : null}{aiStatus && (aiStatus.enabled || aiStatus.transcribe_enabled) ? <button data-tv-focusable="true" data-hud-row="subtitle-ai" className="option-row" onClick={() => void openAiTranslate()}><span>Translate with AI</span></button> : null}</> : null}<div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-entry className="option-row" disabled={!hasSidecarSubtitle && !timingActions} onClick={() => { setStyleView("timing"); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-timing-first]")?.focus()); }}><span>Timing</span><small>{timingActions && (timingActions.busy || timingActions.inProgress) ? "Working..." : hasSidecarSubtitle ? delaySecondsLabel(subtitleDelayMs) : timingActions ? timingValue(timingActions) : "Unavailable"}</small></button>{appearance || (brightness.known && !subtitleMatchesDevice) ? <div className="player-hud-eyebrow">Style</div> : null}{appearance ? <button data-tv-focusable="true" data-style-entry className="option-row" onClick={() => openStyleView("list")}><span>Appearance</span><small>{subtitleChoiceLabel("fontSize", appearance.fontSize)} · {subtitleChoiceLabel("position", appearance.position)}</small></button> : null}{brightness.known && !subtitleMatchesDevice ? <button data-tv-focusable="true" data-hud-row="subtitle-brightness" className="option-row" onClick={() => presentHudPicker(`${SUBTITLE_RANGE_LABELS[subtitleRange]} Brightness`, brightnessChoices(brightnessPercent).map(value => ({ label: `${value}%`, value: String(value) })), String(brightnessPercent), "subtitle-brightness", value => changeBrightness(subtitleRange, Number(value)))}><span>{SUBTITLE_RANGE_LABELS[subtitleRange]} Brightness</span><small>{brightnessPercent}%</small></button> : null}</> : styleView === "timing" ? <><div className="player-hud-eyebrow">Timing</div><button data-tv-focusable="true" data-timing-first={hasSidecarSubtitle ? "" : undefined} data-hud-row="subtitle-delay" className="option-row" disabled={!hasSidecarSubtitle} onClick={() => presentHudPicker("Subtitle delay", delayChoices(-2000, 2000, 100), String(subtitleDelayMs), "subtitle-delay", value => changeSubtitleDelay(Number(value)))}><span>Delay</span><small>{hasSidecarSubtitle ? delayLabel(subtitleDelayMs) : "Unavailable for burned-in subtitles"}</small></button>{timingActions ? <>

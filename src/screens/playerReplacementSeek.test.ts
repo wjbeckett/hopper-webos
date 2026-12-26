@@ -15,7 +15,7 @@ const replans = () => server.replans as Replan[];
 
 function plan(id: string, sessionId: string, position: number) {
   const offset = Math.max(0, position - 2);
-  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: sessionId, delivery: "remux", stream: { url: `/s/${id}.mp4`, protocol: "http" }, timeline: { source_start_seconds: position, player_start_seconds: position - offset, timeline_offset_seconds: offset, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: offset, seek_window_end_seconds: null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [{ label: "720p", bitrate_kbps: 3000 }] };
+  return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: sessionId, delivery: "remux", stream: { url: `/s/${id}.mp4`, protocol: "http" }, timeline: { source_start_seconds: position, player_start_seconds: position - offset, timeline_offset_seconds: offset, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: offset, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: [] }, available_qualities: [{ label: "720p", bitrate_kbps: 3000 }] };
 }
 
 vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
@@ -48,7 +48,7 @@ vi.mock("../api/playback", async original => ({
       quality,
       selected,
       plan: state.plan.plan_id,
-      answer: (planId: string) => resolve({ plan: plan(planId, state.plan.session_id, position), playbackAttemptId: "a1", planAttemptId: `pa${planId}`, attemptedKeys: [], capKbps: null }),
+      answer: (planId: string) => resolve({ plan: { ...plan(planId, state.plan.session_id, position), selected_tracks: selected }, playbackAttemptId: "a1", planAttemptId: `pa${planId}`, attemptedKeys: [], capKbps: null }),
       fail: () => reject(new Error("refused"))
     });
   })),
@@ -261,24 +261,94 @@ describe("a pick made while another is on its way (#567)", () => {
     expect(host.textContent).not.toContain("Couldn't change playback");
   });
 
-  it("keeps an audio pick made behind a quality pick, at the new quality", async () => {
+  const wait = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+  const audioPick = async (language: string) => {
+    await act(async () => { host.querySelector<HTMLElement>("button[aria-label^='Audio ·']")!.click(); });
+    await act(async () => { Array.from(host.querySelectorAll<HTMLElement>(".option-row")).find(row => row.textContent!.startsWith(language))!.click(); });
+  };
+  /** Runs `test` on a title with English (playing) and French audio. */
+  async function withTwoTracks(test: () => Promise<void>) {
     const plain = watch.versions;
     watch.versions = [{ ...plain[0], audio_tracks: [{ index: 0, language: "eng", codec: "aac" }, { index: 1, language: "fra", codec: "aac" }] as never[] }];
     invalidateWatchDetail();
     try {
       await open();
-      await menuPick("720p");
-      await act(async () => { host.querySelector<HTMLElement>("button[aria-label^='Audio ·']")!.click(); });
-      await act(async () => { Array.from(host.querySelectorAll<HTMLElement>(".option-row")).find(row => row.textContent!.startsWith("French"))!.click(); });
-      expect(replans()).toHaveLength(1);
-      await answer(0, "first");
-      await sent(2);
-      expect(picked(1)).toEqual(["track_change", "720p", "first"]);
-      expect(replans()[1].selected.audio?.id).toBe("file:1:audio:1");
+      await test();
     } finally {
       watch.versions = plain;
       invalidateWatchDetail();
     }
+  }
+
+  it("keeps an audio pick made behind a quality pick, at the new quality", () => withTwoTracks(async () => {
+    await menuPick("720p");
+    await audioPick("French");
+    expect(replans()).toHaveLength(1);
+    await answer(0, "first");
+    await sent(2);
+    expect(picked(1)).toEqual(["track_change", "720p", "first"]);
+    expect(replans()[1].selected.audio?.id).toBe("file:1:audio:1");
+  }));
+
+  it("takes back a waiting audio pick when the playing track is picked again", () => withTwoTracks(async () => {
+    await menuPick("720p");
+    await audioPick("French");
+    await audioPick("English");
+    await answer(0, "first");
+    await wait();
+    expect(replans()).toHaveLength(1);
+  }));
+
+  it("goes back to the playing track after the pick on its way", () => withTwoTracks(async () => {
+    await audioPick("French");
+    await audioPick("English");
+    await answer(0, "french");
+    await sent(2);
+    expect(replans()[1].selected.audio?.id).toBe("file:1:audio:0");
+  }));
+
+  it("loads once for the same pick made twice", () => withTwoTracks(async () => {
+    await audioPick("French");
+    await audioPick("French");
+    await menuPick("720p");
+    await menuPick("720p");
+    await answer(0, "french");
+    await sent(2);
+    await answer(1, "smaller");
+    await wait();
+    expect(replans()).toHaveLength(2);
+  }));
+
+  /** A pick on its way, then a failure whose recovery Silo answers first. */
+  async function recoveryOvertakes() {
+    await open();
+    await menuPick("720p");
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await answer(1, "recovered");
+  }
+  const refuse = async () => { await act(async () => replans()[0].fail()); await wait(); };
+
+  it("is sent again when a recovery asked for after it answers first", async () => {
+    await recoveryOvertakes();
+    await refuse();
+    expect(picked(2)).toEqual(["quality_change", "720p", "recovered"]);
+    expect(host.textContent).not.toContain("Couldn't change playback");
+  });
+
+  it("is dropped when Silo leaves it unanswered long after playback moved on", async () => {
+    await recoveryOvertakes();
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + 90_000);
+    await refuse();
+    expect(replans()).toHaveLength(2);
+    expect(host.textContent).not.toContain("Couldn't change playback");
+  });
+
+  it("can be made again while the overtaken one is still unanswered", async () => {
+    await recoveryOvertakes();
+    await menuPick("720p");
+    expect(picked(2)).toEqual(["quality_change", "720p", "recovered"]);
   });
 
   it("sends only the latest of several", async () => {
