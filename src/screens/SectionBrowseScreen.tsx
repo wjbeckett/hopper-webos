@@ -69,7 +69,8 @@ export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
   session: Session;
   args: SectionBrowseArgs;
   onOpen: OpenItem;
-  onShuffle: OnShuffle;
+  /** Without it the page offers no Shuffle. */
+  onShuffle?: OnShuffle;
 }) {
   const [items, setItems] = useState<SiloItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
@@ -84,10 +85,10 @@ export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
   const argsKey = sectionBrowseKey(args);
   // A shuffle has no media type, so a Movies or Series view of a mixed library's row would draw
   // titles the page leaves out: it offers none.
-  const shuffles = isCollectionRow(args.sectionType) && !args.mediaScope;
+  const shuffles = Boolean(onShuffle) && isCollectionRow(args.sectionType) && !args.mediaScope;
   // Undefined while the row's collection is looked up.
   const [scope, setScope] = useState<ShuffleTarget | null | undefined>();
-  const shuffle = useShuffle(session, scope, onShuffle);
+  const shuffle = useShuffle(session, scope, async (kind, id) => onShuffle?.(kind, id));
 
   useEffect(() => {
     let alive = true;

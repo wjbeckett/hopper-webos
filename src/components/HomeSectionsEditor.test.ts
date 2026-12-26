@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadHomeLayout, resetHomeLayout, saveHomeLayout } from "../api/homeLayout";
+import { installSpatialNavigation } from "../navigation/spatial";
+import type { Session } from "../types";
+import { HomeSectionsEditor } from "./HomeSectionsEditor";
+
+vi.mock("../api/homeLayout", () => ({ loadHomeLayout: vi.fn(), saveHomeLayout: vi.fn(), resetHomeLayout: vi.fn(), newRowId: () => "new" }));
+vi.mock("../api/silo", () => ({
+  getHomeRails: async () => [], getLibraries: async () => [{ id: 1, name: "Movies", type: "movies" }],
+  serverImageUrl: () => "", requestV2: async () => ({ categories: [{ recipes: [{ type: "random", presets: [{ key: "a", display_name: "A" }] }] }] }),
+  getCollections: async () => [], getLibraryCollectionSections: async () => []
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let host: HTMLElement;
+const session = { serverUrl: "https://silo.example.com", userId: "u", profileId: "p" } as Session;
+const row = (id: string, custom = false) => ({ id, title: id, hidden: false, custom, customized: false, position: 0 });
+const frames = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+const button = (label: string) => [...host.querySelectorAll("button")].find(item => (item.getAttribute("aria-label") ?? item.textContent) === label)!;
+const press = async (label: string) => { await act(async () => button(label).click()); await frames(); };
+const show = async (rows: ReturnType<typeof row>[]) => {
+  vi.mocked(loadHomeLayout).mockResolvedValue({ rows, scoped: true });
+  await act(async () => { root.render(createElement(HomeSectionsEditor, { session, onClose: () => undefined })); });
+  await frames();
+};
+
+beforeEach(() => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = () => undefined; // jsdom has none
+  vi.mocked(saveHomeLayout).mockReset();
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+describe("Home Sections rows (#595)", () => {
+  it("takes no edits and no other page while a reset is on its way", async () => {
+    vi.mocked(resetHomeLayout).mockReturnValue(new Promise(() => undefined));
+    await show([row("a"), row("b")]);
+    await press("Reset to Server Default");
+    await press("Reset Layout");
+    for (const label of ["Hide a", "a, More options", "Edit", "Add Row", "Movies", "Reset to Server Default"]) expect(button(label).disabled, label).toBe(true);
+    expect(button("Done").disabled).toBe(false);
+    expect(saveHomeLayout).not.toHaveBeenCalled();
+  });
+
+  it("gives a lone server row's options somewhere for the remote to be", async () => {
+    await show([row("a")]);
+    await press("a, More options");
+    expect(document.activeElement?.textContent).toBe("Close");
+    await press("Close");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("a, More options");
+  });
+
+  it("goes Up in Add Row to the row above, though it is scrolled out of view and the tabs are nearer", async () => {
+    const uninstall = installSpatialNavigation();
+    await show([row("a")]);
+    await press("Add Row");
+    const place = (element: Element, x: number, y: number) => {
+      element.getBoundingClientRect = () => ({ left: x, top: y, width: 100, height: 100 }) as DOMRect;
+      Object.defineProperty(element, "offsetParent", { configurable: true, get: () => document.body });
+    };
+    const picker = host.querySelector(".add-row-picker")!;
+    picker.querySelectorAll("button").forEach((item, index) => place(item, index * 200, 0));
+    const list = picker.querySelector(".add-row-grid")!;
+    const above = list.appendChild(document.createElement("button"));
+    const current = list.querySelector("button")!;
+    above.setAttribute("data-tv-focusable", "true");
+    place(above, 0, -900);
+    place(current, 0, 300);
+    place(button("Rows"), 0, 100);
+    current.focus();
+    const up = () => act(async () => { current.ownerDocument.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })); });
+    await up();
+    expect(document.activeElement).toBe(above);
+    // The list has scrolled it into view, below the tabs: with no row above, Up leaves the list.
+    place(above, 0, 200);
+    place(current, 0, 500);
+    await up();
+    expect(document.activeElement).toBe(button("Rows"));
+    uninstall();
+  });
+});

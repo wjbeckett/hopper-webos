@@ -13,7 +13,10 @@ export type ShuffleTarget = { kind: string; id: string | number };
 export function useShuffle(session: Session, target: ShuffleTarget | null | undefined, onShuffle: OnShuffle) {
   const kind = target?.kind;
   const [answer, setAnswer] = useState<{ kind: string; supported: boolean }>();
-  const [error, setError] = useState("");
+  // The collection or library asked about: a refusal is shown only while it is the one open.
+  const key = target ? `${target.kind}:${target.id}` : "";
+  const [refusal, setRefusal] = useState({ key: "", text: "" });
+  useEffect(() => setRefusal({ key: "", text: "" }), [key]);
 
   useEffect(() => {
     if (!kind) return;
@@ -26,15 +29,16 @@ export function useShuffle(session: Session, target: ShuffleTarget | null | unde
 
   async function start() {
     if (!target) return;
-    setError("");
+    setRefusal({ key: "", text: "" });
     try {
       await onShuffle(target.kind, target.id);
     } catch (cause) {
-      setError(errorText(cause, "Couldn't start shuffle playback."));
+      setRefusal({ key, text: errorText(cause, "Couldn't start shuffle playback.") });
     }
   }
 
-  return { supported: !kind ? false : answer?.kind === kind ? answer.supported : undefined, error, start };
+  const supported = !kind ? false : answer?.kind === kind ? answer.supported : undefined;
+  return { supported, error: refusal.key === key ? refusal.text : "", start };
 }
 
 /** The Shuffle button of a library, a collection and a collection row's page. `waiting` keeps its place. */

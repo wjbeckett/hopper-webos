@@ -44,7 +44,16 @@ export function CollectionsScreen({ session, onOpen, onShuffle, initialCollectio
   /** The collection to open with the screen has been opened. */
   const openedInitial = useRef(false);
   // Every collection here is one a profile made (#596).
-  const shuffle = useShuffle(session, selected ? { kind: "user_collection", id: selected.id } : null, onShuffle);
+  const shuffle = useShuffle(session, selected ? { kind: "user_collection", id: selected.id } : null, async (kind, id) => {
+    // Back from the player returns to this collection, as it does from a title.
+    if (selected) rememberPlace<CollectionPlace>(session, "collections", { id: items[0]?.Id ?? "", index: 0, collection: selected, opener: initialCollection?.id });
+    try {
+      await onShuffle(kind, id);
+    } catch (cause) {
+      forgetPlace("collections");
+      throw cause;
+    }
+  });
 
   useEffect(() => {
     let alive = true;
