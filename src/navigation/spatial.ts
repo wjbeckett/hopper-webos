@@ -880,8 +880,11 @@ export function installSpatialNavigation() {
       event.preventDefault();
       return;
     }
-    // The Devices picker lies over the player, whose open menu is a modal too.
-    const modal = document.querySelector<HTMLElement>(".remote-picker") ?? document.querySelector<HTMLElement>('[data-modal="true"]');
+    // The Devices picker lies over the player, whose open menu is a modal too. A question asked over
+    // the picker has focus, and keeps it.
+    const asked = document.activeElement?.closest<HTMLElement>('[data-modal="true"]:not(.remote-picker)');
+    const modal = (asked && !asked.closest(".player-shell") ? asked : document.querySelector<HTMLElement>(".remote-picker"))
+      ?? document.querySelector<HTMLElement>('[data-modal="true"]');
     const modalDirection = directionKeys[event.key];
     if (modal && modalDirection && modal.classList.contains("remote-picker")) {
       const active = document.activeElement instanceof HTMLElement && modal.contains(document.activeElement) ? document.activeElement : null;

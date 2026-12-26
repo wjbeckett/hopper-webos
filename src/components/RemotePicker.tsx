@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { pickerFailureText, remotePicker, subscribeRemotePicker, type PickerState, type PickerTitle, type RemotePicker } from "../core/remotePicker";
 import { roomsOn, type Room, type RoomsView } from "../core/remoteRooms";
 import { formatClock } from "../core/clock";
+import { attemptFirstContentFocus } from "../navigation/spatial";
 import { virtualKeyboardVisible } from "../platform/keyboard";
 import { TransportGlyph } from "./player/TransportGlyph";
 
@@ -19,6 +20,10 @@ type Layer =
 
 const isBack = (event: KeyboardEvent) =>
   ["Escape", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
+
+/** In a question asked over the picker (a lost connection, a phone, the household PIN), which keeps its keys. */
+const askedOverPicker = (element: Element | null) =>
+  Boolean(element?.closest("[data-modal='true']:not(.remote-picker)") && !element.closest(".player-shell"));
 
 /** The Devices picker (#526), over whatever is on screen: the player can close or open underneath it. */
 export function RemotePickerHost() {
@@ -69,19 +74,27 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
   // Focus is the picker's while it is open: a page or a player that mounts underneath may take it.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
+    /** What a page underneath last tried to focus: where focus goes if `before` has gone. */
+    let under: HTMLElement | null = null;
     const onFocus = (event: FocusEvent) => {
       const target = event.target as HTMLElement;
-      // A question asked over everything (a phone, the household PIN) keeps its own.
-      if (root.current?.contains(target) || target.closest?.("[data-modal='true']:not(.remote-picker)")) {
-        if (root.current?.contains(target)) last.current = target.closest<HTMLElement>("[data-picker-key]")?.dataset.pickerKey;
+      if (root.current?.contains(target)) {
+        last.current = target.closest<HTMLElement>("[data-picker-key]")?.dataset.pickerKey;
         return;
       }
+      if (askedOverPicker(target)) return;
+      under = target;
       (byKey(last.current) ?? first())?.focus({ preventScroll: true });
     };
     document.addEventListener("focusin", onFocus);
     return () => {
       document.removeEventListener("focusin", onFocus);
-      if (before?.isConnected) requestAnimationFrame(() => before.focus({ preventScroll: true }));
+      requestAnimationFrame(() => {
+        const back = before?.isConnected && before !== document.body ? before : under?.isConnected ? under : null;
+        if (back) back.focus({ preventScroll: true });
+        // The player that was here has gone: the page's own first control.
+        else attemptFirstContentFocus(30);
+      });
     };
   }, []);
 
@@ -102,6 +115,7 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
     const onKey = (event: KeyboardEvent) => {
       const typing = event.target instanceof HTMLInputElement;
       if (!isBack(event) && !(event.key === "Backspace" && !typing)) return;
+      if (askedOverPicker(document.activeElement)) return;
       event.stopImmediatePropagation();
       // The TV's keyboard takes Back first.
       if (typing && virtualKeyboardVisible()) return;
