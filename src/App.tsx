@@ -63,6 +63,8 @@ import { LoadingState } from "./components/LoadingState";
 import { installClientLogCapture } from "./core/clientLogs";
 import { DeviceLoginScreen } from "./screens/DeviceLoginScreen";
 import { ServerSetupScreen } from "./screens/ServerSetupScreen";
+import { ServerRecoveryScreen } from "./screens/ServerRecoveryScreen";
+import { checkSavedServer, isServerProblem, type ServerProblem } from "./api/serverCheck";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
@@ -229,6 +231,22 @@ function initialState() {
 
 let launchSelectionRequired = requiresSelectionAtLaunch();
 
+/** How long a sign-in that ended waits to hear that the server is the trouble (Android's quickRecovery). */
+const QUICK_CHECK_MS = 3_000;
+/** A saved server that can't be used (#598), and what is open over its page. */
+type Recovery = { serverId: string; problem: ServerProblem; view: "page" | "servers" | "accounts" };
+
+/** Asks about the active server and reports a definite answer, unless another server has taken its place. */
+function checkActiveServer(session: () => Session | null, found: (recovery: Recovery) => void, within?: number) {
+  const server = serverRegistry.active();
+  if (!server) return;
+  const started = performance.now();
+  void checkSavedServer(effectiveServerUrl(server.url), session()).then(problem => {
+    if (within != null && performance.now() - started > within) return;
+    if (isServerProblem(problem) && serverRegistry.active()?.id === server.id) found({ serverId: server.id, problem, view: "page" });
+  });
+}
+
 export default function App() {
   const initial = initialState();
   const [session, setSession] = useState<Session | null>(initial.session);
@@ -271,6 +289,7 @@ export default function App() {
   /** Re-renders Change Account when what it shows changed under it. */
   const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
   /**
    * The children's PIN was entered (#450): an adult has the TV, until the screens it opened are left
    * (Settings, the profile picker, Change Account and sign-in), the app is, or the screensaver starts.
@@ -304,6 +323,8 @@ export default function App() {
       // Whoever signs in next may be on another server.
       forgetOpenPages();
       setAuthRoute(signedOutEntry());
+      // A server that was reset refuses every session, and signing in again can't work on it.
+      checkActiveServer(() => null, found => { if (!sessionRef.current) setRecovery(found); }, QUICK_CHECK_MS);
     };
     // Refused before the app was listening. If it was before the app read the saved sign-in too,
     // the sign-in screen is already showing and only the reason is missing.
@@ -311,6 +332,26 @@ export default function App() {
     if (missed && sessionRef.current) onExpired(missed.serverUrl, missed.userId);
     else if (missed) setSignedOutOf(serverRegistry.active()?.name ?? "the server");
     return subscribeSessionExpired(onExpired);
+  }, []);
+
+  // Each launch asks whether the saved server can still be used (#598). Nothing waits for the
+  // answer, and one that comes after the viewer has opened something is dropped.
+  useEffect(() => {
+    let alive = true;
+    let movedOn = false;
+    const onPress = (event: Event) => {
+      if (event.type === "click" || ["Enter", "OK"].includes((event as KeyboardEvent).key)) movedOn = true;
+    };
+    window.addEventListener("keydown", onPress, true);
+    window.addEventListener("click", onPress, true);
+    checkActiveServer(() => sessionRef.current, found => {
+      if (alive && !movedOn && !document.querySelector(".player-shell")) setRecovery(found);
+    });
+    return () => {
+      alive = false;
+      window.removeEventListener("keydown", onPress, true);
+      window.removeEventListener("click", onPress, true);
+    };
   }, []);
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
@@ -408,7 +449,8 @@ export default function App() {
     setRoute({ name: "player", item, startPosition: intent.startPosition, choices: intent.choices, returnTo, remoteLaunch: Date.now() });
   };
   useEffect(() => {
-    if (!session) return;
+    // Not behind the page about a server that can't be used: nothing could be played.
+    if (!session || recovery) return;
     return startRemoteControl({
       // Another profile's title on a child's profile (#450). Asked each time: it lets that phone in, not the TV out.
       permitHandoff: deviceName => locked() ? askHouseholdPin(`${deviceName || "A phone"} wants to play as another profile. Enter the children's PIN to allow it.`, { canForget: false }) : null,
@@ -418,7 +460,7 @@ export default function App() {
       onBorrowedExpired: () => setRoute(current => current.name === "player" && current.borrowed ? { name: "main" } : current),
       onNotice: showRemoteNotice
     });
-  }, [session?.serverUrl, session?.userId]);
+  }, [session?.serverUrl, session?.userId, Boolean(recovery)]);
   useEffect(() => configureRemoteControl(remoteProfile, leavingNeedsPin(sessionRef.current)), [remoteProfile?.id, remoteProfile?.name]);
 
   // Silo's remote devices (#526): this TV registers with the server while a profile is open, and
@@ -469,7 +511,7 @@ export default function App() {
     }
   };
   useEffect(() => {
-    if (!session?.profileId || !profileHydrated || profileError || session.temporary) return;
+    if (!session?.profileId || !profileHydrated || profileError || session.temporary || recovery) return;
     return startRemoteDevices(() => sessionRef.current, {
       canOpen: () => remoteHost.current.canOpen(),
       wake: () => remoteHost.current.wake(),
@@ -477,7 +519,7 @@ export default function App() {
       showing: request => remoteHost.current.showing(request),
       cancel: request => remoteHost.current.cancel(request)
     });
-  }, [session?.serverUrl, session?.userId, session?.profileId, profileHydrated, profileError]);
+  }, [session?.serverUrl, session?.userId, session?.profileId, profileHydrated, profileError, Boolean(recovery)]);
 
   useEffect(() => {
     if (!session || profileHydrated) return;
@@ -768,6 +810,14 @@ export default function App() {
       const exitApp = () => {
         if (!event.repeat && !editingText && platformBack()) event.preventDefault();
       };
+      // The page about a server that can't be used (#598) is an entry page. Change Account over it
+      // goes back to it; server setup takes Back itself.
+      // Signing in again for a forgotten PIN is over that page, and Back leaves it as usual.
+      if (recovery && !forgotPin) {
+        if (recovery.view === "page") exitApp();
+        else if (recovery.view === "accounts" && !event.repeat) { setRecovery({ ...recovery, view: "page" }); event.preventDefault(); }
+        return;
+      }
       if (!session) {
         // Signing in again for a forgotten PIN (#450): back to the child's profile.
         if (forgotPin && authRoute === "device-login") {
@@ -921,7 +971,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
-  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError, forgotPin]);
+  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError, forgotPin, recovery]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -942,6 +992,8 @@ export default function App() {
   }, []);
 
   const login = useCallback((next: Session) => {
+    // A sign-in that succeeded answers the page about an unusable server (#598).
+    setRecovery(null);
     const forgot = forgotPinRef.current;
     if (forgot) {
       if (!next.userId || next.userId !== forgot.userId || normalizeServerUrl(next.serverUrl) !== normalizeServerUrl(forgot.serverUrl)) {
@@ -1189,6 +1241,68 @@ export default function App() {
     setServerUrl(returning.serverUrl);
     setSession(returning);
     return true;
+  }
+
+  /** The server works again: go on to where the launch would have gone. */
+  function serverRecovered() {
+    setRecovery(null);
+    setProfileError("");
+    setProfileHydrated(false);
+    setLibrariesLoaded(false);
+    setLibrariesAttempt(attempt => attempt + 1);
+    setConnectionEpoch(epoch => epoch + 1);
+  }
+
+  /** Which server setup choice is being asked about; a later choice, or Back, drops the answer. */
+  const setupAsked = useRef(0);
+
+  /** Server setup chose the server the page is about: one that needs setup is set up from here. */
+  function chooseUnusableServer(url: string, back: () => void) {
+    const asked = ++setupAsked.current;
+    void checkSavedServer(effectiveServerUrl(url), null).then(result => {
+      if (asked !== setupAsked.current) return;
+      if (result !== "needs-setup") { back(); return; }
+      leaveRecovery();
+      setServerUrl(effectiveServerUrl(url));
+      setAuthRoute("first-run-setup");
+    });
+  }
+
+  /**
+   * Leaving the page for another server or account: the screens behind it are not kept, and Back
+   * must not return to the sign-in that couldn't be used.
+   */
+  function leaveRecovery() {
+    accountsReturn.current = null;
+    serverChangeFrom.current = session;
+    viaAccounts.current = false;
+    setRecovery(null);
+    setSignedOutOf("");
+    setSession(null);
+    setNavigationRestored(false);
+    setRoute({ name: "main" });
+  }
+
+  /**
+   * Forget this server (#598). Nothing is sent to it: whatever answers at its address now must not
+   * get this TV's tokens. A server already removed through Manage servers only needs a way on.
+   */
+  function forgetServer(serverId: string) {
+    const entry = serverRegistry.all().find(server => server.id === serverId);
+    if (entry) {
+      const url = effectiveServerUrl(entry.url);
+      serverRegistry.remove(entry.id);
+      clearPinWithoutAccounts(serverRegistry.all());
+      entry.accounts.forEach(account => forgetAccountData(url, account.userId, account.session?.profileId ? [account.session.profileId] : []));
+    }
+    leaveRecovery();
+    serverChangeFrom.current = null;
+    addingOn.current = undefined;
+    forgetOpenPages();
+    releaseChild();
+    if (savedAccountCount()) setAuthRoute("change-account");
+    else if (serverRegistry.all().length) setAuthRoute("server-setup");
+    else { setServerUrl(""); setAuthRoute(pairingAvailable() ? "phone-setup" : "server-setup"); }
   }
 
   function changeServer() {
@@ -1449,6 +1563,63 @@ export default function App() {
   const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => { serverChangeFrom.current = null; setAuthRoute("server-setup"); });
   const askThen = (text: string, action: () => void) => () => leaveChild(`Enter the children's PIN to ${text}.`, action);
   const signedOutNotice = forgotPin ? "Sign in to the same account again to remove the children's PIN." : signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
+  if (recovery && !forgotPin) {
+    const server = serverRegistry.all().find(entry => entry.id === recovery.serverId);
+    const backToPage = () => setRecovery({ ...recovery, view: "page" });
+    if (recovery.view === "servers") {
+      return (
+        <ServerSetupScreen
+          onContinue={url => {
+            // Asked of the registry now: this screen may have removed the server since it opened.
+            const current = serverRegistry.all().find(entry => entry.id === recovery.serverId);
+            if (current && normalizeServerUrl(url) === current.url) { chooseUnusableServer(current.url, backToPage); return; }
+            setupAsked.current += 1;
+            leaveRecovery();
+            chooseServer(url);
+          }}
+          onBack={() => {
+            setupAsked.current += 1;
+            if (serverRegistry.all().some(entry => entry.id === recovery.serverId)) backToPage();
+            else forgetServer(recovery.serverId);
+          }}
+        />
+      );
+    }
+    if (server && recovery.view === "accounts") {
+      return (
+        <ChangeAccountScreen
+          root={false}
+          currentAccountId={server.activeAccountId}
+          onChoose={(chosen, account) => {
+            if (chosen.id === server.id && account.id === server.activeAccountId) { backToPage(); return; }
+            leaveRecovery();
+            chooseAccount(chosen, account);
+          }}
+          onAddAccount={chosen => { leaveRecovery(); addAccountOn(chosen); }}
+          onAddServer={() => { leaveRecovery(); viaAccounts.current = true; setAuthRoute("server-setup"); }}
+        />
+      );
+    }
+    if (server) {
+      const another = serverRegistry.all().some(entry => entry.accounts.some(account => account.session && !(entry.id === server.id && account.id === server.activeAccountId)));
+      return (
+        <ServerRecoveryScreen
+          key={recovery.serverId}
+          problem={recovery.problem}
+          serverName={server.name}
+          serverUrl={server.url}
+          onCheck={() => checkSavedServer(effectiveServerUrl(server.url), sessionRef.current)}
+          onProblem={problem => setRecovery({ ...recovery, problem })}
+          onContinue={serverRecovered}
+          onManageServers={askThen("manage servers", () => setRecovery({ ...recovery, view: "servers" }))}
+          onChangeAccount={another ? askThen("change account", () => setRecovery({ ...recovery, view: "accounts" })) : undefined}
+          onForget={() => forgetServer(recovery.serverId)}
+          askToForget={open => leaveChild("Enter the children's PIN to forget this server.", open)}
+        />
+      );
+    }
+  }
+
   if (!session) {
     if (authRoute === "phone-setup") {
       // With a server saved, the other way in is code sign-in for that server. Without one,
