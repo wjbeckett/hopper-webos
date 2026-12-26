@@ -13,6 +13,7 @@ import {
   listSuggestions,
   promoteSuggestion,
   reportSourceFallback,
+  selectNow,
   setSelectionMode,
   setVote,
   getMemberStates,
@@ -38,7 +39,8 @@ import {
 } from "../api/watchParty";
 import { connectRoomSocket, type RoomConnection, type RoomEvent, type TransportAction } from "../api/watchPartySocket";
 import type { Session } from "../types";
-import { rankSuggestions } from "./watchPartyLobby";
+import { showAppNotice } from "./appNotice";
+import { partyErrorText, rankSuggestions } from "./watchPartyLobby";
 import { nextPingDelayMs, RoomClockEstimator } from "./roomClock";
 import type { RoomPlaybackRoom, ScheduledCommand } from "./roomPlaybackBinding";
 
@@ -287,6 +289,63 @@ export function stageTitle(selection: RoomSelection): Promise<void> {
   return roomAction((session, proof) => stageSelection(session, proof, selection));
 }
 
+/**
+ * Host-pick host while the party plays: everyone switches to this title now. `revision` is the
+ * selection the host chose over. Nothing is sent once the party plays another one, is back in the
+ * lobby (where this would start the title without a press on Start) or can't be heard from.
+ * Never retried: an answer that doesn't come is read back from the room.
+ */
+export async function replaceTitle(selection: RoomSelection, revision: number): Promise<void> {
+  if (!party || party.connection !== "open" || party.room.phase !== "playing" || party.room.selectionRevision !== revision) {
+    throw new Error("The party has moved on.");
+  }
+  try {
+    await roomAction((session, proof) => selectNow(session, proof, selection));
+  } catch (cause) {
+    void refreshRoom();
+    throw cause;
+  }
+}
+
+/**
+ * `replaceTitle`, telling a refusal in a notice over any screen, as Android TV's toast does: the
+ * lobby it was asked from may be closed by the time the answer comes.
+ */
+export async function changeTitle(selection: RoomSelection, revision: number, name: string): Promise<void> {
+  try {
+    await replaceTitle(selection, revision);
+  } catch (cause) {
+    showAppNotice(partyErrorText(errorStatus(cause), `Couldn't switch the party to ${name}.`));
+  }
+}
+
+/**
+ * Reads the title the room moved to under a player, for the player that follows. Only the newest
+ * one is opened when the room moves again meanwhile. "lobby" when there is nothing to play, and
+ * null when `stillWanted` says the viewer has left the old player.
+ */
+export async function followSelection<T>(
+  room: RoomSnapshot,
+  read: (contentId: string, libraryId?: string) => Promise<T>,
+  stillWanted: () => boolean
+): Promise<{ item: T; room: RoomSnapshot } | "lobby" | null> {
+  let target = room;
+  for (;;) {
+    if (!target.selectedContentId) return "lobby";
+    let item: T;
+    try {
+      item = await read(target.selectedContentId, target.selectedLibraryId);
+    } catch {
+      return stillWanted() ? "lobby" : null;
+    }
+    if (!stillWanted()) return null;
+    const latest = party?.room.roomId === target.roomId ? party.room : null;
+    if (!latest || latest.phase !== "playing") return "lobby";
+    if (latest.selectionRevision === target.selectionRevision) return { item, room: latest };
+    target = latest;
+  }
+}
+
 export function startForEveryone(): Promise<void> {
   return roomAction(startPlayback);
 }
@@ -323,9 +382,9 @@ export function readPickerRows(): Promise<RoomPicker> {
   return roomRead(getRoomPicker);
 }
 
-/** What each member in the room has watched of one title. */
-export function readMemberStates(contentId: string): Promise<MemberStates> {
-  return roomRead((session, proof) => getMemberStates(session, proof, [contentId]));
+/** What each member in the room has watched of these titles. */
+export function readMemberStates(contentIds: string[]): Promise<MemberStates> {
+  return roomRead((session, proof) => getMemberStates(session, proof, contentIds));
 }
 
 /** The room this TV is in, or null; for a screen to tell whether an answer is still current. */

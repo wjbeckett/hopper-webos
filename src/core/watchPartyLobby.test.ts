@@ -241,3 +241,18 @@ describe("a title that has ended under a playing room", () => {
     expect(primaryAction(room(), caps, [], true)).toEqual(primaryAction(room(), caps, []));
   });
 });
+
+describe("choosing something else while the party plays", () => {
+  const playing = { phase: "playing" as const };
+  const secondaryOf = (snapshot: RoomSnapshot) => secondaryAction(snapshot, primaryAction(snapshot, caps));
+
+  it("is offered to a host who picks the titles", () => {
+    expect(secondaryOf(room(playing))).toBe("choose-something-else");
+  });
+
+  it("isn't offered to a guest, in a voting room or in the lobby", () => {
+    expect(secondaryOf(room({ ...playing, selfRole: "guest", selfCanManageRoom: false }))).toBeNull();
+    expect(secondaryOf(room({ ...playing, selectionMode: "vote" }))).toBeNull();
+    expect(secondaryOf(room({ selectedContentId: "c" }))).not.toBe("choose-something-else");
+  });
+});
