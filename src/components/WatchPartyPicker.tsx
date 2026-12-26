@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backdropUrl, getCatalogItem, getContinueWatchingCards, imageUrl, searchItems } from "../api/silo";
 import { errorStatus, newSuggestionDraft, type MemberStates, type RoomMember, type RoomPicker, type SuggestionDraft, type WatchPartyCapabilities } from "../api/watchParty";
-import { nextUpEpisode } from "../api/cardPlay";
 import { episodeLabel } from "../core/episodeLabel";
+import { rangeEnd, rangeSuffix } from "../core/episodeRange";
 import { hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { currentRoomId, readMemberStates, readPickerRows, stageTitle, suggestionDraftFor, suggestTitle } from "../core/watchParty";
 import { memberName, partyErrorText } from "../core/watchPartyLobby";
@@ -10,6 +10,7 @@ import { historyLabel, pickerShelves, sharedEpisode, togetherEntries } from "../
 import { virtualKeyboardVisible } from "../platform/keyboard";
 import type { Session, SiloItem } from "../types";
 import { MediaRail } from "./MediaRail";
+import { WatchPartyEpisodes, type PartySeries } from "./WatchPartyEpisodes";
 
 const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 const isBack = (event: KeyboardEvent) => BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
@@ -33,11 +34,12 @@ const CONFIRM: Record<PartyPickMode, { eyebrow: string; action: string }> = {
  * The host's Choose a title (#329), as Android TV's TvWatchPartyPicker (which follows tvOS): a
  * full page of shelves (Continue Together, the profile's Continue Watching, On Your Watchlists,
  * or search results) under a strip with the page name, the search field and Close. A movie or
- * episode opens a confirmation page with its artwork, overview and "Who's seen it"; a series
- * offers the episode the room is up to, else the one its Play would start. Back leaves the
- * confirmation, then the picker.
+ * episode opens a confirmation page with its artwork, overview and "Who's seen it". A series
+ * offers the episode the room is up to, else opens its episodes (`WatchPartyEpisodes`), as does an
+ * episode's See all episodes. From that list a lobby pick is staged at once; a suggestion, or a
+ * change while the party plays, is confirmed first (#592). Back leaves one page at a time.
  */
-export function WatchPartyPicker({ session, caps, members, mode, onClose, onChosen, onReplace }: {
+export function WatchPartyPicker({ session, caps, members, mode, onClose, onChosen, onSend }: {
   session: Session;
   caps: WatchPartyCapabilities | undefined;
   members: RoomMember[];
@@ -45,8 +47,11 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   onClose: () => void;
   /** The pick is staged or suggested; the lobby shows it. */
   onChosen: () => void;
-  /** Replace mode: the picker closes and the lobby sends the pick, as on Android TV. */
-  onReplace?: (item: SiloItem) => void;
+  /**
+   * A change while the party plays, or a lobby pick from a series' episodes: the picker closes and
+   * the lobby sends it, as on Android TV.
+   */
+  onSend: (item: SiloItem) => void;
 }) {
   const roomId = useRef(currentRoomId());
   const [rows, setRows] = useState<RoomPicker | null>(null);
@@ -58,8 +63,13 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [choice, setChoice] = useState<SiloItem | null>(null);
-  const [opening, setOpening] = useState(false);
+  /** The open series' episode list, over the confirmation it was opened from or the shelves. */
+  const [series, setSeries] = useState<PartySeries | null>(null);
+  /** An episode picked from that list, waiting for confirmation. */
+  const [episodeChoice, setEpisodeChoice] = useState<SiloItem | null>(null);
+  const covered = !!choice || !!series;
   const opener = useRef<HTMLElement | null>(null);
+  const opening = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const [reload, setReload] = useState(0);
 
@@ -116,7 +126,7 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   }, []);
   const firstShelf = shelves[0]?.key;
   useEffect(() => {
-    if (choice || trimmed) return;
+    if (covered || trimmed) return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
       const inPicker = active instanceof HTMLElement && !!active.closest(".party-picker");
@@ -125,9 +135,9 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
       (card ?? document.querySelector<HTMLElement>(".party-picker-close"))?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [firstShelf, rowsLoading, choice, trimmed]);
+  }, [firstShelf, rowsLoading, covered, trimmed]);
 
-  // Back: the confirmation first, then the picker. The TV's keyboard keeps its own Back.
+  // Back: one page at a time, then the picker. The TV's keyboard keeps its own Back.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!isBack(event)) return;
@@ -135,7 +145,9 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
       if (virtualKeyboardVisible()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (choice) closeChoice();
+      if (episodeChoice) setEpisodeChoice(null);
+      else if (series) closeSeries();
+      else if (choice) closeChoice();
       else onClose();
     };
     window.addEventListener("keydown", onKey, true);
@@ -148,28 +160,46 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
     requestAnimationFrame(() => back?.focus({ preventScroll: true }));
   }
 
-  // A series offers the episode the room is up to, else the one the series' Play would start.
-  async function episodeFor(series: SiloItem): Promise<SiloItem | null> {
-    const shared = sharedEpisode(togetherEntries(rows), series.Id);
-    if (shared) return getCatalogItem(session, shared.contentId, series.LibraryId);
-    return nextUpEpisode(session, series);
+  function closeSeries() {
+    setSeries(null);
+    const back = opener.current;
+    requestAnimationFrame(() => (choice ? document.querySelector<HTMLElement>(".party-all-episodes") : back)?.focus({ preventScroll: true }));
   }
 
+  // A series offers the episode the room is up to; without one, its episodes are the choice.
   const open = async (item: SiloItem) => {
-    if (opening) return;
+    if (opening.current) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (item.Type !== "Series") { setChoice(item); return; }
-    setOpening(true);
+    const shared = sharedEpisode(togetherEntries(rows), item.Id);
+    if (!shared) { setSeries({ id: item.Id, name: item.Name, libraryId: item.LibraryId }); return; }
+    opening.current = true;
     try {
-      const episode = await episodeFor(item);
+      const episode = await getCatalogItem(session, shared.contentId, item.LibraryId);
       if (currentRoomId() !== roomId.current) return;
-      if (episode) setChoice({ ...episode, LibraryId: episode.LibraryId ?? item.LibraryId });
-      else setRowsError("This series has no episodes to watch.");
+      setChoice({ ...episode, SeriesId: episode.SeriesId ?? item.Id, LibraryId: episode.LibraryId ?? item.LibraryId });
     } catch {
       setRowsError("Couldn't load this series.");
     } finally {
-      setOpening(false);
+      opening.current = false;
     }
+  };
+
+  const seeAll = (episode: SiloItem) => {
+    if (!episode.SeriesId) return;
+    setSeries({
+      id: episode.SeriesId,
+      name: episode.SeriesName ?? episode.Name,
+      libraryId: episode.LibraryId,
+      from: { season: episode.ParentIndexNumber ?? undefined, id: episode.Id }
+    });
+  };
+
+  const pickEpisode = (episode: SiloItem) => {
+    const picked = { ...episode, SeriesId: series?.id, SeriesName: episode.SeriesName ?? series?.name, LibraryId: episode.LibraryId ?? series?.libraryId };
+    // A lobby pick only stages the episode, so it needs no second look.
+    if (mode === "stage") onSend(picked);
+    else setEpisodeChoice(picked);
   };
 
   const status = trimmed.length >= MIN_QUERY
@@ -178,7 +208,7 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   const empty = !status && !trimmed && !shelves.length;
 
   return (
-    <main className="watch-party-screen party-picker" aria-hidden={choice ? true : undefined}>
+    <main className="watch-party-screen party-picker" aria-hidden={covered ? true : undefined}>
       <header className="party-picker-strip">
         <span className="party-picker-name">{mode === "suggest" ? "Suggest a title" : "Choose a title"}</span>
         <span className="party-header-spacer" />
@@ -214,21 +244,30 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
             session={session} onOpen={item => void open(item)} offersPlay={false} slide />
         ))}
       </div>
-      {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} mode={mode} onClose={closeChoice} onChosen={onChosen} onReplace={onReplace} /> : null}
+      {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} mode={mode} covered={!!series}
+        onClose={closeChoice} onChosen={onChosen} onSend={onSend} onSeeAll={() => seeAll(choice)} /> : null}
+      {series ? <WatchPartyEpisodes session={session} series={series} caps={caps} members={members} suggest={mode === "suggest"} covered={!!episodeChoice}
+        onPick={pickEpisode} onBack={closeSeries} /> : null}
+      {episodeChoice ? <PickerConfirmation session={session} item={episodeChoice} caps={caps} members={members} mode={mode}
+        onClose={() => setEpisodeChoice(null)} onChosen={onChosen} onSend={onSend} /> : null}
     </main>
   );
 }
 
 /** The confirmation page: the title's artwork and facts, who in the room has seen it, and one action. */
-function PickerConfirmation({ session, item, caps, members, mode, onClose, onChosen, onReplace }: {
+function PickerConfirmation({ session, item, caps, members, mode, covered = false, onClose, onChosen, onSend, onSeeAll }: {
   session: Session;
   item: SiloItem;
   caps: WatchPartyCapabilities | undefined;
   members: RoomMember[];
   mode: PartyPickMode;
+  /** The episode list is open over this page and owns the remote. */
+  covered?: boolean;
   onClose: () => void;
   onChosen: () => void;
-  onReplace?: (item: SiloItem) => void;
+  onSend: (item: SiloItem) => void;
+  /** Absent for an episode picked from its series' own list. */
+  onSeeAll?: () => void;
 }) {
   const suggest = mode === "suggest";
   const [detail, setDetail] = useState<SiloItem>(item);
@@ -266,7 +305,7 @@ function PickerConfirmation({ session, item, caps, members, mode, onClose, onCho
   useEffect(() => {
     if (!caps?.memberState) return;
     let alive = true;
-    readMemberStates(item.Id)
+    readMemberStates([item.Id])
       .then(states => { if (alive) setSeen(states); })
       .catch(() => { if (alive) setSeen(null); });
     return () => { alive = false; };
@@ -274,13 +313,14 @@ function PickerConfirmation({ session, item, caps, members, mode, onClose, onCho
 
   const choose = async () => {
     if (busy) return;
-    if (mode === "replace") { onReplace?.(detail); return; }
+    if (mode === "replace") { onSend(detail); return; }
     setBusy(true);
     setError("");
     try {
       if (suggest) {
         // A suggestion whose outcome was unknown is sent again with the same id, so it never lands twice.
-        await suggestTitle(suggestionDraftFor(detail.Id, () => suggestionDraft(detail, series)));
+        // Only the season's list says a video plays several episodes, so the range comes from the card.
+        await suggestTitle(suggestionDraftFor(detail.Id, () => suggestionDraft({ ...detail, IndexNumberEnd: item.IndexNumberEnd }, series)));
       } else {
         await stageTitle({ contentId: detail.Id, libraryId: detail.LibraryId });
       }
@@ -298,8 +338,11 @@ function PickerConfirmation({ session, item, caps, members, mode, onClose, onCho
   const poster = art ? imageUrl(session, art) : "";
   const overview = episode && hidesEpisodeOverview(detail, spoilers) ? "" : detail.Overview;
   const minutes = detail.RunTimeTicks ? Math.round(detail.RunTimeTicks / 600_000_000) : 0;
+  const range = rangeSuffix({ IndexNumber: detail.IndexNumber, IndexNumberEnd: item.IndexNumberEnd });
   const code = episode && detail.ParentIndexNumber != null && detail.IndexNumber != null
-    ? episodeLabel(detail.EpisodeLabels, detail.AirDate, `S${detail.ParentIndexNumber} · E${detail.IndexNumber}`)
+    ? episodeLabel(detail.EpisodeLabels, detail.AirDate, range
+      ? `S${detail.ParentIndexNumber}·E${detail.IndexNumber}${range}`
+      : `S${detail.ParentIndexNumber} · E${detail.IndexNumber}`)
     : "";
   const facts = [
     [code, episode ? detail.Name : ""].filter(Boolean).join(" · "),
@@ -311,7 +354,7 @@ function PickerConfirmation({ session, item, caps, members, mode, onClose, onCho
   const states = seen && seen !== "loading" ? seen.items.get(detail.Id) ?? [] : [];
 
   return (
-    <div className="party-confirm-page" data-modal="true" role="dialog" aria-label={title}>
+    <div className="party-confirm-page" data-modal={covered ? undefined : "true"} role={covered ? undefined : "dialog"} aria-label={title} aria-hidden={covered ? true : undefined}>
       {backdrop ? <img className="party-backdrop" src={backdrop} alt="" /> : null}
       <div className="party-lobby-shade" />
       <div className="party-confirm-body">
@@ -329,6 +372,9 @@ function PickerConfirmation({ session, item, caps, members, mode, onClose, onCho
           <button ref={chooseRef} type="button" data-tv-focusable="true" className="tv-button party-primary" aria-disabled={busy} onClick={() => void choose()}>
             {CONFIRM[mode].action}
           </button>
+          {onSeeAll && episode && detail.SeriesId ? (
+            <button type="button" data-tv-focusable="true" className="tv-button secondary party-all-episodes" onClick={onSeeAll}>See all episodes</button>
+          ) : null}
           <button type="button" data-tv-focusable="true" className="tv-button secondary" onClick={onClose}>Back</button>
         </div>
         {seen ? (
@@ -356,7 +402,11 @@ function PickerConfirmation({ session, item, caps, members, mode, onClose, onCho
  */
 export function suggestionDraft(item: SiloItem, series: SiloItem | null): SuggestionDraft {
   if (item.Type === "Episode") {
-    const code = item.ParentIndexNumber != null && item.IndexNumber != null ? `S${item.ParentIndexNumber}E${item.IndexNumber}` : "";
+    // A video that plays several episodes is named by its range, as on Android TV.
+    const range = rangeEnd(item);
+    const code = item.ParentIndexNumber != null && item.IndexNumber != null
+      ? range != null ? `S${item.ParentIndexNumber}·E${item.IndexNumber}–E${range}` : `S${item.ParentIndexNumber}E${item.IndexNumber}`
+      : "";
     return newSuggestionDraft({
       contentId: item.Id,
       contentType: "episode",

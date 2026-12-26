@@ -25,6 +25,7 @@ import {
   setGuestPolicy,
   setLobbyReady,
   startForEveryone,
+  stageTitle,
   startSuggestion,
   subscribeParty,
   voteFor,
@@ -450,12 +451,14 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
     returnToReplace.current = picking === "replace";
     setPicking(null);
   };
-  // The picker closes first and the party's title goes on; a refusal is told in a notice.
-  const replace = (item: SiloItem) => {
+  // The picker closes first and the party's title goes on; a refused change is told in a notice.
+  const send = (item: SiloItem) => {
+    const selection = { contentId: item.Id, libraryId: item.LibraryId };
     closePicker();
-    void run(() => changeTitle({ contentId: item.Id, libraryId: item.LibraryId }, pickedOver.current, item.Name), "");
+    if (picking === "replace") void run(() => changeTitle(selection, pickedOver.current, item.Name), "");
+    else void run(() => stageTitle(selection), "Couldn't choose this title. Try again.");
   };
-  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} mode={picking} onClose={closePicker} onChosen={closePicker} onReplace={replace} />;
+  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} mode={picking} onClose={closePicker} onChosen={closePicker} onSend={send} />;
 
   const secondary = secondaryAction(room, primary);
   const hero = lobbyHero(room, suggestions);
