@@ -31,7 +31,8 @@ GitHub issues are the only list of work. Do not keep to-do lists in docs.
 | v1.3 | Released as 1.3.0: picture and sound (closed 21 December 2026) |
 | v1.4 | Released as 1.4.0: Watch Party and the Theatre Glass settings redesign (closed 22 December 2026) |
 | v1.5 | Released as 1.5.0: subtitles applied from the start, faster launch and skips, and several accounts from one phone (closed 25 December 2026) |
-| v1.6 | The release after 1.5.0: what the Silo review of 2026-12-24 found that can wait, and the tidy-up of text sizes and spacing (#451) |
+| v1.6 | The release after 1.5.0: Silo Control through the server, what the Silo reviews of 2026-12-24 and 2026-12-26 found that can wait, the tidy-up of text sizes and spacing (#451), and Live TV for library channels only (#583, the last feature before RC 1) |
+| v1.7 | Live TV tuner and playlist channels (#585), and anything after the 1.6 cut-off |
 | After store release | Features and improvements not yet planned for a release |
 | Waiting | Work that can't go ahead yet: it waits on Silo, on LG or on a TV nobody has |
 
