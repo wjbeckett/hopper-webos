@@ -1591,13 +1591,14 @@ export default function App() {
           resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
           autoAdvanceCount={route.autoAdvanceCount ?? 0}
           shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
-          onShuffleAdvance={(autoAdvanceCount) => {
-            publishWatchState(applyWatchedState(route.item, true));
+          onShuffleAdvance={(autoAdvanceCount, stoppedAt) => {
+            // Left after its stream stopped early (#586): not watched, it keeps that place.
+            publishWatchState(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
             void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount);
           }}
-          onPlayNext={(next, autoAdvanceCount) => {
+          onPlayNext={(next, autoAdvanceCount, stoppedAt) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
-            publishOwn(applyWatchedState(route.item, true));
+            publishOwn(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
             const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
             setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
           }}
