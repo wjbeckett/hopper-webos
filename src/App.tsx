@@ -131,7 +131,7 @@ type PlayerRoute = Extract<DetailRoute, { name: "player" }>;
  * The route to go back to if the move on from it fails. What belonged to its own start stays behind:
  * another device's request has been answered, and a saved place isn't resumed again.
  */
-const movedOn = (route: PlayerRoute): PlayerRoute => ({ ...route, movedFrom: undefined, nextFailed: undefined, remote: undefined, resumeSaved: undefined });
+const movedOn = (route: PlayerRoute): PlayerRoute => ({ ...route, movedFrom: undefined, nextFailed: undefined, remote: undefined, resumeSaved: undefined, stoppedAt: undefined });
 
 type DetailRoute =
   | { name: "main" }
@@ -147,7 +147,7 @@ type DetailRoute =
   | { name: "watch-party"; back: DetailRoute }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute } };
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute }; stoppedAt?: number };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -1581,7 +1581,7 @@ export default function App() {
       {/* The sleep timer lasts as long as the player does, for one profile (#534). */}
       <SleepCarryScope key={[(borrowed?.session ?? session).serverUrl, (borrowed?.session ?? session).userId, (borrowed?.session ?? session).profileId].join(" ")} launch={route.remoteLaunch}>
         <PlayerScreen
-          key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}`}
+          key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}:${route.nextFailed ? "card" : ""}`}
           session={borrowed?.session ?? session}
           item={route.item}
           startPosition={route.startPosition}
@@ -1600,17 +1600,20 @@ export default function App() {
           resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
           autoAdvanceCount={route.autoAdvanceCount ?? 0}
           onNextFailed={route.movedFrom ? reason => setRoute({ ...route.movedFrom!, nextFailed: { reason, retry: route } }) : undefined}
-          nextFailed={route.nextFailed ? { next: route.nextFailed.retry.item, reason: route.nextFailed.reason, onRetry: () => setRoute(route.nextFailed!.retry) } : undefined}
+          nextFailed={route.nextFailed ? { next: route.nextFailed.retry.item, reason: route.nextFailed.reason, onRetry: () => setRoute(route.nextFailed!.retry), stoppedAt: route.stoppedAt,
+            // Not in a shuffle, which has already moved on to the pick that failed.
+            onKeepWatching: route.stoppedAt != null && !route.shuffleId ? () => setRoute({ ...route, nextFailed: undefined, stoppedAt: undefined, startPosition: route.stoppedAt, resumeSaved: false }) : undefined } : undefined}
           shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
-          onShuffleAdvance={(autoAdvanceCount) => {
-            publishWatchState(applyWatchedState(route.item, true));
-            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, movedOn(route));
+          onShuffleAdvance={(autoAdvanceCount, stoppedAt) => {
+            // Left after its stream stopped early (#586): not watched, it keeps that place.
+            publishWatchState(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
+            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, { ...movedOn(route), stoppedAt });
           }}
-          onPlayNext={(next, autoAdvanceCount) => {
+          onPlayNext={(next, autoAdvanceCount, stoppedAt) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
-            publishOwn(applyWatchedState(route.item, true));
+            publishOwn(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
             const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed, movedFrom: movedOn(route) });
+            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed, movedFrom: { ...movedOn(route), stoppedAt } });
           }}
           onPlayOnDeck={(pick, position, ended, exit) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);

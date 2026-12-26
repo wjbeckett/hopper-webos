@@ -132,6 +132,30 @@ describe("Up Next over a next episode that didn't start (#587)", () => {
   });
 });
 
+describe("a next episode that fails after the last one stopped early (#586, #587)", () => {
+  const onPlayNext = vi.fn();
+  const onKeepWatching = vi.fn();
+
+  it("keeps the place it stopped at, and doesn't show it as watched", async () => {
+    vi.mocked(startPlaybackV3).mockResolvedValue({ ...started, plan: { ...plan, delivery: "original_http" } } as never);
+    await render({ item: finished, onPlayNext, resolveNextEpisode: () => Promise.resolve(second) });
+    await wait(100);
+    await act(async () => { video().onloadedmetadata?.(new Event("loadedmetadata")); video().dispatchEvent(new Event("playing")); });
+    video().currentTime = 600;
+    await act(async () => { video().dispatchEvent(new Event("ended")); });
+    await act(async () => button("Play Next Up")!.click());
+    expect(onPlayNext).toHaveBeenCalledWith(second, 0, 600);
+
+    // The move failed: the route brings the finished episode back with the place it was left at.
+    await render({ key: "card", item: finished, nextFailed: { next: second, reason: "", onRetry, stoppedAt: 600, onKeepWatching } });
+    await wait(100);
+    await act(async () => button("Keep Watching")!.click());
+    expect(onKeepWatching).toHaveBeenCalledTimes(1);
+    await act(async () => button("Exit Playback")!.click());
+    expect(onBack).toHaveBeenCalledWith(600, expect.objectContaining({ ended: false, landOn: undefined }));
+  });
+});
+
 describe("what the card says", () => {
   const card = { shuffled: false, onDeck: true };
   it("gives the reason once, and names On Deck only when there is one", () => {
