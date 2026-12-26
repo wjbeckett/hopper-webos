@@ -193,8 +193,8 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
               />
             ))}
           </div>
-          <div ref={sentinelRef} className="browse-load-more" aria-hidden="true">
-            {loadingMore ? "Loading more…" : loadMoreError ? <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => void loadMore()}><span>Try Again</span></button> : null}
+          <div ref={sentinelRef} className="browse-load-more" aria-hidden={loadMoreError ? undefined : true}>
+            {loadingMore ? "Loading more…" : loadMoreError ? <button type="button" data-tv-focusable="true" className="tv-button secondary" onClick={() => void loadMore()}><span>Try Again</span></button> : null}
           </div>
         </>
       ) : (
