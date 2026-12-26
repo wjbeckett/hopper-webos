@@ -277,6 +277,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     // the others back.
     if (state.ended && state.duration > 0) {
       const time = sampledAt(serverNow()).sampled_at_ms;
+      // As below: without it the keeper takes what was said to be out of date, and asks to say more.
+      keeper.report();
       return lastSample = { ...details, paused: true, position: state.duration, ...(time === undefined ? {} : { sampledAtMs: time }) };
     }
     // In a group the others go by these, so the keeper reads and paces them, without waiting.
@@ -655,10 +657,10 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   let screenName = "";
   let pingedAt = Number.NEGATIVE_INFINITY;
 
-  /** A sync that doesn't wait, beside the long poll, for a report or a look at the leader. */
   /** A group lasts only while its screens stay in it, and between two episodes there is nothing to report. */
   const betweenEpisodes = () => advancingToNext() && Boolean(self()?.group_id);
 
+  /** A sync that doesn't wait, beside the long poll, for a report or a look at the leader. */
   async function ping(): Promise<boolean> {
     if (betweenEpisodes()) return false;
     const mine = run;

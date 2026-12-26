@@ -401,8 +401,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const ownSleep = useRef<SleepCarry>({ deadline: null });
   const sleepCarry = sharedSleep ?? ownSleep.current;
   const [sleepDeadline, setSleepDeadline] = useState<number | null>(() => {
-    // A group's next episode came as a new start from another device (#526): the timer goes on.
-    if (remote?.sleepDeadline != null && remote.sleepDeadline > Date.now()) sleepCarry.deadline = remote.sleepDeadline;
+    // A group's next episode came as a new start from another device (#526): the timer goes on, and
+    // one that has run out still starts this player paused (#534).
+    if (remote?.sleepDeadline != null) sleepCarry.deadline = remote.sleepDeadline;
     return sleepCarry.deadline;
   });
   const changeSleepTimer = (deadline: number | null) => { sleepCarry.deadline = deadline; setSleepDeadline(deadline); };
@@ -3862,7 +3863,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       ended: videoRef.current?.ended === true,
       autoAdvances: advanceCount.current,
       asksIfWatching: ui.current.upNextOpen && localPassOutThreshold() > 0 && advanceCount.current >= localPassOutThreshold(),
-      ...(sleepCarry.deadline != null && sleepCarry.deadline > Date.now() ? { sleepDeadline: sleepCarry.deadline } : {})
+      // Run out or not: something played on purpose since has cleared it.
+      ...(sleepCarry.deadline != null ? { sleepDeadline: sleepCarry.deadline } : {})
     };
   };
   /** The stream has a frame: what a remote start waits for (#526). */

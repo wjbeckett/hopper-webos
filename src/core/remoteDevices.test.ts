@@ -733,6 +733,20 @@ describe("episodes in a group", () => {
     await pass(1_000);
     expect(server.syncs[server.syncs.length - 1]).toMatchObject({ position: 6000, paused: true });
   });
+
+  it("says the end once, not in a burst of reports", async () => {
+    grouped();
+    const player = fakePlayer();
+    player.at = 5990;
+    await begin();
+    // The finished video says nothing more, as behind the Up Next card.
+    player.port.position = () => player.state.ended ? null : player.at;
+    Object.assign(player.state, { ended: true, paused: true });
+    await pass(1_000);
+    const count = server.syncs.length;
+    await pass(10_000);
+    expect(server.syncs.length - count).toBeLessThan(5);
+  });
 });
 
 describe("remote devices turned off by the server", () => {

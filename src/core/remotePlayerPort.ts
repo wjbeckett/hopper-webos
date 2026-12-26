@@ -24,7 +24,7 @@ export type RemoteStartTitle = {
   joining: boolean;
   /** A group's next episode: episodes played in a row with nobody touching this TV, for "still watching?". */
   autoAdvances?: number;
-  /** A group's next episode: the sleep timer the last player had running, which outlives it (#534). */
+  /** A group's next episode: the last player's sleep timer, which outlives it, run out or not (#534). */
   sleepDeadline?: number;
   /** The file's track numbers; left out, the player chooses as it does for any title. A subtitle of -1 is Off. */
   audioIndex?: number;
@@ -134,7 +134,7 @@ export type RemotePlayerState = {
   autoAdvances?: number;
   /** Up Next is up and, at the pass-out limit, waits to hear that somebody still watches. */
   asksIfWatching?: boolean;
-  /** When the sleep timer runs out, while one is set. */
+  /** When the sleep timer runs out, or ran out with nothing played on purpose since. */
   sleepDeadline?: number;
 };
 
