@@ -894,7 +894,9 @@ textarea:hover:not(:focus) {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-24) var(--space-20);
 }
-.browse-load-more { display: flex; justify-content: center; padding: 18px 0 42px; }
+.browse-load-more { display: flex; justify-content: center; align-items: center; gap: 24px; padding: 18px 0 42px; }
+/* The button lines up with the message, and scrolling to it leaves room below for its focus ring. */
+.browse-load-more .tv-button { margin-top: 0; scroll-margin-bottom: 24px; }
 /* Music Genres: a heading over one sliding row of genre chips (Android's GenreChipCloud). */
 .library-genres-title { margin: 4px 0 0; color: var(--muted-foreground); font-size: var(--text-20); font-weight: calc(600 + var(--font-weight-boost)); }
 
