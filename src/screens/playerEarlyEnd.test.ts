@@ -2,7 +2,10 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startPlaybackV3 } from "../api/playback";
+import { replanPlaybackV3, startPlaybackV3 } from "../api/playback";
+import type { RemotePlayer } from "../control/hub";
+import { registerRemotePlayer } from "../control/hub";
+import { remotePlayerPort } from "../core/remotePlayerPort";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
@@ -13,6 +16,7 @@ vi.mock("../control/hub", async original => ({ ...await original<object>(), regi
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
   startPlaybackV3: vi.fn(),
+  replanPlaybackV3: vi.fn(),
   reportProgress: vi.fn(() => Promise.resolve()),
   stopPlayback: vi.fn(() => Promise.resolve())
 }));
@@ -137,5 +141,45 @@ describe("a stream that stops before the title does (#586)", () => {
     expect(card()!.textContent).not.toContain("Connection lost");
     await act(async () => button("Play Next Up")!.click());
     expect(onPlayNext).toHaveBeenCalledWith(next, 0, undefined);
+  });
+
+  const phone = () => vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer;
+  const answerReplans = () => vi.mocked(replanPlaybackV3).mockReset().mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor("S1"), plan_id: "replanned", stream: { url: "/s/replanned.mp4", protocol: "http" } } }) as never);
+
+  it("doesn't tell other devices the title has ended", async () => {
+    await open("original_http");
+    await end(600);
+    expect(video().ended).toBe(true);
+    expect(remotePlayerPort()!.state().ended).toBe(false);
+  });
+
+  it("tells them so for a real end", async () => {
+    await open("original_http");
+    await end(1798);
+    expect(remotePlayerPort()!.state().ended).toBe(true);
+  });
+
+  it.each([
+    ["seek", { name: "seek", seconds: 300 }, "seek_reanchor", 300],
+    ["change quality", { name: "set_quality", value: "720p" }, "quality_change", 600]
+  ])("lets the phone %s from the card", async (_name, command, operation, position) => {
+    answerReplans();
+    await open("original_http");
+    await end(600);
+    let result: unknown;
+    await act(async () => { result = phone().command(command as never); });
+    await reopened();
+    expect(result).toEqual({ ok: true });
+    await vi.waitFor(() => expect(card()).toBeNull());
+    expect(vi.mocked(replanPlaybackV3).mock.calls[0][2]).toBe(operation);
+    expect(vi.mocked(replanPlaybackV3).mock.calls[0][3]).toBe(position);
+    expect(video().getAttribute("src")).toContain("/s/replanned.mp4");
+  });
+
+  it("takes the length from the plan", async () => {
+    vi.mocked(startPlaybackV3).mockImplementation(async () => ({ plan: { ...planFor(`S${++starts}`), source: { duration_seconds: 605 } }, playbackAttemptId: "a", planAttemptId: "pa", capKbps: null, quality: "auto" }) as never);
+    await open("original_http");
+    await end(600);
+    expect(card()!.textContent).not.toContain("Connection lost");
   });
 });

@@ -737,6 +737,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const earlyEndRef = useRef(false);
   const markEarlyEnd = useCallback((value: boolean) => { earlyEndRef.current = value; setEarlyEnd(value); }, []);
   const earlyEndSteps = useRef(new EarlyEnd());
+  /** The media's last end was an early one, so its `ended` says nothing about the title. */
+  const endedEarlyRef = useRef(false);
+  /** The video is at the end of the title, as far as anything outside the player is told. */
+  const atTitleEnd = () => videoRef.current?.ended === true && !endedEarlyRef.current;
   /** True when the media's end was an early one, which is then taken care of here. */
   const handleEarlyEnd = useRef<() => boolean>(() => false);
   /** Keep Watching after an early end: the stream is opened again where it stopped. */
@@ -1505,6 +1509,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     previousPosition.current = position;
     // Playing on, not a seek or a scrub: a jump past either point doesn't count.
     if (scrubPreview != null || position - before >= 5) return;
+    if (position > before) earlyEndSteps.current.played(position - before);
     // Up Next opens at the profile's Show Next Up point before the end of the file (#233), as on
     // Android TV, Apple TV and the web. Credits markers drive Skip Credits only.
     if (nextUpEnabled && crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
@@ -1884,7 +1889,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const ready = hls && !afterInPlace && !inPlaceFailed.current && !reanchoring.current && !awaitingStart.current && video.readyState >= 1;
     const stream = ready ? mountedStreamRange(video, offset, target) : null;
     const byPlan = decideSeek(active.plan.timeline, target);
-    const decision = afterInPlace ? { kind: "reanchor" as const, reason: "in_place_failed" as const }
+    // Over an early end (#586) the video has stopped: only a new stream plays from the target.
+    const decision = earlyEndRef.current ? { kind: "reanchor" as const, reason: "early_end" as const }
+      : afterInPlace ? { kind: "reanchor" as const, reason: "in_place_failed" as const }
       : byPlan.kind === "native" ? byPlan
       : decideSeek(active.plan.timeline, target, direct ? mountedFileRange(video, offset) : stream);
     clientDiagnostic("skip", {
@@ -2054,7 +2061,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       aheadSeconds,
       remainingSeconds: Number.isFinite(video.duration) ? video.duration - video.currentTime : 0
     });
-    const state = video.ended ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
+    const state = atTitleEnd() ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
     return {
       sessionId: active.plan.session_id,
       selectionRevision: revision,
@@ -2419,6 +2426,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const active = stateRef.current;
     const video = videoRef.current;
     const playerTracks = (video as (HTMLVideoElement & { audioTracks?: { length: number } }) | null)?.audioTracks?.length ?? 0;
+    // Over an early end (#586) the video has stopped: the pick needs the new stream.
+    if (earlyEndRef.current) return false;
     if (!active || !video || !track || !isDirectPlay(active.plan) || playerTracks <= 1 || !enableAudioTrack(video, index)) return false;
     const nextPlan = withSwitchedAudio({ ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio: { id, index } } }, track);
     stateRef.current = { ...active, plan: nextPlan };
@@ -3063,8 +3072,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!video || !active || filmEndingRef.current.hasEnded()) return false;
     // The player's own place, not a seek's target.
     const position = video.currentTime + active.plan.timeline.timeline_offset_seconds;
-    const length = playingFile?.duration ?? 0;
-    if (!endedEarly(position, length, endCreditsStart(markerRanges(markers), length, item.Type === "Episode"))) return false;
+    // The plan's length, as Android TV takes it; a plan without one leaves the file's.
+    const length = active.plan.source?.duration_seconds ?? playingFile?.duration ?? 0;
+    endedEarlyRef.current = endedEarly(position, length, endCreditsStart(markerRanges(markers), length, item.Type === "Episode"));
+    if (!endedEarlyRef.current) return false;
     // A stream being replaced already says nothing about the title.
     if (restartId.current || outageWait.current || failedAt.current != null || closedSessions.current.has(active.plan.session_id)) return true;
     // A file sent as it is has no more to give; a stream Silo makes, or any stream in a party, may.
@@ -4057,7 +4068,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       };
     },
     command: (command) => {
-      const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && changeOnItsWay()) return refused("The TV is still switching. Try again in a moment.");
@@ -4066,7 +4076,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         tryAgain();
         return { ok: true as const };
       }
-      if (refusedOnEndedCard(command.name, endedOnNextUp(ui.current.upNextOpen, video?.ended === true))) return refused("This has finished playing.");
+      if (refusedOnEndedCard(command.name, endedOnNextUp(ui.current.upNextOpen, atTitleEnd()))) return refused("This has finished playing.");
       switch (command.name) {
         case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (!groupPress("play") && viewerPaused()) playVideo(); break;
         case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else if (!groupPress("pause")) pauseVideo(); break;
@@ -4137,7 +4147,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       player: tvHlsPlayer.current ? "tv-hls" : hlsRef.current ? "hlsjs" : "direct",
       asleep: slept.current,
       scrubbing: ui.current.scrubPreview != null || Boolean(ui.current.cleanSeek) || ui.current.autoSeekRate !== 0,
-      ended: videoRef.current?.ended === true,
+      ended: atTitleEnd(),
       autoAdvances: advanceCount.current,
       asksIfWatching: ui.current.upNextOpen && localPassOutThreshold() > 0 && advanceCount.current >= localPassOutThreshold(),
       // Run out or not: something played on purpose since has cleared it.

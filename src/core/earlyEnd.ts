@@ -9,6 +9,9 @@ import type { MarkerRange } from "./markerTimeline";
 const TAIL_SECONDS = 8;
 const PLAYED_SHARE = 0.985;
 const SAME_PLACE_SECONDS = 2;
+/** A stream that keeps stopping is opened again this many times, unless it plays this long in between. */
+const MAX_REOPENS = 3;
+const REAL_PLAYBACK_SECONDS = 60;
 
 /**
  * The start of the credits that finish a title, or undefined: the last credits range that starts in
@@ -28,20 +31,33 @@ export function endedEarly(position: number, duration: number, creditsStart?: nu
 
 /**
  * What to do about an early end: open the stream again there, or, where that can't help (the file as
- * it is, or a stream that has ended at this place before), say that it stopped.
+ * it is, a stream that has ended at this place before, or one that keeps stopping), say that it
+ * stopped.
  */
 export class EarlyEnd {
   private reopenedAt: number | null = null;
+  private reopens = 0;
+  private playedSince = 0;
+
+  /** `seconds` of the title have played. */
+  played(seconds: number) {
+    this.playedSince += seconds;
+    if (this.playedSince >= REAL_PLAYBACK_SECONDS) this.reopens = 0;
+  }
 
   step(position: number, canReopen: boolean): "reopen" | "stopped" {
     const endedHereBefore = this.reopenedAt != null && Math.abs(position - this.reopenedAt) <= SAME_PLACE_SECONDS;
-    if (!canReopen || endedHereBefore) return "stopped";
+    if (!canReopen || endedHereBefore || this.reopens >= MAX_REOPENS) return "stopped";
     this.reopenedAt = position;
+    this.reopens += 1;
+    this.playedSince = 0;
     return "reopen";
   }
 
   /** Another file. */
   reset() {
     this.reopenedAt = null;
+    this.reopens = 0;
+    this.playedSince = 0;
   }
 }

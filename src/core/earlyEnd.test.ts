@@ -30,6 +30,19 @@ describe("an early end (#586)", () => {
     expect(endCreditsStart([credits(1700)], 0, true)).toBeUndefined();
   });
 
+  it("stops reopening a stream that keeps stopping", () => {
+    const end = new EarlyEnd();
+    for (const at of [100, 110, 120]) {
+      expect(end.step(at, true)).toBe("reopen");
+      end.played(10);
+    }
+    expect(end.step(130, true)).toBe("stopped");
+    end.played(49);
+    expect(end.step(190, true)).toBe("stopped");
+    end.played(1);
+    expect(end.step(191, true)).toBe("reopen");
+  });
+
   it("opens the stream again once at a place", () => {
     const end = new EarlyEnd();
     expect(end.step(100, true)).toBe("reopen");
