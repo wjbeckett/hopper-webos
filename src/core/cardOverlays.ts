@@ -266,6 +266,20 @@ export function cardBadges(data: OverlayData, prefs: CardOverlayPrefs, custom: C
   return out;
 }
 
+/**
+ * Black or white, whichever has the higher contrast on a `#RRGGBB` fill (WCAG relative luminance),
+ * as the web and tvOS write their Vibrant badges (#588).
+ */
+export function readableTextOn(fill: string): "#000" | "#fff" {
+  const value = Number.parseInt(fill.slice(1, 7), 16);
+  const channel = (shift: number) => {
+    const c = ((value >> shift) & 255) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+  return (luminance + 0.05) / 0.05 > 1.05 / (luminance + 0.05) ? "#000" : "#fff";
+}
+
 /** The look Hopper draws for a preset: Plate and Edge band aren't built yet and draw as Classic. */
 export function drawnPreset(preset: PresetId): "minimal" | "classic" | "vibrant" | "pill" | "square" {
   return preset === "minimal" || preset === "vibrant" || preset === "pill" || preset === "square" ? preset : "classic";
