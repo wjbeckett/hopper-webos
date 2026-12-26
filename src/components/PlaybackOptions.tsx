@@ -6,7 +6,7 @@ import type { AudioTrack, FileVersion, PlaybackChoices, SubtitleTrack, WatchDeta
 import { catalogSubtitleUnplayable, editionAutoVersion, getWatchDetail, hasEditionChoices, playbackEditions, prewarmPlayback, selectPlaybackVersion } from "../api/playback";
 import type { Session, SiloItem } from "../types";
 import { LoadingState } from "./LoadingState";
-import { audioTitleText, subtitleTitleText, trackLanguageName } from "../core/trackNames";
+import { audioTitleText, subtitleFormatName, subtitleTitleText, trackLanguageName } from "../core/trackNames";
 
 const VIDEO_CODECS: Record<string, string> = {
   "h.264": "H.264", h264: "H.264", avc: "AVC", hevc: "HEVC", "h.265": "H.265", h265: "H.265",
@@ -123,7 +123,7 @@ function subtitleTitle(track: SubtitleTrack, ordinal: number) {
 function subtitleRowDetail(track: SubtitleTrack) {
   return [
     meaningfulSubtitleTitle(track),
-    track.codec?.trim().toUpperCase(),
+    subtitleFormatName(track.codec),
     track.forced ? "Forced" : "",
     track.hearing_impaired ? "SDH" : "",
     track.default ? "Default" : "",

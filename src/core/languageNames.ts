@@ -14,6 +14,19 @@ const THREE_LETTER: Record<string, string> = {
   msa: "Malay", hin: "Hindi", tam: "Tamil", tel: "Telugu", ben: "Bengali", per: "Persian", fas: "Persian"
 };
 
+/** More languages a file's tracks come in. Names only: subtitle search and AI translation offer the ones above. */
+const TRACK_ONLY: Record<string, string> = {
+  az: "Azerbaijani", aze: "Azerbaijani", be: "Belarusian", bel: "Belarusian", bs: "Bosnian", bos: "Bosnian", ca: "Catalan", cat: "Catalan",
+  et: "Estonian", est: "Estonian", eu: "Basque", eus: "Basque", baq: "Basque", fil: "Filipino", tl: "Tagalog", tgl: "Tagalog",
+  ga: "Irish", gle: "Irish", gl: "Galician", glg: "Galician", hy: "Armenian", hye: "Armenian", arm: "Armenian", is: "Icelandic",
+  isl: "Icelandic", ice: "Icelandic", ka: "Georgian", kat: "Georgian", geo: "Georgian", kk: "Kazakh", kaz: "Kazakh", kn: "Kannada",
+  kan: "Kannada", la: "Latin", lat: "Latin", lt: "Lithuanian", lit: "Lithuanian", lv: "Latvian", lav: "Latvian", mk: "Macedonian",
+  mkd: "Macedonian", mac: "Macedonian", ml: "Malayalam", mal: "Malayalam", mn: "Mongolian", mon: "Mongolian", mr: "Marathi",
+  mar: "Marathi", nb: "Norwegian Bokmål", nob: "Norwegian Bokmål", nn: "Norwegian Nynorsk", nno: "Norwegian Nynorsk", pa: "Punjabi",
+  pan: "Punjabi", sq: "Albanian", sqi: "Albanian", alb: "Albanian", sr: "Serbian", srp: "Serbian", sw: "Swahili", swa: "Swahili",
+  ur: "Urdu", urd: "Urdu", uz: "Uzbek", uzb: "Uzbek", cy: "Welsh", cym: "Welsh", wel: "Welsh"
+};
+
 export const languageOptions: Array<{ code: string; name: string }> = Object.entries(TWO_LETTER)
   .map(([code, name]) => ({ code, name }))
   .sort((a, b) => a.name.localeCompare(b.name));
@@ -49,7 +62,7 @@ export function languageRegionNames(code?: string | null) {
 export function languageDisplayName(code?: string | null) {
   const { primary } = tagParts(code);
   if (!primary) return "Unknown";
-  const name = TWO_LETTER[primary] ?? THREE_LETTER[primary];
+  const name = TWO_LETTER[primary] ?? THREE_LETTER[primary] ?? TRACK_ONLY[primary];
   if (!name) return code!.trim().toUpperCase();
   const regions = languageRegionNames(code);
   return regions.length ? `${name} (${regions.join(", ")})` : name;

@@ -63,7 +63,7 @@ import { useFilmEnding } from "../components/player/useFilmEnding";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
 import { languageSearchCode } from "../core/languageNames";
-import { subtitleTitleText, trackLanguageName } from "../core/trackNames";
+import { subtitleFormatName, subtitleTitleText, trackLanguageName } from "../core/trackNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
@@ -183,7 +183,7 @@ function subtitleFullName(track: SubtitleInventory) {
 }
 
 function subtitleDetail(track: SubtitleInventory) {
-  return [track.codec?.toUpperCase(), track.hearing_impaired ? "SDH" : undefined, track.forced ? "Forced" : undefined]
+  return [subtitleFormatName(track.codec), track.hearing_impaired ? "SDH" : undefined, track.forced ? "Forced" : undefined]
     .filter(Boolean).join(" · ");
 }
 
@@ -4294,7 +4294,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
     {subtitleSearch ? <SubtitleSearchDialog session={session} mediaFileId={subtitleSearch.fileId} defaultLanguage={subtitleSearch.language} onClose={closeSubtitleSearch} onDownloaded={refreshAfterSubtitleDownload} /> : null}
     {aiDialog && aiStatus && aiStore.current ? <AiTranslateDialog store={aiStore.current.store} status={aiStatus} defaultTargetLanguage={aiDialog.language} onClose={closeAiTranslate}
-      subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleFullName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
+      subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleFullName(track)}${track.codec?.trim() ? ` ${subtitleFormatName(track.codec)}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
     <ChapterRow open={panel === "chapters"}>{chapterStrip}</ChapterRow>
     {panel && panel !== "chapters" ? <section className={infoOpen ? "player-options is-info" : "player-options"} data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>

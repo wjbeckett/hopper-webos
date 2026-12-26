@@ -100,3 +100,21 @@ export function subtitleTitleText({ title, language, codec, forced, hearingImpai
   if (hearingImpaired) rest = rest.replace(/\b(?:(?:for (?:the )?)?hearing[ -]?impaired|sdh)\b/gi, " ");
   return /[\p{L}\p{N}]/u.test(rest) ? original : undefined;
 }
+
+/** A subtitle codec by the short name people know (Android TV's `subtitleFormatShortName`): "SRT" for "subrip". */
+export function subtitleFormatName(codec?: string | null) {
+  const name = codec?.trim().toLowerCase();
+  switch (name) {
+    case undefined: case "": return undefined;
+    case "subrip": case "srt": return "SRT";
+    case "ass": case "ssa": return "ASS";
+    case "webvtt": case "vtt": return "VTT";
+    case "mov_text": case "tx3g": return "MP4";
+    case "hdmv_pgs_subtitle": case "pgs": case "pgssub": case "sup": return "PGS";
+    case "dvd_subtitle": case "dvdsub": case "vobsub": case "sub": return "VobSub";
+    case "dvb_subtitle": case "dvbsub": return "DVB";
+    case "dvb_teletext": return "Teletext";
+    case "eia_608": case "eia608": case "cea_608": case "cea608": return "CC";
+    default: return name.toUpperCase();
+  }
+}

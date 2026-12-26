@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions";
-import { languageBase, languageDisplayName, languageSearchCode } from "./languageNames";
-import { audioTitleText, subtitleTitleText } from "./trackNames";
+import { languageBase, languageDisplayName, languageOptions, languageSearchCode } from "./languageNames";
+import { audioTitleText, subtitleFormatName, subtitleTitleText, trackLanguageName } from "./trackNames";
 
 describe("subtitle track titles (silo-android#1421)", () => {
   const spanish = (title: string, more = {}) => subtitleTitleText({ title, language: "spa", codec: "subrip", ...more });
@@ -73,5 +73,21 @@ describe("regional language tags", () => {
     expect(languageDisplayName("es-419")).toBe("Spanish (Latin America)");
     expect(languageDisplayName("zh-Hant")).toBe("Chinese (Traditional)");
     expect(languageDisplayName("en-XY")).toBe("English (XY)");
+  });
+});
+
+describe("names for what a file's tracks carry", () => {
+  it("names a format as people know it", () => {
+    expect(["subrip", "ssa", "webvtt", "mov_text", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "eia_608"].map(subtitleFormatName))
+      .toEqual(["SRT", "ASS", "VTT", "MP4", "PGS", "VobSub", "DVB", "CC"]);
+    expect(subtitleFormatName("ttml")).toBe("TTML");
+    expect(subtitleFormatName(" ")).toBeUndefined();
+  });
+
+  it("names a language that subtitle search doesn't offer", () => {
+    expect(["aze", "sr", "cat", "sr-Latn"].map(trackLanguageName)).toEqual(["Azerbaijani", "Serbian", "Catalan", "Serbian"]);
+    expect(trackLanguageName("xx")).toBe("XX");
+    expect(languageOptions.some(option => option.name === "Serbian")).toBe(false);
+    expect(subtitleTitleText({ title: "Serbian", language: "srp" })).toBeUndefined();
   });
 });
