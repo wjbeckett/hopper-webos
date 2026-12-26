@@ -72,7 +72,7 @@ export type PlaybackPlan = {
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean; hdr10?: boolean; hdr10_plus?: boolean; hlg?: boolean }; audio?: { codec?: string; atmos_preserved?: boolean } };
   /** `frame_rate` is the file's, in frames per second (23.976… for film); only read for Stats and diagnostics (#252). */
-  source?: { width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
+  source?: { duration_seconds?: number; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
   effective_recipe?: { bitrate_kbps?: number; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; dynamic_range?: string; frame_rate?: number };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
@@ -910,6 +910,19 @@ export type PlaybackServerEnd = "paused_timeout" | "ended";
 export function playbackServerEnd(reason: unknown): PlaybackServerEnd | null {
   if (!(reason instanceof ApiError) || reason.status !== 410) return null;
   return reason.code === "playback_session_paused_timeout" ? "paused_timeout" : reason.code === "playback_session_ended" ? "ended" : null;
+}
+
+/**
+ * True when progress or replan says the server no longer has the session (a restart, or an idle
+ * expiry): 404, and a new session is started at the same place (#514). v2 answers with the problem
+ * type `not_found`, older answers with `playback_session_not_found`. A replan also answers
+ * `not_found` for a media file that is gone, which names the file. A 404 with no code, as from a
+ * proxy, is not this answer, and a 410 means the viewer is to leave (`playbackServerEnd`).
+ */
+export function playbackSessionLost(reason: unknown): boolean {
+  if (!(reason instanceof ApiError) || reason.status !== 404 || reason.path === "/auth/refresh") return false;
+  if (reason.code === "playback_session_not_found") return true;
+  return reason.code === "not_found" && !/media file/i.test(reason.detail ?? "");
 }
 
 /** What the viewer is told when the server ended the session (Android's exit notices). */
