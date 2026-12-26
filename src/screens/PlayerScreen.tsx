@@ -80,6 +80,7 @@ import { controlsHideMs, pillSeconds } from "../core/listeningTime";
 import { audioGuidanceOn, subscribeAudioGuidance } from "../platform/audioGuidance";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
+import { NEXT_START_LIMIT_MS, nextStartFailureText } from "../core/nextStart";
 import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../core/chapters";
 import { endsWithPage } from "../core/filmEnding";
 import { placeViewerSeek, ReplacementSeeks, type Replacement } from "../core/replacementSeek";
@@ -304,7 +305,12 @@ type SentChange = { planId: string; movedAt?: number };
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string; ended?: boolean };
 
-export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest }) {
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest;
+  /** This player is the move to the next episode or pick: told, once, when that one doesn't start (#587). */
+  onNextFailed?: (reason: string) => void;
+  /** The next one didn't start: this player plays nothing and shows its finished title's Up Next card again. */
+  nextFailed?: { next: SiloItem; reason: string; onRetry: () => void };
+}) {
   useEffect(() => { interruptThemeMusic(); }, []);
   // A start another device asked for (#526): its exact file and tracks, in place of the route's.
   const choices = useMemo(() => remote ? remoteStartChoices(remote) : routeChoices, [remote, routeChoices]);
@@ -400,7 +406,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // seek previews, track ids and restarts follow the one playing.
   const playingFile = playingVersion(detail?.versions, plan, version);
   // A remote start that begins paused shows the picture, not the controls (#526).
-  const [hud, setHud] = useState(!remote?.paused);
+  const [hud, setHud] = useState(!remote?.paused && !nextFailed);
   /** The Watch Party lobby over this player (#329): Back opens it, and the player steps aside while it shows. */
   const [partyLobby, setPartyLobby] = useState(false);
   const partyLobbyRef = useRef(false);
@@ -615,6 +621,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const pointerQuietUntil = useRef(0);
   /** Something has played in this player. Until then Back leaves at once, as on tvOS. */
   const hasPlayed = useRef(false);
+  /** Something of this stream has been on screen, playing or stopped on its first frame. */
+  const pictured = useRef(false);
   const feedbackTimer = useRef<number | undefined>(undefined);
   const autoSeekLoop = useRef<number | undefined>(undefined);
   const cleanSeekLoop = useRef<number | undefined>(undefined);
@@ -644,7 +652,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // the end with no Up Next, then closes (a card the viewer opened stays). A server without the key leaves it on. Shuffle keeps its queue.
   const [nextUpSetting, setNextUpSetting] = useState<unknown>(true);
   const nextUpEnabled = nextUpOpensItself(nextUpSetting, shuffle != null);
-  const [upNext, setUpNext] = useState<SiloItem | null>(null);
+  const [upNext, setUpNext] = useState<SiloItem | null>(nextFailed?.next ?? null);
   /**
    * Episodes auto-played in a row, for the still-watching prompt. The viewer's play/pause, skips
    * and seeks reset it (#169, Android TV #876): someone who does those is plainly awake.
@@ -653,7 +661,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const noteViewerActivity = () => { advanceCount.current = 0; };
   /** The title reached its credits or end (Up Next was offered by itself, not opened by hand). */
   const reachedEnd = useRef(false);
-  const [upNextCard, setUpNextCard] = useState<{ videoEnded: boolean } | null>(null);
+  const [upNextCard, setUpNextCard] = useState<{ videoEnded: boolean } | null>(nextFailed ? { videoEnded: true } : null);
   // The buffering pill takes focus once when it appears, unless a menu or a scrub has it.
   useEffect(() => {
     if (bufferingPillKind === "hidden") return;
@@ -958,11 +966,42 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Playback stopped and nothing is left to try by itself: `message` is for the viewer, `code` and
    * `detail` for the log and Report a Problem. The first report of a failure is the one kept.
    */
+  // A move to the next episode or pick (#587): what happens before its first picture goes back to Up Next.
+  const moveDeadline = useRef<number | undefined>(undefined);
+  const moveReported = useRef(false);
+  /** True when the failure is the move's, which the route takes from here. */
+  const moveFailed = useRef<(reason: string) => boolean>(() => false);
+  moveFailed.current = (reason: string) => {
+    if (!onNextFailed || pictured.current) return false;
+    window.clearTimeout(moveDeadline.current);
+    if (!moveReported.current) {
+      moveReported.current = true;
+      onNextFailed(reason);
+    }
+    return true;
+  };
+  useEffect(() => {
+    if (!onNextFailed) return;
+    moveDeadline.current = window.setTimeout(() => {
+      // A plan in time cancels this; one that arrives after it is stopped by the start effect.
+      clientDiagnostic("the next title had nothing to play in time", { limitMs: NEXT_START_LIMIT_MS });
+      moveFailed.current("");
+    }, NEXT_START_LIMIT_MS);
+    return () => window.clearTimeout(moveDeadline.current);
+    // Once for this player: the route's callback is new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const retryNext = useRef(nextFailed?.onRetry);
+  retryNext.current = nextFailed?.onRetry;
+
   const failPlayback = useCallback((message: string, code: string, detail: Record<string, unknown> = {}, at?: number) => {
     // The film has ended: nothing that happens to its stream now is the viewer's concern (#446).
     if (filmEndingRef.current.hasEnded()) return;
     clientDiagnostic("playback failed", { code, shown: message, ...detail });
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
+    // The next episode never showed a picture: back to Up Next, not to this dialog (#587).
+    if (moveFailed.current(message)) return;
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
     retryInstead.current = null;
     // A skip still being watched must not start the stream again behind the dialog.
@@ -983,6 +1022,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Paused on the stream being replaced. A change nobody at this TV asked for must not undo that.
     const stayPaused = unasked && (hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused());
     stateRef.current = next;
+    // There is something to play: the move to this title is no longer on the clock (#587).
+    window.clearTimeout(moveDeadline.current);
     for (const sent of awaitedChanges.current.values()) if (sent.planId !== next.plan.plan_id) sent.movedAt ??= performance.now();
     failedAt.current = null;
     setFailure(null);
@@ -1272,6 +1313,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   const advanceToNext = useCallback((nextCount: number) => {
     if (!upNext) return;
+    if (nextFailed) { nextFailed.onRetry(); return; }
     // A countdown never gets here once the timer has run out, so this is a press.
     if (slept.current) wakeFromSleep();
     setUpNextCountdown(null);
@@ -1280,7 +1322,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     closePlayback(false);
     if (shuffle) onShuffleAdvance?.(nextCount);
     else onPlayNext?.(upNext, nextCount);
-  }, [upNext, closePlayback, onPlayNext, onShuffleAdvance, shuffle != null]);
+  }, [upNext, closePlayback, onPlayNext, onShuffleAdvance, shuffle != null, nextFailed]);
 
   const stopAutoSeek = useCallback(() => {
     if (autoSeekLoop.current) window.clearInterval(autoSeekLoop.current);
@@ -1397,7 +1439,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     };
     const cached = cachedHomeRails(session);
     if (cached) fill(cached);
-    else if (playing && plan) {
+    else if (nextFailed || playing && plan) {
       // Without the cards removed from Home while this was being read (#440).
       const startedAt = performance.now();
       void getHomeRails(session).then(rails => fill(storeHomeRails(session, withoutRemovedSince(session, rails, startedAt)))).catch(() => { if (alive) setOnDeckItems([]); });
@@ -1435,7 +1477,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }, [shuffle, upNext, shufflePicking, session, applyShuffleNext, showShuffleMessage]);
 
   useEffect(() => {
-    if (!shuffle) return;
+    if (!shuffle || nextFailed) return;
     let alive = true;
     setUpNext(null);
     upNextHandled.current = false;
@@ -1447,7 +1489,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }, [item.Id]);
 
   useEffect(() => {
-    if (shuffle || !resolveNextEpisode || item.Type !== "Episode") return;
+    if (nextFailed || shuffle || !resolveNextEpisode || item.Type !== "Episode") return;
     let alive = true;
     setUpNext(null);
     upNextHandled.current = false;
@@ -1615,6 +1657,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Before the plan, the button and a phone show what a press will change (#574): playing, unless a
     // pause is remembered or a remote start was asked for paused. A party's start is the room's.
     // A start run again (Try Again) is no longer the one that failed, which would read as paused.
+    // The title is over and the next one didn't start (#587): nothing is played here.
+    if (nextFailed) {
+      reachedEnd.current = true;
+      upNextHandled.current = true;
+      setBusy(false);
+      return () => { alive = false; };
+    }
     failedAt.current = null;
     if (!partyRef.current) setPlaying(!(pausedBeforeStart.current || remotePort.parks()));
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
@@ -2753,6 +2802,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** Plays; before the start has played, undoes a pause the viewer made while it loaded. */
   function playVideo() {
     const video = videoRef.current;
+    // Over a next episode that didn't start, Play tries it again (#587).
+    if (retryNext.current) { retryNext.current(); return; }
     if (!video || filmEndingRef.current.hasEnded() || endedOnNextUp(ui.current.upNextOpen, video.ended)) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
@@ -2954,7 +3005,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Read it before closing: destroying hls.js detaches the video, which can reset its clock.
     const position = savedPosition();
     // Left from the card after the end: the title shows as watched, not stopped at its last second.
-    const ended = endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true);
+    const ended = retryNext.current != null || endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true);
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
@@ -3100,6 +3151,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // the server answers but the stream does not load, so the caller shows the error instead.
   // A seek made during this wait isn't carried to the restart, which goes to `at`.
   beginOutage.current = () => {
+    // The next episode doesn't wait for the server: Up Next says so and offers Play (#587).
+    if (moveFailed.current(playerErrorText("play", new NetworkError()))) return true;
     if (outageWait.current) return true;
     if (outageRestarts.current >= MAX_OUTAGE_RESTARTS) return false;
     const at = sourcePosition();
@@ -3369,6 +3422,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           // Through the ref: this handler can hold an older render's exitPlayer, without the next episode to land on.
           if (nextUpBack(ui.current.upNextEnded) === "keep") keepWatching();
           else leaveWhenHidden.current();
+          return;
+        }
+        // Over a next episode that didn't start, Play tries it again (#587).
+        if (retryNext.current && (lgMediaKey(event) === "play" || lgMediaKey(event) === "playpause")) {
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) retryNext.current();
           return;
         }
         // The Stop key leaves, from the Up Next card or the page a film ends on.
@@ -4062,7 +4121,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         {partyPlayback.notice ? <div className="party-player-notice"><strong>{partyPlayback.notice}</strong></div> : null}
       </div>
     ) : null}
-    <video ref={videoRef} className={upNextRect ? "player player-in-next-up" : "player"} style={{ objectFit: aspectMode === "Stretch" ? "fill" : aspectMode === "Zoom" ? "cover" : "contain", ...(upNextRect ? { left: upNextRect.left, top: upNextRect.top, width: upNextRect.width, height: upNextRect.height } : {}) }} playsInline
+    <video ref={videoRef} poster={nextFailed ? artUrl(session, item) || undefined : undefined} className={upNextRect ? "player player-in-next-up" : "player"} style={{ objectFit: aspectMode === "Stretch" ? "fill" : aspectMode === "Zoom" ? "cover" : "contain", ...(upNextRect ? { left: upNextRect.left, top: upNextRect.top, width: upNextRect.width, height: upNextRect.height } : {}) }} playsInline
       // Focus stays where it was: a press on the picture would drop it.
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
@@ -4084,12 +4143,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; notePresented(); }}
+      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; notePresented(); }}
       onCanPlay={event => {
         setBuffering(false);
         // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
         if (event.currentTarget.paused) {
           setStarted(true);
+          pictured.current = true;
           notePresented();
         }
       }}
@@ -4129,7 +4189,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       </div>
     </div> : null}
 
-    {audioOnly ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
+    {audioOnly || nextFailed ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
     <PauseScreen preparing={!playing && hasPlayed.current} allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
@@ -4266,11 +4326,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               {upNext.RuntimeMinutes ? <span>· {upNext.RuntimeMinutes} min</span> : null}
             </div> : upNext.RuntimeMinutes ? <div className="player-next-up-line"><span>{upNext.RuntimeMinutes} min</span></div> : null}
             {upNext.Overview && !(hideUnwatchedOverview && upNext.UserData?.Played !== true && (upNext.UserData?.PlaybackPositionTicks ?? 0) <= 0) ? <p className="player-next-up-overview">{upNext.Overview}</p> : null}
+            {nextFailed ? <p className="player-next-up-error" role="status">{nextStartFailureText(nextFailed.reason, { shuffled: shuffle != null, onDeck: onDeckItems.length > 0 })}</p> : null}
             <div className="player-next-up-actions">
               <button autoFocus data-tv-focusable="true" className="tv-button" onClick={() => advanceToNext(0)}>Play Next Up</button>
               {upNextCountdown ? <span className="player-next-up-count" aria-label={`Playing next in ${upNextCountdown.seconds} second${upNextCountdown.seconds === 1 ? "" : "s"}`}><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="26" className="track" /><circle cx="29" cy="29" r="26" className="arc" strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - Math.min(1, Math.max(0, upNextCountdown.seconds / upNextCountdown.total)))} /></svg><b>{upNextCountdown.seconds}</b></span> : null}
             </div>
-            {shuffle ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
+            {shuffle && !nextFailed ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
             <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>{onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</NoNextEpisode>}</p>
