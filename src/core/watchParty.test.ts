@@ -288,6 +288,33 @@ describe("changing the title while the party plays", () => {
     expect(currentAppNotice()?.text).toBe("Only the host can do that.");
   });
 
+  it("never takes the room back to an older answer", async () => {
+    await open();
+    onEvent?.({ type: "snapshot", room: playing({ generation: 7 }) as never });
+    let answer: (room: unknown) => void = () => undefined;
+    api.getRoom.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    api.selectNow.mockRejectedValue({ status: 409 });
+    await expect(party.replaceTitle({ contentId: "b" }, 4)).rejects.toBeDefined();
+    onEvent?.({ type: "snapshot", room: playing({ generation: 9, selectionRevision: 6, selectedContentId: "c" }) as never });
+    answer(playing({ generation: 8, selectionRevision: 5, selectedContentId: "b" }));
+    await tick();
+    expect(party.currentParty()?.room.selectedContentId).toBe("c");
+    // Nor does an older socket snapshot.
+    onEvent?.({ type: "snapshot", room: playing({ generation: 8, selectedContentId: "b" }) as never });
+    expect(party.currentParty()?.room.selectedContentId).toBe("c");
+  });
+
+  it("keeps a socket snapshot that arrived during a request over an answer of the same age", async () => {
+    await open();
+    onEvent?.({ type: "snapshot", room: playing({ generation: 7 }) as never });
+    api.selectNow.mockImplementation(async () => {
+      onEvent?.({ type: "snapshot", room: playing({ generation: 7, memberCount: 3 }) as never });
+      return playing({ generation: 7, memberCount: 2 });
+    });
+    await party.replaceTitle({ contentId: "b" }, 4);
+    expect(party.currentParty()?.room.memberCount).toBe(3);
+  });
+
   it("follows only the newest title, and none once the viewer has left", async () => {
     await open();
     const moved = party.currentParty()!.room;
@@ -297,6 +324,17 @@ describe("changing the title while the party plays", () => {
     });
     await expect(party.followSelection(moved, read, () => true)).resolves.toMatchObject({ item: "b", room: { selectionRevision: 5 } });
     await expect(party.followSelection(moved, read, () => false)).resolves.toBeNull();
+  });
+
+  it("tries the newer title when the one before it can't be read", async () => {
+    await open();
+    const moved = party.currentParty()!.room;
+    const read = async (contentId: string) => {
+      if (contentId !== "a") return contentId;
+      onEvent?.({ type: "snapshot", room: playing({ selectionRevision: 5, selectedContentId: "b" }) as never });
+      throw new Error("gone");
+    };
+    await expect(party.followSelection(moved, read, () => true)).resolves.toMatchObject({ item: "b" });
   });
 
   it("goes back to the lobby when there is nothing left to play", async () => {
