@@ -138,6 +138,13 @@ async function close() {
 afterEach(async () => { await close(); vi.unstubAllGlobals(); onBack.mockClear(); outcome.mockClear(); });
 
 describe("a remote start (#526)", () => {
+  it("goes on with the sleep timer the player before it had running", async () => {
+    const sleepDeadline = Date.now() + 600_000;
+    await open({ joining: true, sleepDeadline });
+    await load();
+    expect(port().state().sleepDeadline).toBe(sleepDeadline);
+  });
+
   it("plays the named file at the named position, and reports its first frame", async () => {
     await open({});
     // The file asked for, not the server's first; no rewind.

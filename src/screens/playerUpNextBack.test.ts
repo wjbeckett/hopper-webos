@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { advancingToNext, remotePlayerPort } from "../core/remotePlayerPort";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
@@ -129,5 +130,22 @@ describe("Rewind and Fast Forward on the Up Next card", () => {
     expect(focused?.closest(".player-next-up")).not.toBeNull();
     await act(async () => { focused!.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode, bubbles: true, cancelable: true })); });
     expect(document.activeElement).toBe(focused);
+  });
+});
+
+describe("what a group needs to know about Up Next (#526)", () => {
+  it.each([[3, true], [2, false]])("after %i episodes unattended, asks whether somebody watches: %s", async (count, asks) => {
+    await show({ count });
+    await openWhilePlaying();
+    expect(remotePlayerPort()!.state()).toMatchObject({ autoAdvances: count, asksIfWatching: asks });
+  });
+
+  it("says the next episode is on its way once it is played", async () => {
+    await show();
+    await openWhilePlaying();
+    expect(advancingToNext()).toBe(false);
+    await act(async () => { host.querySelector<HTMLElement>(".player-next-up-panel .tv-button")!.click(); });
+    expect(onPlayNext).toHaveBeenCalledTimes(1);
+    expect(advancingToNext()).toBe(true);
   });
 });

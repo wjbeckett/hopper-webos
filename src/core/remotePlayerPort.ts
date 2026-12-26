@@ -22,6 +22,10 @@ export type RemoteStartTitle = {
   paused: boolean;
   /** The rest of the group already plays it, so the engine decides when this one moves (Android's `joining`). */
   joining: boolean;
+  /** A group's next episode: episodes played in a row with nobody touching this TV, for "still watching?". */
+  autoAdvances?: number;
+  /** A group's next episode: the sleep timer the last player had running, which outlives it (#534). */
+  sleepDeadline?: number;
   /** The file's track numbers; left out, the player chooses as it does for any title. A subtitle of -1 is Off. */
   audioIndex?: number;
   subtitleIndex?: number;
@@ -124,6 +128,14 @@ export type RemotePlayerState = {
   asleep?: boolean;
   /** The viewer is moving along the timeline. */
   scrubbing?: boolean;
+  /** The video has reached its end, and the player is still up. */
+  ended?: boolean;
+  /** Episodes played in a row with nobody touching this TV. */
+  autoAdvances?: number;
+  /** Up Next is up and, at the pass-out limit, waits to hear that somebody still watches. */
+  asksIfWatching?: boolean;
+  /** When the sleep timer runs out, while one is set. */
+  sleepDeadline?: number;
 };
 
 export type SeekResult = { kind: "landed"; position: number } | { kind: "failed" } | { kind: "replaced" };
@@ -188,6 +200,32 @@ export function registerRemotePlayerPort(port: RemotePlayerPort): () => void {
     current = null;
     listeners.forEach(listener => listener());
   };
+}
+
+// ---------------------------------------------------------------------------
+// The next episode
+
+/** As long as the server remembers a group between two episodes (Android's `EPISODE_GAP_MS`). */
+export const EPISODE_GAP_MS = 20_000;
+
+let advancing: { from: string | undefined; sinceMs: number } | null = null;
+
+/** The player is replacing its episode with the next one. Call while it still names the one it leaves. */
+export function noteAdvancing() {
+  advancing = { from: current?.state().sessionId, sinceMs: Date.now() };
+}
+
+/**
+ * Whether the next episode is still on its way: until its player has a picture or has failed, there is
+ * no player any more, or `EPISODE_GAP_MS` has passed. Look from a timer, not from the port's
+ * subscription: between the two players there is a moment with none.
+ */
+export function advancingToNext(): boolean {
+  if (!advancing) return false;
+  const state = current?.state();
+  const shows = Boolean(state?.ready && state.sessionId !== undefined && state.sessionId !== advancing.from);
+  if (!state || shows || state.failed || Date.now() - advancing.sinceMs >= EPISODE_GAP_MS) advancing = null;
+  return advancing !== null;
 }
 
 // ---------------------------------------------------------------------------

@@ -22,7 +22,7 @@ import { createGroupControls, registerGroupControls } from "./remoteGroupControl
 import { createKeeper, KEEP_LOOK_MS } from "./remoteKeeping";
 import { SyncTimings } from "./remoteSync";
 import {
-  remotePlayerPort, remoteStartTitle, subscribeRemotePlayerPort,
+  advancingToNext, remotePlayerPort, remoteStartTitle, subscribeRemotePlayerPort,
   type RemotePlayerPort, type RemoteStartOutcome, type RemoteStartRequest
 } from "./remotePlayerPort";
 import {
@@ -144,6 +144,10 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   let keeping: number | undefined;
   /** Operations whose offer this TV accepted, so their start is expected. */
   const asked = new Set<string>();
+  /** Next episodes this TV left one for (`yield`), by operation: what the player that opens them takes over. */
+  const following = new Map<string, Pick<RemoteStartRequest, "autoAdvances" | "sleepDeadline">>();
+  /** The session of a player that asks whether somebody still watches, while its group went on without it. */
+  let leftBehind: string | null = null;
   const timings = deps.timings ?? new SyncTimings();
   let unsubscribe: (() => void) | undefined;
   let unregisterControls: (() => void) | undefined;
@@ -213,7 +217,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     if (!port) return "";
     lastPort = port;
     const state = port.state();
-    return [state.sessionId, state.paused, state.audioIndex, state.subtitleIndex, state.failed, state.ready].join("|");
+    return [state.sessionId, state.paused, state.audioIndex, state.subtitleIndex, state.failed, state.ready, state.ended, state.asksIfWatching].join("|");
   }
 
   /** Cuts the wait short when the player has something new to say: a change, or a jump. */
@@ -262,10 +266,19 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const sessionId = state.sessionId;
     if (state.failed || !sessionId || state.fileId === undefined || !remoteEligible(state.kind)) return lastSample = null;
     if (refused?.sessionId === sessionId && refused.times > 1) return null;
+    // Listed as idle until somebody answers, or the group would take this TV's episode up again.
+    if (leftBehind === sessionId && state.asksIfWatching) return lastSample = null;
+    leftBehind = null;
     const details = {
       contentId: state.contentId, fileId: state.fileId, sessionId, paused: state.paused,
       audioIndex: state.audioIndex, subtitleIndex: state.subtitleIndex
     };
+    // At its end it is as far as it goes. The video says nothing more, and an older reading would pull
+    // the others back.
+    if (state.ended && state.duration > 0) {
+      const time = sampledAt(serverNow()).sampled_at_ms;
+      return lastSample = { ...details, paused: true, position: state.duration, ...(time === undefined ? {} : { sampledAtMs: time }) };
+    }
     // In a group the others go by these, so the keeper reads and paces them, without waiting.
     const told = keeper.grouped() ? keeper.report() : null;
     if (told) return lastSample = { ...details, position: told.position, ...(told.serverMs === null ? {} : { sampledAtMs: told.serverMs }) };
@@ -307,6 +320,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       controls.forget();
       keeper.reset();
       asked.clear();
+      following.clear();
+      leftBehind = null;
       dropStart();
     }
     roster = { snapshot, observedAtMs: clock.observedAt(snapshot.server_ms, deps.now()) };
@@ -473,6 +488,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const cue = joins ? keeper.opening(cmd, serverNow) : null;
     const request: RemoteStartRequest = {
       ...title,
+      ...following.get(cmd.operation_id),
       ...cue?.open,
       outcome: result => { outcome = result; outcomeAt = serverNow(); signal(); }
     };
@@ -528,6 +544,15 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     // Autoplay got here first: closing now would take away the episode the group is on.
     if (cmd.operation_action === "next" && port.state().sessionId !== cmd.session_id) return null;
     if (!matches(cmd, port)) return failed;
+    const before = port.state();
+    const follows = cmd.action === "yield" && cmd.operation_action === "next";
+    // Somebody may have fallen asleep here: this TV stays on its card, and the others go on without it.
+    if (follows && before.asksIfWatching) {
+      leftBehind = before.sessionId!;
+      dirty = true;
+      waiting?.abort();
+      return failed;
+    }
     const read = await readPosition(port);
     // Taken back, or another player, while that was read: nothing is stopped.
     if (mine !== run || at !== epoch || !live(cmd) || current() !== port || !matches(cmd, port)) return failed;
@@ -540,6 +565,14 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     port.pause();
     return commit(cmd, port.stop().then(accepted => {
       if (!accepted) return failed;
+      if (follows) {
+        // Autoplay would have counted this episode, had this TV got there first.
+        following.set(cmd.operation_id, {
+          autoAdvances: (before.autoAdvances ?? 0) + 1,
+          ...(before.sleepDeadline === undefined ? {} : { sleepDeadline: before.sleepDeadline })
+        });
+        if (following.size > 16) following.delete(following.keys().next().value!);
+      }
       lastPort = null;
       lastSample = null;
       return ended;
@@ -623,7 +656,11 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   let pingedAt = Number.NEGATIVE_INFINITY;
 
   /** A sync that doesn't wait, beside the long poll, for a report or a look at the leader. */
+  /** A group lasts only while its screens stay in it, and between two episodes there is nothing to report. */
+  const betweenEpisodes = () => advancingToNext() && Boolean(self()?.group_id);
+
   async function ping(): Promise<boolean> {
+    if (betweenEpisodes()) return false;
     const mine = run;
     const playing = await sample();
     const request = screenName ? presence(identity(screenName), playing) : null;
@@ -661,6 +698,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     const name = screenName = await deps.name();
     let state = POLL_START;
     while (mine === run) {
+      while (mine === run && betweenEpisodes()) await sleep(LOOK_MS);
+      if (mine !== run) return;
       dirty = false;
       seenKey = playerKey();
       const playing = await sample();
