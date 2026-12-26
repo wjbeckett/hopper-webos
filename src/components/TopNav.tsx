@@ -10,6 +10,9 @@ type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "for
 type NavId = PrimaryNavId | `library-${number}` | "more";
 type CalloutIconName = "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
 
+/** Libraries to a page of More: with its page row and a view menu, inside 1080px at the largest text. */
+const MORE_PAGE_SIZE = 8;
+
 function isLibraryMenu(id: NavId): id is LibraryGroup {
   return id === "movies" || id === "series" || id === "music" || id === "audiobooks";
 }
@@ -60,6 +63,8 @@ export function TopNav({
   const [signingOut, setSigningOut] = useState(false);
   const [openMenu, setOpenMenu] = useState<NavId | null>(null);
   const [openLibrary, setOpenLibrary] = useState<number | null>(null);
+  // More shows a page of its libraries at a time, so a long list stays on the screen.
+  const [morePage, setMorePage] = useState(0);
   const serverName = serverRegistry.active()?.name ?? (() => {
     try { return new URL(session.serverUrl).hostname; } catch { return "Silo"; }
   })();
@@ -83,7 +88,7 @@ export function TopNav({
   const opening = (library: SiloLibrary) => openingView(libraryChoices, library, hasCollections(library));
   // How many pinned libraries are on the menu itself; the rest are under More.
   const [fit, setFit] = useState({ shown: Number.POSITIVE_INFINITY, crowded: false });
-  const [, setFontsReady] = useState(false);
+  const [, setResized] = useState(0);
   const headerRef = useRef<HTMLElement>(null);
   const overflow = pins.slice(Math.min(fit.shown, pins.length));
   const navItems: { id: NavId; label: string; library?: SiloLibrary }[] = [
@@ -121,8 +126,14 @@ export function TopNav({
     if (shown !== fit.shown || crowded !== fit.crowded) setFit({ shown, crowded });
   });
 
-  // The names measure differently once the fonts are in.
-  useEffect(() => { void document.fonts?.ready.then(() => setFontsReady(true)); }, []);
+  // Fonts arriving, the profile's text size, the clock and the window change those widths without a render here.
+  const hasPins = pins.length > 0;
+  useEffect(() => {
+    if (!hasPins || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setResized(count => count + 1));
+    for (const element of headerRef.current?.querySelectorAll("nav, .nav-measure, .tv-nav-clock") ?? []) observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasPins]);
   // Android TV #881: Switch Profile with several profiles, Add Profile with one and room for
   // another, neither when the account allows one. Switch Profile until the count is known.
   const [profileRow, setProfileRow] = useState<"switch" | "add" | "none">("switch");
@@ -207,7 +218,7 @@ export function TopNav({
   }
 
   /** Libraries to pick from, each opening its views beside it. */
-  function cascade(section: AppSection, entries: SiloLibrary[], header: string) {
+  function cascade(section: AppSection, entries: SiloLibrary[], header: string, pager?: React.ReactNode) {
     return (
       <div className="nav-callout nav-library-callout" role="menu" aria-label={header}>
         <div data-nav-callout-group>
@@ -237,9 +248,22 @@ export function TopNav({
               ) : null}
             </div>
           ))}
+          {pager}
         </div>
       </div>
     );
+  }
+
+  function moreMenu() {
+    const pages = Math.ceil(overflow.length / MORE_PAGE_SIZE);
+    const page = morePage % pages;
+    const next = (page + 1) % pages;
+    return cascade("pinned", overflow.slice(page * MORE_PAGE_SIZE, (page + 1) * MORE_PAGE_SIZE), "More Libraries", pages > 1 ? (
+      <button type="button" role="menuitem" data-tv-focusable="true" data-nav-callout-item="true" data-nav-more-page onFocus={() => setOpenLibrary(null)} onMouseEnter={() => setOpenLibrary(null)} onClick={() => setMorePage(next)}>
+        <CalloutIcon name="chevron" />
+        <span>{next ? "Next" : "First"} page ({page + 1} of {pages})</span>
+      </button>
+    ) : null);
   }
 
   return (
@@ -286,7 +310,7 @@ export function TopNav({
                 aria-label={item.id === "search" ? "Search" : undefined}
                 aria-haspopup={hasMenu(item.id) ? "menu" : undefined}
                 aria-expanded={openMenu === item.id}
-                onFocus={() => showMenu(item.id)}
+                onFocus={() => { setMorePage(0); showMenu(item.id); }}
                 onClick={(event) => {
                   if (library) { selectSection("pinned", library.id, opening(library)); return; }
                   // More isn't a page: OK goes into its menu.
@@ -308,7 +332,7 @@ export function TopNav({
               {openMenu === item.id && library ? (
                 <div className="nav-callout" role="menu" aria-label={library.name}>{views("pinned", library)}</div>
               ) : null}
-              {openMenu === item.id && item.id === "more" ? cascade("pinned", overflow, "More Libraries") : null}
+              {openMenu === item.id && item.id === "more" ? moreMenu() : null}
               {openMenu === item.id && isLibraryMenu(item.id) ? (() => {
                 const menu = libraryMenus[item.id];
                 // One library: its sections are the whole menu, as on Android TV.

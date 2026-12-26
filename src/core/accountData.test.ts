@@ -16,7 +16,7 @@ describe("signing out of an account (#181)", () => {
     localStorage.setItem(`silo.browsePrefs.${URL_A}.p9.all.state`, "{}");
     localStorage.setItem(`silo-webos-home-sections.${URL_A}.p1`, "{}");
     localStorage.setItem("silo.subtitleMatchesDevice.p2", "1");
-    localStorage.setItem(`silo.libraryMenu.${URL_A}.p2`, "{}");
+    localStorage.setItem(`silo.libraryMenu.${URL_A}.u1.p7`, "{}");
     localStorage.setItem(NAVIGATION_KEY, JSON.stringify({ serverUrl: URL_A, profileId: "p1" }));
     localStorage.setItem("silo-webos-device-id", "device");
     localStorage.setItem("silo-webos-allowed-phones-v1", "[]");

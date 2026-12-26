@@ -20,7 +20,7 @@ const onSelect = vi.fn();
 let root: Root;
 let uninstall = () => {};
 
-async function render(libraryChoices: LibraryChoices, active: AppSection = "home", activeLibraryId: number | null = null) {
+async function render(libraryChoices: LibraryChoices, active: AppSection = "home", activeLibraryId: number | null = null, listed = libraries) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const nothing = () => {};
@@ -29,7 +29,7 @@ async function render(libraryChoices: LibraryChoices, active: AppSection = "home
   Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get: () => document.body });
   await act(async () => {
     root.render(createElement(TopNav, {
-      active, activeLibraryId, libraries, libraryChoices, username: "u", session, onSelect,
+      active, activeLibraryId, libraries: listed, libraryChoices, username: "u", session, onSelect,
       onProfile: nothing, onRequests: nothing, onHistory: nothing, onPickForUs: nothing, onProfiles: nothing, onAddProfile: nothing, onSignOut: nothing, onChangeAccount: nothing
     }));
   });
@@ -93,6 +93,28 @@ describe("libraries in the top menu (#621)", () => {
     expect(onSelect).toHaveBeenLastCalledWith("movies", 2, "recommended");
     await click(tab("series"));
     expect(onSelect).toHaveBeenLastCalledWith("series", undefined, "recommended");
+  });
+
+  it("pages a long More list", async () => {
+    const many = Array.from({ length: 11 }, (_, at) => ({ id: at + 1, name: `Library ${at + 1}`, type: "movies" }));
+    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const width = this.tagName === "NAV" ? 500 : 100;
+      return { left: 0, right: width, width, top: 0, bottom: 40, height: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    await render(Object.fromEntries(many.map(library => [library.id, { pinned: true }])), "home", null, many);
+    measured.mockRestore();
+    const rows = () => [...document.querySelectorAll("[data-nav-library]")].map(row => row.textContent);
+    const pager = () => document.querySelector<HTMLElement>("[data-nav-more-page]")!;
+    await focus(tab("more"));
+    expect(rows()).toHaveLength(8);
+    await focus(pager());
+    await click(pager());
+    expect(rows()).toEqual(["Library 9", "Library 10", "Library 11"]);
+    expect(document.activeElement).toBe(pager());
+    await press("ArrowUp");
+    expect(focused()).toBe("Library 11");
+    await click(pager());
+    expect(rows()[0]).toBe("Library 1");
   });
 
   it("lists under More the pinned libraries that don't fit", async () => {

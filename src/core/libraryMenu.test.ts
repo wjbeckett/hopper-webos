@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fitPins, groupedLibraries, libraryMenuKey, libraryViews, openingView, pinnedLibraries, readLibraryChoices, sectionForLibrary, writeLibraryChoice } from "./libraryMenu";
 import type { Session, SiloLibrary } from "../types";
 
@@ -6,7 +6,7 @@ const films: SiloLibrary = { id: 1, name: "Films", type: "movies" };
 const mixed: SiloLibrary = { id: 2, name: "Kids", type: "mixed" };
 const books: SiloLibrary = { id: 3, name: "Books", type: "audiobooks" };
 const libraries = [films, mixed, books];
-const session = { serverUrl: "https://silo.test", profileId: "p1" } as Session;
+const session = { serverUrl: "https://silo.test", userId: "u1", profileId: "p1" } as Session;
 
 afterEach(() => localStorage.clear());
 
@@ -48,11 +48,18 @@ describe("libraries in the top menu (#621)", () => {
     expect(readLibraryChoices(session)).toEqual({ "1": { pinned: true, opens: "browse" } });
     expect(readLibraryChoices({ ...session, profileId: "p2" })).toEqual({});
     writeLibraryChoice(session, 1, { pinned: false, opens: "recommended" });
-    expect(localStorage.getItem(libraryMenuKey(session.serverUrl, "p1"))).toBeNull();
+    expect(localStorage.getItem(libraryMenuKey(session.serverUrl, "u1", "p1"))).toBeNull();
+  });
+
+  it("shows what is still saved when a save fails", () => {
+    writeLibraryChoice(session, 1, { pinned: true });
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+    expect(writeLibraryChoice(session, 2, { pinned: true })).toEqual({ "1": { pinned: true } });
+    full.mockRestore();
   });
 
   it("reads nothing from storage it can't use", () => {
-    localStorage.setItem(libraryMenuKey(session.serverUrl, "p1"), "not json");
+    localStorage.setItem(libraryMenuKey(session.serverUrl, "u1", "p1"), "not json");
     expect(readLibraryChoices(session)).toEqual({});
     expect(readLibraryChoices(null)).toEqual({});
   });

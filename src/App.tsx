@@ -1275,7 +1275,8 @@ export default function App() {
     const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : pageAsLeft(route) };
     if (card.source === "library") {
       const library = libraries.find(candidate => candidate.id === card.libraryId);
-      const target = library ? sectionForLibrary(library, readLibraryChoices(session)) : null;
+      // A hidden audiobook library's pin is ignored, as in the menu.
+      const target = library ? sectionForLibrary(library, menuLibraries([library]).length ? readLibraryChoices(session) : {}) : null;
       if (!library || !target) return;
       setSelectedLibraryId(library.id);
       setSectionBrowse(null);
@@ -1883,6 +1884,8 @@ export default function App() {
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
           forgetPlaces();
+          // A choice made while the saved page is still on its way wins.
+          setNavigationRestored(true);
           const nextLibraries = groupedLibraries(inMenu, next, libraryChoices);
           if (next === "pinned") setSelectedLibraryId(libraryId ?? null);
           else if (nextLibraries.length) {

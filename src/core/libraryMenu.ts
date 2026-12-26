@@ -79,12 +79,26 @@ export function fitPins(pins: number[], used: number, more: number, gap: number,
   return shown;
 }
 
-export const libraryMenuKey = (serverUrl: string, profileId: string) => `silo.libraryMenu.${serverUrl}.${profileId}`;
+/** An account's choices all start the same way, so signing it out clears those of every profile. */
+const accountPrefix = (serverUrl: string, userId: string) => `silo.libraryMenu.${serverUrl}.${userId}.`;
+
+export const libraryMenuKey = (serverUrl: string, userId: string, profileId: string) => accountPrefix(serverUrl, userId) + profileId;
+
+export function forgetLibraryChoices(serverUrl: string, userId: string) {
+  try {
+    const prefix = accountPrefix(serverUrl, userId);
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index++) keys.push(localStorage.key(index) ?? "");
+    for (const key of keys) if (key.startsWith(prefix)) localStorage.removeItem(key);
+  } catch {
+    // Storage blocked: there is nothing to clear.
+  }
+}
 
 export function readLibraryChoices(session: Session | null | undefined): LibraryChoices {
   if (!session?.profileId) return {};
   try {
-    const saved = JSON.parse(localStorage.getItem(libraryMenuKey(session.serverUrl, session.profileId)) ?? "{}") as unknown;
+    const saved = JSON.parse(localStorage.getItem(libraryMenuKey(session.serverUrl, session.userId ?? "", session.profileId)) ?? "{}") as unknown;
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
     return Object.fromEntries(Object.entries(saved).filter(([, choice]) => choice && typeof choice === "object")) as LibraryChoices;
   } catch {
@@ -102,11 +116,12 @@ export function writeLibraryChoice(session: Session, libraryId: number, change: 
   if (Object.keys(next).length) choices[libraryId] = next;
   else delete choices[libraryId];
   try {
-    const key = libraryMenuKey(session.serverUrl, session.profileId);
+    const key = libraryMenuKey(session.serverUrl, session.userId ?? "", session.profileId);
     if (Object.keys(choices).length) localStorage.setItem(key, JSON.stringify(choices));
     else localStorage.removeItem(key);
   } catch {
-    // Storage blocked or full: the menu stays as it was.
+    // Storage blocked or full: the menu stays as it was, and so does what Settings shows.
+    return readLibraryChoices(session);
   }
   return choices;
 }

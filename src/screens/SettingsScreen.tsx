@@ -654,6 +654,7 @@ export function SettingsScreen({
     if (!librariesPage) return;
     let alive = true;
     setMenuList(null);
+    setBare(new Set());
     getLibraries(session).then(all => {
       if (!alive) return;
       const listed = menuLibraries(all).filter(library => libraryKind(library));
