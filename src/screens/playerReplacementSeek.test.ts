@@ -6,10 +6,10 @@ import type { Session, SiloItem } from "../types";
 import type { RemotePlayer } from "../control/hub";
 import { registerRemotePlayer } from "../control/hub";
 import { PlayerScreen } from "./PlayerScreen";
-import { REPLAN_TIMEOUT_MS, replanPlaybackV3 } from "../api/playback";
+import { invalidateWatchDetail, REPLAN_TIMEOUT_MS, replanPlaybackV3 } from "../api/playback";
 
 /** Each replan waits here until the test answers it. */
-type Replan = { operation: string; position: number; answer: (planId: string) => void; fail: () => void };
+type Replan = { operation: string; position: number; plan: string; quality: string; selected: { audio?: { id: string }; subtitle?: { id: string } }; answer: (planId: string) => void; fail: () => void };
 const server = vi.hoisted(() => ({ starts: [] as number[], replans: [] as unknown[], stops: [] as string[] }));
 const replans = () => server.replans as Replan[];
 
@@ -41,10 +41,13 @@ vi.mock("../api/playback", async original => ({
     const count = server.starts.push(position);
     return Promise.resolve({ plan: plan(`start${count}`, `S${count}`, position), playbackAttemptId: `a${count}`, planAttemptId: "pa", capKbps: null, quality: "auto" });
   }),
-  replanPlaybackV3: vi.fn((_session: unknown, state: { plan: { session_id: string } }, operation: string, position: number) => new Promise((resolve, reject) => {
+  replanPlaybackV3: vi.fn((_session: unknown, state: { plan: { plan_id: string; session_id: string } }, operation: string, position: number, quality: string, selected: object) => new Promise((resolve, reject) => {
     server.replans.push({
       operation,
       position,
+      quality,
+      selected,
+      plan: state.plan.plan_id,
       answer: (planId: string) => resolve({ plan: plan(planId, state.plan.session_id, position), playbackAttemptId: "a1", planAttemptId: `pa${planId}`, attemptedKeys: [], capKbps: null }),
       fail: () => reject(new Error("refused"))
     });
@@ -66,6 +69,8 @@ const onEnded = vi.fn();
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
 const command = async (value: Record<string, unknown>) => { await act(async () => { remote.command(value as never); }); };
 const video = () => host.querySelector("video")!;
+/** A pick that waited is sent within a moment of the change it waited for. */
+const sent = (count: number) => act(async () => { await vi.waitFor(() => expect(replans()).toHaveLength(count)); });
 const answer = async (index: number, planId: string) => { await act(async () => replans()[index].answer(planId)); await settle(); };
 
 async function open() {
@@ -138,11 +143,12 @@ describe("a seek made while the stream is being replaced", () => {
     await act(async () => { applied = buffering.send!({ qualityPreference: "480p" }); });
     await command({ name: "set_quality", value: "720p" });
     await answer(0, "buffered");
-    // Silo refuses the pick, which named the plan the buffering change replaced.
-    await act(async () => replans()[1].fail());
-    await settle();
     expect(await applied).toBe(true);
-    expect(video().getAttribute("src")).toContain("/s/buffered.mp4");
+    // The pick waited for it, and names the plan it installed.
+    await sent(2);
+    expect(replans()[1]).toMatchObject({ operation: "quality_change", plan: "buffered" });
+    await answer(1, "picked");
+    expect(video().getAttribute("src")).toContain("/s/picked.mp4");
   });
 
   it("recovers from a seek Silo hasn't answered for longer than its release timer", async () => {
@@ -189,8 +195,10 @@ describe("a replan that is never answered", () => {
     Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
     await error();
     expect(replans()[0]).toMatchObject({ operation: "failure_recovery" });
-    await command({ name: "set_quality", value: "720p" });
+    let applied: Promise<boolean> | undefined;
+    await act(async () => { applied = buffering.send!({ qualityPreference: "480p" }); });
     await answer(1, "changed");
+    expect(await applied).toBe(true);
     // Later, so the two failures don't count as one problem. The new stream's own is recovered at
     // once, not taken for the old one.
     const now = performance.now.bind(performance);
@@ -227,5 +235,109 @@ describe("a replan that is never answered", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(REPLAN_TIMEOUT_MS + 100); });
       expect(replans()).toEqual([expect.objectContaining({ operation: "seek_reanchor", position: 3000 })]);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("a pick made while another is on its way (#567)", () => {
+  const picked = (index: number) => [replans()[index].operation, replans()[index].quality, replans()[index].plan];
+  const pick = (value: string) => command({ name: "set_quality", value });
+  /** The player's own rows: a phone is told to wait. */
+  const menuPick = async (label: string) => {
+    await act(async () => { host.querySelector<HTMLElement>("button[aria-label^='Playback']")!.click(); });
+    await act(async () => { host.querySelector<HTMLElement>('[data-hud-row="quality"]')!.click(); });
+    await act(async () => { host.querySelector<HTMLElement>(`.player-hud-picker [data-picker-value="${label}"]`)!.click(); });
+  };
+
+  it("is sent once the first is in, naming the new plan", async () => {
+    await open();
+    await menuPick("720p");
+    await menuPick("auto");
+    expect(replans()).toHaveLength(1);
+    await answer(0, "first");
+    await sent(2);
+    expect(picked(1)).toEqual(["quality_change", "auto", "first"]);
+    await answer(1, "second");
+    expect(video().getAttribute("src")).toContain("/s/second.mp4");
+    expect(host.textContent).not.toContain("Couldn't change playback");
+  });
+
+  it("keeps an audio pick made behind a quality pick, at the new quality", async () => {
+    const plain = watch.versions;
+    watch.versions = [{ ...plain[0], audio_tracks: [{ index: 0, language: "eng", codec: "aac" }, { index: 1, language: "fra", codec: "aac" }] as never[] }];
+    invalidateWatchDetail();
+    try {
+      await open();
+      await menuPick("720p");
+      await act(async () => { host.querySelector<HTMLElement>("button[aria-label^='Audio ·']")!.click(); });
+      await act(async () => { Array.from(host.querySelectorAll<HTMLElement>(".option-row")).find(row => row.textContent!.startsWith("French"))!.click(); });
+      expect(replans()).toHaveLength(1);
+      await answer(0, "first");
+      await sent(2);
+      expect(picked(1)).toEqual(["track_change", "720p", "first"]);
+      expect(replans()[1].selected.audio?.id).toBe("file:1:audio:1");
+    } finally {
+      watch.versions = plain;
+      invalidateWatchDetail();
+    }
+  });
+
+  it("sends only the latest of several", async () => {
+    await open();
+    await menuPick("720p");
+    await menuPick("auto");
+    await menuPick("720p");
+    await answer(0, "first");
+    await sent(2);
+    await answer(1, "second");
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+    expect(replans()).toHaveLength(2);
+    expect(picked(1)).toEqual(["quality_change", "720p", "first"]);
+  });
+
+  it("is sent when the first is refused", async () => {
+    await open();
+    await menuPick("720p");
+    await menuPick("auto");
+    await act(async () => replans()[0].fail());
+    await sent(2);
+    expect(picked(1)).toEqual(["quality_change", "auto", "start1"]);
+  });
+
+  it("waits for a skip Silo hasn't answered", async () => {
+    await open();
+    await act(async () => { video().dispatchEvent(new Event("playing")); });
+    await command({ name: "seek", seconds: 3000 });
+    await pick("720p");
+    expect(replans()).toHaveLength(1);
+    await answer(0, "moved");
+    await sent(2);
+    expect(picked(1)).toEqual(["quality_change", "720p", "moved"]);
+  });
+
+  it("is made on the stream a restart opens, when the restart overtook the first", async () => {
+    await open();
+    await pick("720p");
+    // The stream fails, so does its recovery replan, and the player starts again.
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await act(async () => replans()[1].fail());
+    await settle();
+    await act(async () => replans()[0].fail());
+    await sent(3);
+    expect(picked(2)).toEqual(["quality_change", "720p", "start2"]);
+  });
+
+  it("retires a recovery asked for after it, so a later failure is recovered at once", async () => {
+    await open();
+    await pick("720p");
+    const error = () => act(async () => { video().dispatchEvent(new Event("error")); });
+    Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
+    await error();
+    expect(replans()[1]).toMatchObject({ operation: "failure_recovery" });
+    await answer(0, "changed");
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + 600_000);
+    await error();
+    expect(replans()[2]).toMatchObject({ operation: "failure_recovery", plan: "changed" });
   });
 });
