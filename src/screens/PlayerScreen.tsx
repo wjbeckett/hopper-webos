@@ -363,6 +363,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [panel, setPanel] = useState<PanelName | null>(null);
   /** Silo lists this playback among other screens (#526), so the Playback menu has its Devices row. */
   const [devicesOffered, setDevicesOffered] = useState(false);
+  /**
+   * Opens the picker once the press on its row is over. Spatial navigation hears that same key after
+   * this player does (it is installed again on each route change, after an already loaded player has
+   * mounted), and would take it as a press on the picker's first focused row.
+   */
+  const openDevices = (sessionId: string) => window.setTimeout(() => remotePicker()?.open(sessionId, skipRef.current));
   useEffect(() => {
     const look = () => setDevicesOffered(!party && Boolean(remotePicker()?.offered(plan?.session_id)));
     look();
@@ -4188,7 +4194,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             <button data-tv-focusable="true" data-hud-row="aspect" className="option-row" onClick={() => presentHudPicker("Aspect", [{ label: "Letterbox", value: "Fit" }, { label: "Zoom (crop)", value: "Zoom" }, { label: "Stretch", value: "Stretch" }], aspectMode, "aspect", value => setAspectMode(value as typeof aspectMode))}><span>Aspect</span><small>{aspectLabel(aspectMode)}</small></button>
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
-            {devicesOffered ? <button data-tv-focusable="true" data-hud-row="devices" className="option-row" onClick={() => remotePicker()?.open(plan!.session_id, skipRef.current)}><span>Devices</span></button> : null}
+            {devicesOffered ? <button data-tv-focusable="true" data-hud-row="devices" className="option-row" onClick={() => openDevices(plan!.session_id)}><span>Devices</span></button> : null}
             {item.Type === "Episode" && nextUpEnabled ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) }))], sleepDeadline != null ? "cancel" : "off", "sleep-timer", value => {
               if (value === "cancel" || value === "off") changeSleepTimer(null);

@@ -383,6 +383,8 @@ export type RoomsView = {
   /** Whether every TV plays, or null with fewer than two TVs around. */
   everywhere: boolean | null;
   saved: SavedRooms[];
+  /** Every saved group, those with no screen around too. */
+  groupIds: string[];
   /** The server can play on several screens. Otherwise a screen only replaces the last one. */
   canGroup: boolean;
   moving: boolean;
@@ -437,6 +439,7 @@ export function roomsView(roster: RemoteSnapshot, state: RoomsState, order: stri
       const around = new Set(saved.device_ids.filter(id => ids.has(id)));
       return around.size ? [{ group: saved, on: around.size === state.on.size && [...around].every(id => state.on.has(id)) }] : [];
     }),
+    groupIds: roster.groups.map(saved => saved.id),
     canGroup: group,
     moving: state.moving
   };

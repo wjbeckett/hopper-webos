@@ -132,6 +132,13 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
     opener.current = from;
     setLayer(next);
   };
+  // A dialog about a screen or group that has gone is over.
+  const gone = layer !== null && (
+    layer.kind === "room" ? !view.rooms.some(room => room.device.id === layer.id)
+      : layer.kind === "group" ? !view.saved.some(saved => saved.group.id === layer.id)
+      : layer.groupId !== undefined && !view.groupIds.includes(layer.groupId));
+  useEffect(() => { if (gone) setLayer(null); }, [gone]);
+
   const on = roomsOn(view);
   const target = (view.rooms.find(room => room.status === "off") ?? view.rooms[0])?.device.id;
 
@@ -155,7 +162,7 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
         <Row pickerKey="cancel" onClick={() => setLayer(null)}>Cancel</Row>
       </Dialog>
     ) : null;
-  } else if (layer) {
+  } else if (layer && !gone) {
     content = <Editor view={view} editor={layer} onChange={setLayer} onSave={(name, ids) => {
       picker.saveGroup(name, ids, layer.groupId);
       setLayer(null);
@@ -342,7 +349,9 @@ function Editor({ view, editor, onChange, onSave }: {
   onSave: (name: string, deviceIds: string[]) => void;
 }) {
   const name = editor.name.trim();
-  const chosen = view.rooms.map(room => room.device.id).filter(id => editor.rooms.includes(id));
+  // A saved group keeps its screens that are asleep, which have no row to switch off. The server
+  // counts them in the group's size.
+  const chosen = editor.rooms.filter(id => editor.groupId !== undefined || view.rooms.some(room => room.device.id === id));
   const ready = name.length > 0 && chosen.length >= 2 && chosen.length <= MAX_GROUP_SCREENS;
   return (
     <div className="remote-picker-panel remote-picker-dialog" role="dialog" aria-label="Save group">
