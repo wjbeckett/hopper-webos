@@ -912,6 +912,19 @@ export function playbackServerEnd(reason: unknown): PlaybackServerEnd | null {
   return reason.code === "playback_session_paused_timeout" ? "paused_timeout" : reason.code === "playback_session_ended" ? "ended" : null;
 }
 
+/**
+ * True when progress or replan says the server no longer has the session (a restart, or an idle
+ * expiry): 404, and a new session is started at the same place (#514). v2 answers with the problem
+ * type `not_found`, older answers with `playback_session_not_found`. A replan also answers
+ * `not_found` for a media file that is gone, which names the file. A 404 with no code, as from a
+ * proxy, is not this answer, and a 410 means the viewer is to leave (`playbackServerEnd`).
+ */
+export function playbackSessionLost(reason: unknown): boolean {
+  if (!(reason instanceof ApiError) || reason.status !== 404 || reason.path === "/auth/refresh") return false;
+  if (reason.code === "playback_session_not_found") return true;
+  return reason.code === "not_found" && !/media file/i.test(reason.detail ?? "");
+}
+
 /** What the viewer is told when the server ended the session (Android's exit notices). */
 export function playbackServerEndNotice(end: PlaybackServerEnd) {
   return end === "paused_timeout" ? "Playback stopped because it was paused for too long." : "An administrator ended this playback session.";

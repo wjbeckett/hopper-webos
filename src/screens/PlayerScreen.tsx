@@ -12,7 +12,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
-import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
@@ -498,6 +498,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const audioPicked = useRef(choices?.audioIndex != null);
   /** True when `reason` says the server ended this session; the player then leaves (#227). */
   const serverEnded = useRef<(reason: unknown) => boolean>(() => false);
+  /** Sessions the server no longer has (#514): they get no stop, which could put an old position back. */
+  const lostSessions = useRef(new Set<string>());
+  /** A lost session has been replaced and nothing has played since. */
+  const sessionRenewed = useRef(false);
+  /** True when `reason` says `sessionId` is gone and a new session is being started for it (#514). */
+  const renewLostSession = useRef<(reason: unknown, sessionId: string) => boolean>(() => false);
   const playBookPart = useRef<(index: number) => void>(() => undefined);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
   // can both report the same fault, so a failure reported while a restart is under way belongs
@@ -1221,7 +1227,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       installReplacement(replacement, next);
       return true;
     } catch (reason) {
-      if (serverEnded.current(reason)) return false;
+      if (serverEnded.current(reason) || renewLostSession.current(reason, active.plan.session_id)) return false;
       clientDiagnostic("buffering quality replan failed", { reason: reason instanceof Error ? reason.message : String(reason) });
       return false;
     } finally {
@@ -1247,7 +1253,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // The stop carries the final position itself, as Android TV's does: one request, not a progress
     // report and then a stop (#255).
     const final = preparingParty.current ? undefined : { position: currentPosition, paused: true };
-    if (keepalive) {
+    if (lostSessions.current.has(active.plan.session_id)) {
+      lastStop.current = Promise.resolve(true);
+    } else if (keepalive) {
       lastStop.current = stopPlaybackKeepalive(session, active.plan.session_id, final).then(response => response.ok, () => false);
     } else {
       lastStop.current = stopPlayback(session, active.plan.session_id, final).then(() => true, () => false);
@@ -1712,7 +1720,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const video = videoRef.current;
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
-      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused && !remotePort.holding()).catch(reason => { serverEnded.current(reason); });
+      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused && !remotePort.holding()).catch(reason => { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id); });
       // A book of several files saves its own position: the server only knows the playing file (#285).
       const current = book.current;
       if (current && active && video && !closedSessions.current.has(active.plan.session_id) && !video.paused) void syncProgress(session, current.itemId, savedPosition(), current.length).catch(() => undefined);
@@ -1892,6 +1900,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           if (tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, now), target, metadataAt: null };
         })
         .catch(reason => {
+          // The new session starts at this target, so the seek has not failed.
+          if (renewLostSession.current(reason, active.plan.session_id)) return;
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
@@ -2522,6 +2532,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         return true;
       } catch (reason) {
         if (serverEnded.current(reason)) return false;
+        // The server lost the session: the pick is sent again once the new one is in.
+        if (renewLostSession.current(reason, active.plan.session_id)) {
+          deferAgain();
+          if (quiet) return false;
+          continue;
+        }
         // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
         // Silo may refuse it for naming a plan since replaced, by the viewer's change or by a recovery
         // asked for first (`stillReplaces` lets that one stand, so the plan is compared). A pick is
@@ -2614,7 +2630,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!stillReplaces(replacement)) return false;
       installReplacement(replacement, selected);
       return true;
-    } catch (reason) { serverEnded.current(reason); return false; }
+    } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
@@ -3008,6 +3024,30 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return true;
   };
 
+  /** The lost session gets no stop, and the one that replaces it starts as this one stands. */
+  function noteLostSession(sessionId: string) {
+    lostSessions.current.add(sessionId);
+    pausedBeforeStart.current = viewerPaused();
+  }
+
+  // The server no longer has this session: start another with the same file, tracks and pause state,
+  // where the viewer is (Android TV's missing-session renewal). Once until something plays, so
+  // sessions that are gone before they play end in an error.
+  renewLostSession.current = (reason: unknown, sessionId: string) => {
+    if (!playbackSessionLost(reason) || unmounted.current || leftForServerEnd.current) return false;
+    if (stateRef.current?.plan.session_id !== sessionId || closedSessions.current.has(sessionId)) return false;
+    // Nothing is left to play, or something else is already deciding what comes next.
+    if (failedAt.current != null || outageWait.current || restartId.current || videoRef.current?.ended || filmEndingRef.current.hasEnded()) return false;
+    if (sessionRenewed.current) return false;
+    sessionRenewed.current = true;
+    clientDiagnostic("the server no longer has this playback session; starting a new one", { at: sourcePosition() });
+    if (!session.temporary) notePlaybackEvent("the server lost the session; started a new one");
+    noteLostSession(sessionId);
+    clearError();
+    void resumeAfterOutage(sourcePosition());
+    return true;
+  };
+
   /** Starts the stream again where it stopped, once the server answers. */
   async function resumeAfterOutage(at: number) {
     if (filmEndingRef.current.hasEnded()) return;
@@ -3134,6 +3174,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
       if (serverEnded.current(reason)) return;
+      // The restart below is the new session a lost one needs, paused if the viewer paused (#514).
+      if (playbackSessionLost(reason)) noteLostSession(active.plan.session_id);
       clientDiagnostic("failure recovery replan failed; starting again", { reason: reason instanceof Error ? reason.message : String(reason) });
       const held = replacementSeeks.current.drop(replacement);
       if (held != null) clearPendingSeek();
@@ -4084,7 +4126,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; notePresented(); }}
+      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; sessionRenewed.current = false; notePresented(); }}
       onCanPlay={event => {
         setBuffering(false);
         // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
