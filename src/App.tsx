@@ -127,6 +127,12 @@ type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-
 /** The player's route. `movedFrom`: this is the move on from that one (#587); `nextFailed`: that move failed. */
 type PlayerRoute = Extract<DetailRoute, { name: "player" }>;
 
+/**
+ * The route to go back to if the move on from it fails. What belonged to its own start stays behind:
+ * another device's request has been answered, and a saved place isn't resumed again.
+ */
+const movedOn = (route: PlayerRoute): PlayerRoute => ({ ...route, movedFrom: undefined, nextFailed: undefined, remote: undefined, resumeSaved: undefined });
+
 type DetailRoute =
   | { name: "main" }
   /** `back` on a title: the page it was opened from; none when a main screen opened it. */
@@ -1598,13 +1604,13 @@ export default function App() {
           shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
           onShuffleAdvance={(autoAdvanceCount) => {
             publishWatchState(applyWatchedState(route.item, true));
-            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, { ...route, movedFrom: undefined, nextFailed: undefined });
+            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, movedOn(route));
           }}
           onPlayNext={(next, autoAdvanceCount) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
             publishOwn(applyWatchedState(route.item, true));
             const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed, movedFrom: { ...route, movedFrom: undefined, nextFailed: undefined } });
+            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed, movedFrom: movedOn(route) });
           }}
           onPlayOnDeck={(pick, position, ended, exit) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
