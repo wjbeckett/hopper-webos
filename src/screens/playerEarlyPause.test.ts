@@ -9,14 +9,15 @@ import { remotePlayerPort } from "../core/remotePlayerPort";
 import { PlayerScreen } from "./PlayerScreen";
 
 /** The start waits here until the test answers it. */
-const server = vi.hoisted(() => ({ answer: undefined as undefined | (() => void) }));
+const server = vi.hoisted(() => ({ answer: undefined as undefined | (() => void), refuse: undefined as undefined | (() => void) }));
 
 const plan = { protocol_version: 3, plan_id: "start", plan_attempt_key: "k", session_id: "S", delivery: "remux", stream: { url: "/s/start.mp4", protocol: "http" }, timeline: { source_start_seconds: 0, player_start_seconds: 0, timeline_offset_seconds: 0, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: 0, seek_window_end_seconds: null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [] };
 
 vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
-  startPlaybackV3: vi.fn(() => new Promise(resolve => {
+  startPlaybackV3: vi.fn(() => new Promise((resolve, reject) => {
+    server.refuse = () => reject(new Error("refused"));
     server.answer = () => resolve({ plan, playbackAttemptId: "a", planAttemptId: "pa", capKbps: null, quality: "auto" });
   })),
   stopPlayback: vi.fn(() => Promise.resolve())
@@ -106,6 +107,21 @@ describe("a pause pressed before Silo has answered the start (#574)", () => {
     await load();
     expect(play).not.toHaveBeenCalled();
     expect(button()).toBe("Play");
+  });
+
+  it("keeps a pause pressed while Try Again starts a failed start over", async () => {
+    await open();
+    await act(async () => server.refuse!());
+    await settle();
+    expect(button()).toBe("Play");
+    server.answer = undefined;
+    await act(async () => { Array.from(host.querySelectorAll("button")).find(candidate => candidate.textContent === "Try Again")!.click(); });
+    await vi.waitFor(() => expect(server.answer).toBeDefined());
+    expect(button()).toBe("Pause");
+    await press("MediaPlayPause", 10252);
+    expect(button()).toBe("Play");
+    await load();
+    expect(play).not.toHaveBeenCalled();
   });
 
   it("leaves a start with no press to play", async () => {

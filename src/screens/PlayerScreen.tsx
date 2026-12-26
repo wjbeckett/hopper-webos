@@ -1578,6 +1578,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     allowNativeHls(true);
     // Before the plan, the button and a phone show what a press will change (#574): playing, unless a
     // pause is remembered or a remote start was asked for paused. A party's start is the room's.
+    // A start run again (Try Again) is no longer the one that failed, which would read as paused.
+    failedAt.current = null;
     if (!partyRef.current) setPlaying(!(pausedBeforeStart.current || remotePort.parks()));
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
