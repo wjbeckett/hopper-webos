@@ -138,6 +138,27 @@ async function close() {
 afterEach(async () => { await close(); vi.unstubAllGlobals(); onBack.mockClear(); outcome.mockClear(); });
 
 describe("a remote start (#526)", () => {
+  it.each([["while its group plays", false], ["that opens paused beside the group", true]])("starts paused after a sleep timer that ran out, %s", async (_name, paused) => {
+    const sleepDeadline = Date.now() - 1_000;
+    await open({ joining: true, paused, sleepDeadline });
+    await load();
+    expect([media.plays, media.paused]).toEqual([0, true]);
+    expect(outcome.mock.calls[0][0]).toMatchObject({ kind: "started", paused: true });
+    expect(port().state()).toMatchObject({ asleep: true, paused: true, sleepDeadline });
+    // A play on purpose ends it, for this player and the ones after it.
+    await run(() => port().play());
+    expect(media.paused).toBe(false);
+    expect(port().state().asleep).toBe(false);
+    expect(port().state().sleepDeadline).toBeUndefined();
+  });
+
+  it("goes on with the sleep timer the player before it had running", async () => {
+    const sleepDeadline = Date.now() + 600_000;
+    await open({ joining: true, sleepDeadline });
+    await load();
+    expect(port().state().sleepDeadline).toBe(sleepDeadline);
+  });
+
   it("plays the named file at the named position, and reports its first frame", async () => {
     await open({});
     // The file asked for, not the server's first; no rewind.

@@ -68,7 +68,7 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
-import { joinStart, remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
+import { joinStart, noteAdvancing, remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
 import { useRemotePlayerPort } from "./playerRemotePort";
 import { groupControls, type GroupAction } from "../core/remoteGroupControl";
 import { joiningAttempt } from "../core/remoteStatus";
@@ -400,7 +400,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const sharedSleep = useContext(SleepCarryContext);
   const ownSleep = useRef<SleepCarry>({ deadline: null });
   const sleepCarry = sharedSleep ?? ownSleep.current;
-  const [sleepDeadline, setSleepDeadline] = useState<number | null>(sleepCarry.deadline);
+  const [sleepDeadline, setSleepDeadline] = useState<number | null>(() => {
+    // A group's next episode came as a new start from another device (#526): the timer goes on, and
+    // one that has run out still starts this player paused (#534).
+    if (remote?.sleepDeadline != null) sleepCarry.deadline = remote.sleepDeadline;
+    return sleepCarry.deadline;
+  });
   const changeSleepTimer = (deadline: number | null) => { sleepCarry.deadline = deadline; setSleepDeadline(deadline); };
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
@@ -1236,6 +1241,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // A countdown never gets here once the timer has run out, so this is a press.
     if (slept.current) wakeFromSleep();
     setUpNextCountdown(null);
+    // Before the close: the session named is the one being left (#526).
+    noteAdvancing();
     closePlayback(false);
     if (shuffle) onShuffleAdvance?.(nextCount);
     else onPlayNext?.(upNext, nextCount);
@@ -3852,7 +3859,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       subtitleIndex: tracks ? tracks.subtitle?.index ?? -1 : undefined,
       player: tvHlsPlayer.current ? "tv-hls" : hlsRef.current ? "hlsjs" : "direct",
       asleep: slept.current,
-      scrubbing: ui.current.scrubPreview != null || Boolean(ui.current.cleanSeek) || ui.current.autoSeekRate !== 0
+      scrubbing: ui.current.scrubPreview != null || Boolean(ui.current.cleanSeek) || ui.current.autoSeekRate !== 0,
+      ended: videoRef.current?.ended === true,
+      autoAdvances: advanceCount.current,
+      asksIfWatching: ui.current.upNextOpen && localPassOutThreshold() > 0 && advanceCount.current >= localPassOutThreshold(),
+      // Run out or not: something played on purpose since has cleared it.
+      ...(sleepCarry.deadline != null ? { sleepDeadline: sleepCarry.deadline } : {})
     };
   };
   /** The stream has a frame: what a remote start waits for (#526). */

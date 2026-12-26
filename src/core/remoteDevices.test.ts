@@ -5,7 +5,7 @@ import { ApiError } from "../api/errors";
 import { createRemoteDevices, FAILED_NOTICE, freeForRemoteStart, JOINING_STATUS, MOVING_STATUS, type RemoteDevicesHost } from "./remoteDevices";
 import { currentAppNotice } from "./appNotice";
 import { groupControls } from "./remoteGroupControl";
-import { registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
+import { noteAdvancing, registerRemotePlayerPort, type PlayerSample, type RemotePlayerPort, type RemotePlayerState, type RemoteStartRequest } from "./remotePlayerPort";
 import { currentRemoteStatus, joiningAttempt } from "./remoteStatus";
 
 const ATTEMPT = "11111111-2222-3333-4444-555555555555";
@@ -642,6 +642,110 @@ describe("the viewer's own controls in a group", () => {
     devices.suspend();
     expect(groupControls()).toBeNull();
     expect(held.press("S1", { action: "pause", here: vi.fn() })).toBe(false);
+  });
+});
+
+describe("episodes in a group", () => {
+  it("leaves a next episode autoplay reached first, without running the command over and over", async () => {
+    const player = fakePlayer({ sessionId: "S2" });
+    await begin();
+    const state = vi.spyOn(player.port, "state");
+    await deliver([mounted("yield", { operation_action: "next" })], 100);
+    expect(state.mock.calls.length).toBeLessThan(100);
+    expect(player.calls).toEqual([]);
+    expect(results()).toEqual([]);
+  });
+
+  /** This TV leads a phone in a group. */
+  const grouped = () => {
+    server.devices = [{ id: "tv", name: "Living Room", platform: "roku", group_id: "g", leader: true, session_id: "S1", content_id: "m1", file_id: "7", position: 100, paused: false }] as RemoteSnapshot["devices"];
+  };
+  const sessions = () => server.syncs.map(sync => sync.session_id);
+
+  it("says nothing of being idle while it loads its own next episode", async () => {
+    grouped();
+    const player = fakePlayer();
+    await begin();
+    const count = server.syncs.length;
+    noteAdvancing();
+    player.unregister();
+    const next = fakePlayer({ sessionId: undefined, ready: false });
+    await pass(3_000);
+    expect(server.syncs.length).toBe(count);
+    Object.assign(next.state, { sessionId: "S2", ready: true });
+    await pass(1_000);
+    expect(sessions().slice(count)[0]).toBe("S2");
+  });
+
+  it.each([["the player is left", true, 500], ["nothing shows in 20 s", false, 21_000]])("reports idle once %s", async (_, leaves, ms) => {
+    grouped();
+    const player = fakePlayer();
+    await begin();
+    const count = server.syncs.length;
+    noteAdvancing();
+    player.unregister();
+    const next = fakePlayer({ sessionId: undefined, ready: false });
+    await pass(200);
+    if (leaves) next.unregister();
+    await pass(ms);
+    expect(sessions().slice(count)[0]).toBeUndefined();
+    expect(server.syncs.length).toBeGreaterThan(count);
+  });
+
+  const yieldNext = () => mounted("yield", { operation_action: "next", operation_id: "next-op" });
+  const restoreNext = () => startCommand({ id: "c-restore", action: "restore", operation_action: "next", operation_id: "next-op", position: 0 });
+
+  it("hands the episodes played unattended and the sleep timer to the next episode it follows to", async () => {
+    const sleepDeadline = Date.now() + 600_000;
+    fakePlayer({ autoAdvances: 1, sleepDeadline });
+    await begin();
+    await deliver([yieldNext()]);
+    expect(results()).toEqual(["ended"]);
+    await deliver([restoreNext()]);
+    expect(opened[0]).toMatchObject({ autoAdvances: 2, sleepDeadline });
+  });
+
+  it("counts nothing for a title another screen moved away", async () => {
+    fakePlayer({ autoAdvances: 1 });
+    await begin();
+    await deliver([mounted("yield")]);
+    await deliver([startCommand({ action: "restore" })]);
+    expect(opened[0].autoAdvances).toBeUndefined();
+  });
+
+  it("stays on its card while it asks whether somebody still watches, and is listed as idle", async () => {
+    const player = fakePlayer({ asksIfWatching: true });
+    await begin();
+    const count = server.syncs.length;
+    await deliver([yieldNext()]);
+    expect(player.calls).toEqual([]);
+    expect(results()).toEqual(["failed"]);
+    expect(sessions().slice(count).pop()).toBeUndefined();
+    player.state.asksIfWatching = false;
+    await pass(1_000);
+    expect(sessions().pop()).toBe("S1");
+  });
+
+  it("reports the end of an episode that has finished, as paused", async () => {
+    const player = fakePlayer();
+    await begin();
+    player.state.ended = true;
+    await pass(1_000);
+    expect(server.syncs[server.syncs.length - 1]).toMatchObject({ position: 6000, paused: true });
+  });
+
+  it("says the end once, not in a burst of reports", async () => {
+    grouped();
+    const player = fakePlayer();
+    player.at = 5990;
+    await begin();
+    // The finished video says nothing more, as behind the Up Next card.
+    player.port.position = () => player.state.ended ? null : player.at;
+    Object.assign(player.state, { ended: true, paused: true });
+    await pass(1_000);
+    const count = server.syncs.length;
+    await pass(10_000);
+    expect(server.syncs.length - count).toBeLessThan(5);
   });
 });
 
