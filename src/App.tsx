@@ -812,7 +812,8 @@ export default function App() {
       };
       // The page about a server that can't be used (#598) is an entry page. Change Account over it
       // goes back to it; server setup takes Back itself.
-      if (recovery) {
+      // Signing in again for a forgotten PIN is over that page, and Back leaves it as usual.
+      if (recovery && !forgotPin) {
         if (recovery.view === "page") exitApp();
         else if (recovery.view === "accounts" && !event.repeat) { setRecovery({ ...recovery, view: "page" }); event.preventDefault(); }
         return;
@@ -991,6 +992,8 @@ export default function App() {
   }, []);
 
   const login = useCallback((next: Session) => {
+    // A sign-in that succeeded answers the page about an unusable server (#598).
+    setRecovery(null);
     const forgot = forgotPinRef.current;
     if (forgot) {
       if (!next.userId || next.userId !== forgot.userId || normalizeServerUrl(next.serverUrl) !== normalizeServerUrl(forgot.serverUrl)) {
@@ -1250,9 +1253,27 @@ export default function App() {
     setConnectionEpoch(epoch => epoch + 1);
   }
 
-  /** Leaving the page for another server or account: the screens behind it are not kept. */
+  /** Which server setup choice is being asked about; a later choice, or Back, drops the answer. */
+  const setupAsked = useRef(0);
+
+  /** Server setup chose the server the page is about: one that needs setup is set up from here. */
+  function chooseUnusableServer(url: string, back: () => void) {
+    const asked = ++setupAsked.current;
+    void checkSavedServer(effectiveServerUrl(url), null).then(result => {
+      if (asked !== setupAsked.current) return;
+      if (result !== "needs-setup") { back(); return; }
+      leaveRecovery();
+      setServerUrl(effectiveServerUrl(url));
+      setAuthRoute("first-run-setup");
+    });
+  }
+
+  /**
+   * Leaving the page for another server or account: the screens behind it are not kept, and Back
+   * must not return to the sign-in that couldn't be used.
+   */
   function leaveRecovery() {
-    accountsReturn.current = session;
+    accountsReturn.current = null;
     serverChangeFrom.current = session;
     viaAccounts.current = false;
     setRecovery(null);
@@ -1275,7 +1296,6 @@ export default function App() {
       entry.accounts.forEach(account => forgetAccountData(url, account.userId, account.session?.profileId ? [account.session.profileId] : []));
     }
     leaveRecovery();
-    accountsReturn.current = null;
     serverChangeFrom.current = null;
     addingOn.current = undefined;
     forgetOpenPages();
@@ -1543,18 +1563,25 @@ export default function App() {
   const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => { serverChangeFrom.current = null; setAuthRoute("server-setup"); });
   const askThen = (text: string, action: () => void) => () => leaveChild(`Enter the children's PIN to ${text}.`, action);
   const signedOutNotice = forgotPin ? "Sign in to the same account again to remove the children's PIN." : signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
-  if (recovery) {
+  if (recovery && !forgotPin) {
     const server = serverRegistry.all().find(entry => entry.id === recovery.serverId);
     const backToPage = () => setRecovery({ ...recovery, view: "page" });
     if (recovery.view === "servers") {
       return (
         <ServerSetupScreen
           onContinue={url => {
-            if (server && normalizeServerUrl(url) === server.url) { backToPage(); return; }
+            // Asked of the registry now: this screen may have removed the server since it opened.
+            const current = serverRegistry.all().find(entry => entry.id === recovery.serverId);
+            if (current && normalizeServerUrl(url) === current.url) { chooseUnusableServer(current.url, backToPage); return; }
+            setupAsked.current += 1;
             leaveRecovery();
             chooseServer(url);
           }}
-          onBack={() => { if (serverRegistry.all().some(entry => entry.id === recovery.serverId)) backToPage(); else forgetServer(recovery.serverId); }}
+          onBack={() => {
+            setupAsked.current += 1;
+            if (serverRegistry.all().some(entry => entry.id === recovery.serverId)) backToPage();
+            else forgetServer(recovery.serverId);
+          }}
         />
       );
     }

@@ -32,7 +32,11 @@ async function get(url: string): Promise<Response> {
   }
 }
 
-/** An old Silo server and an address that isn't Silo both answer 404: its info route tells them apart. */
+/**
+ * An old Silo server and an address that isn't Silo can both answer 404, and so does a proxy with no
+ * route for the address (Traefik's is word for word the old server's). Only the health probe, which
+ * every Silo release has kept at `/api/v1/health` (docs/update-to-1.0.md), proves an old server.
+ */
 async function notFound(serverUrl: string): Promise<ServerCheck> {
   let response: Response;
   try {
@@ -41,8 +45,23 @@ async function notFound(serverUrl: string): Promise<ServerCheck> {
     return "undecided";
   }
   if (passes(response.status)) return "undecided";
-  if (response.status === 404 && LEGACY_NOT_FOUND.test(await response.text())) return "server-update";
-  return "not-recognized";
+  if (response.status !== 404 || !LEGACY_NOT_FOUND.test(await response.text())) return "not-recognized";
+  try {
+    const health = await get(`${serverUrl}/api/v1/health`);
+    if (passes(health.status)) return "undecided";
+    const body = await health.json().catch(() => null) as { status?: unknown } | null;
+    return health.ok && body?.status === "ok" ? "server-update" : "not-recognized";
+  } catch {
+    return "undecided";
+  }
+}
+
+/** The account read, given up on in the end: a refresh or a read that hangs must not hang Try again. */
+function withinTime<T>(read: Promise<T>): Promise<T | "late"> {
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => resolve("late"), CHECK_MS);
+    read.then(resolve, reject).finally(() => window.clearTimeout(timeout));
+  });
 }
 
 async function refused(serverUrl: string, status: number, code?: string): Promise<ServerCheck> {
@@ -73,8 +92,7 @@ export async function checkSavedServer(serverUrl: string, session: Session | nul
   if (setup.needs_setup) return "needs-setup";
   if (!session) return "sign-in";
   try {
-    await requestV2<unknown>(session, "/account/me");
-    return "usable";
+    return await withinTime(requestV2<unknown>(session, "/account/me")) === "late" ? "undecided" : "usable";
   } catch (cause) {
     if (cause instanceof NetworkError) return "undecided";
     if (cause instanceof SyntaxError) return "not-recognized";

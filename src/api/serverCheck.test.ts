@@ -16,7 +16,8 @@ beforeEach(() => {
   account = async () => ({});
   answers.setup = json({ needs_setup: false });
   answers.info = json({ api_major: 2 });
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => answers[url.endsWith("/system/setup") ? "setup" : "info"]()));
+  answers.health = json({ status: "ok" });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => answers[url.endsWith("/system/setup") ? "setup" : url.endsWith("/v1/health") ? "health" : "info"]()));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -34,6 +35,11 @@ describe("a saved server that answers but can't be used (#598)", () => {
     answers.setup = page(404, "404 page not found\n");
     answers.info = page(404, "404 page not found\n");
     expect(await check()).toBe("server-update");
+    // Traefik with no route for the address answers the same words to everything.
+    answers.health = page(404, "404 page not found\n");
+    expect(await check()).toBe("not-recognized");
+    answers.health = page(502);
+    expect(await check()).toBe("undecided");
     answers.info = page(404);
     expect(await check()).toBe("not-recognized");
     answers.setup = json({ type: "https://silo/problems/client_upgrade_required" }, 410);
@@ -47,6 +53,15 @@ describe("a saved server that answers but can't be used (#598)", () => {
       answers.setup = page(status);
       expect(await check()).toBe("undecided");
     }
+  });
+
+  it("gives up on an account read that never answers", async () => {
+    vi.useFakeTimers();
+    account = () => new Promise(() => undefined);
+    const result = check();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await result).toBe("undecided");
+    vi.useRealTimers();
   });
 
   it("reads the account only after the setup status, and ends nothing itself", async () => {
