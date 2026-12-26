@@ -3,6 +3,7 @@ import {
   localLayoutEdit, readHomeSectionLayout, readsAgree, type HomeRow, type HomeRowEdit, type RowOverride
 } from "../core/homeSections";
 import { cachedHomeRails, homeRailsKey, updateHomeRails } from "../core/homeRailsCache";
+import type { ShuffleTarget } from "../components/ShuffleButton";
 import type { Session } from "../types";
 import { answeredWith } from "./errors";
 import { requestV2 } from "./silo";
@@ -115,6 +116,26 @@ export function loadHomeLayout(session: Session, libraryId?: number): Promise<Ho
     return layout && libraryId == null ? moveLocalLayout(session, layout) : layout;
   });
 }
+
+/**
+ * The collection whose titles a row shows, for its page's Shuffle (#596): a section read doesn't
+ * name it, so it comes from the profile's layout. Null for a hidden row or any other kind.
+ */
+export async function getRowShuffleScope(session: Session, sectionId: string, libraryId?: number): Promise<ShuffleTarget | null> {
+  const { items = [] } = await requestV2<{ items?: Array<{ id?: string; hidden?: boolean; section_type?: string; config?: Record<string, unknown> }> }>(
+    session, `/profile/sections/settings${pageQuery(libraryId)}`);
+  const row = items.find(entry => entry.id === sectionId && !entry.hidden);
+  if (!row || !isCollectionRow(row.section_type)) return null;
+  const id = (key: string) => { const value = row.config?.[key]; return typeof value === "string" ? value.trim() : ""; };
+  // A row that names both shows the personal one, as the server decides it.
+  const personal = id("user_collection_id");
+  if (personal) return { kind: "user_collection", id: personal };
+  const shared = id("library_collection_id");
+  return shared ? { kind: "library_collection", id: shared } : null;
+}
+
+export const isCollectionRow = (sectionType?: string) =>
+  ["collection", "user_collection", "library_collection"].includes(sectionType?.toLowerCase() ?? "");
 
 /** Saves an edit made on `layout`. Throws when nothing was saved. */
 export function saveHomeLayout(session: Session, layout: HomeLayout, edit: HomeRowEdit, libraryId?: number): Promise<SaveResult> {

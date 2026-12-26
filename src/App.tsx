@@ -1313,7 +1313,7 @@ export default function App() {
     const library = rail.libraryId != null ? libraries.find(candidate => candidate.id === rail.libraryId) : undefined;
     const mixed = library?.type.trim().toLowerCase() === "mixed";
     const mediaScope = mixed ? (section === "movies" ? "movie" : section === "series" ? "series" : null) : null;
-    setSectionBrowse({ sectionId: rail.sectionId, title: rail.title, libraryId: rail.libraryId ?? null, cardLibraryId: rail.cardLibraryId, mediaScope });
+    setSectionBrowse({ sectionId: rail.sectionId, title: rail.title, libraryId: rail.libraryId ?? null, cardLibraryId: rail.cardLibraryId, mediaScope, sectionType: rail.sectionType });
   }
 
   async function resolveNextEpisode(current: SiloItem, session = sessionRef.current): Promise<SiloItem | null> {
@@ -1746,7 +1746,7 @@ export default function App() {
 
   let body;
   if (sectionBrowse && (section === "home" || section === "movies" || section === "series" || section === "music" || section === "audiobooks")) {
-    body = <SectionBrowseScreen key={`${sectionBrowse.libraryId ?? "home"}-${sectionBrowse.sectionId}`} session={session} args={sectionBrowse} onOpen={openItem} />;
+    body = <SectionBrowseScreen key={`${sectionBrowse.libraryId ?? "home"}-${sectionBrowse.sectionId}`} session={session} args={sectionBrowse} onOpen={openItem} onShuffle={startShuffle} />;
   }
   else if (section === "home") body = <HomeScreen session={session} onOpen={openItem} onExplore={openSectionBrowse} />;
   else if (section === "forYou") body = <ForYouScreen session={session} onOpen={openItem} />;
@@ -1755,7 +1755,7 @@ export default function App() {
     body = <PersonalScreen session={session} kind={section} onOpen={openItem} />;
   }
   else if (section === "history") body = <HistoryScreen session={session} onOpen={openItem} />;
-  else if (section === "collections") body = <CollectionsScreen key={personalCollection?.id ?? "collections"} session={session} onOpen={openItem} initialCollection={personalCollection ?? undefined} onLeave={() => { leaveOpenedCollection(); }} />;
+  else if (section === "collections") body = <CollectionsScreen key={personalCollection?.id ?? "collections"} session={session} onOpen={openItem} onShuffle={startShuffle} initialCollection={personalCollection ?? undefined} onLeave={() => { leaveOpenedCollection(); }} />;
   else if (section === "profiles") {
     body = (
       <ProfileSelectionScreen

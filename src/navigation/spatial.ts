@@ -457,10 +457,11 @@ export function focusNavigationTarget(element: HTMLElement) {
   focusElement(element);
 }
 
-/** On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
+/** A row marked data-nav-entry="false" (Shuffle beside a title) is not where its screen is entered.
+ *  On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
  *  selected control, or its first: Android TV enters such a screen there, not at a card below. */
 function firstNavRowEntry(): HTMLElement | undefined {
-  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']"))
+  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']:not([data-nav-entry='false'])"))
     .find(candidate => candidate.offsetParent !== null);
   return row ? navRowEntry(row) : undefined;
 }
