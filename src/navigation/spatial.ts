@@ -898,7 +898,7 @@ export function installSpatialNavigation() {
           const horizontal = modalDirection === "left" || modalDirection === "right";
           const next = candidates.filter(candidate => horizontal
             ? Math.abs(candidate.point.y - point.y) < Math.max(active.offsetHeight, candidate.element.offsetHeight) * 0.7 && (modalDirection === "right" ? candidate.point.x > point.x : candidate.point.x < point.x)
-            : (modalDirection === "down" ? candidate.point.y > point.y : candidate.point.y < point.y))
+            : (modalDirection === "down" ? candidate.point.y > point.y + 2 : candidate.point.y < point.y - 2))
             .sort((a, b) => horizontal
               ? Math.abs(a.point.x - point.x) - Math.abs(b.point.x - point.x)
               : Math.abs(a.point.y - point.y) * 1000 + Math.abs(a.point.x - point.x) - (Math.abs(b.point.y - point.y) * 1000 + Math.abs(b.point.x - point.x)))[0]?.element;

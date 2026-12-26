@@ -13,11 +13,15 @@ const server = {
   paths: [] as string[],
   afterPut: undefined as undefined | (() => void),
   rows() {
-    const rows = this.admin.map((id, index) => {
+    const own = this.overrides.filter(entry => !entry.section_id).map(entry => ({
+      id: entry.id!, title: String(entry.user_title ?? ""), hidden: Boolean(entry.hidden), is_custom: true, customized: true,
+      position: entry.position!, section_type: entry.user_section_type, config: entry.user_config, item_limit: entry.item_limit
+    }));
+    const rows: Array<{ id: string; title: string; hidden: boolean; is_custom: boolean; position: number }> = this.admin.map((id, index) => {
       const own = this.overrides.find(entry => entry.section_id === id);
       return { id, title: id, hidden: Boolean(own?.hidden), is_custom: false, customized: Boolean(own), position: own?.position ?? index };
     });
-    return rows.sort((a, b) => a.position - b.position);
+    return [...rows, ...own].sort((a, b) => a.position - b.position);
   }
 };
 vi.mock("./silo", () => ({
@@ -26,16 +30,18 @@ vi.mock("./silo", () => ({
     if (!server.routes) throw apiError(path, 404);
     if (path.startsWith("/profile/sections/flags")) return { scoped_override_replace: server.scoped };
     if (path.startsWith("/profile/sections/settings")) return { items: server.rows() };
+    if (init?.method === "DELETE") { server.overrides = []; server.afterPut?.(); return; }
     if (init?.method !== "PUT") return { items: server.overrides.map(entry => ({ ...entry, created_at: "2026-01-01T00:00:00Z", updated_at: null })) };
     const body = JSON.parse(String(init.body));
     server.puts.push(body);
-    const listed = new Set<string>(body.listed_ids ?? server.overrides.map(entry => entry.section_id));
-    server.overrides = [...server.overrides.filter(entry => !listed.has(entry.section_id!)), ...body.overrides];
+    const listed = new Set<string>(body.listed_ids ?? server.overrides.map(entry => entry.section_id || entry.id));
+    server.overrides = [...server.overrides.filter(entry => !listed.has((entry.section_id || entry.id)!)), ...body.overrides];
     server.afterPut?.();
   }
 }));
 
-const { loadHomeLayout, saveHomeLayout } = await import("./homeLayout");
+const { loadHomeLayout, resetHomeLayout, saveHomeLayout } = await import("./homeLayout");
+const { customRow } = await import("../core/newRow");
 let count = 0;
 let session: Session;
 const localKey = () => `silo-webos-home-sections.${session.serverUrl}.p1`;
@@ -141,5 +147,63 @@ describe("the layout a TV kept before", () => {
     server.routes = false;
     expect(await loadHomeLayout(session)).toBeNull();
     expect(localStorage.getItem(localKey())).toBe(local);
+  });
+});
+
+describe("rows the profile adds and deletes (#595)", () => {
+  const hidden = { sectionType: "hidden_gems", title: "Hidden Gems", config: {} };
+
+  it("adds a row below the others as its own override, and deletes it again", async () => {
+    let layout = (await loadHomeLayout(session))!;
+    const added = customRow(hidden, layout.rows, "mine");
+    const saved = await saveHomeLayout(session, layout, { hidden: {}, added: [added] });
+    expect(server.puts[0]).toEqual({ listed_ids: ["mine"], overrides: [{
+      id: "mine", position: 3, hidden: false, is_user_added: true,
+      user_section_type: "hidden_gems", user_title: "Hidden Gems", item_limit: 20
+    }] });
+    expect(ids(saved.rows)).toEqual(["a", "b", "c", "mine"]);
+    layout = { ...layout, rows: saved.rows };
+    const deleted = await saveHomeLayout(session, layout, { hidden: {}, removed: [saved.rows[3]] });
+    expect(server.puts[1]).toEqual({ listed_ids: ["mine"], overrides: [] });
+    expect(ids(deleted.rows)).toEqual(["a", "b", "c"]);
+  });
+
+  it("leaves a deleted row's override out of a save that replaces the whole page", async () => {
+    server.scoped = false;
+    server.overrides = [{ id: "1", section_id: "a", hidden: true }, { id: "mine", position: 3, user_section_type: "random", user_title: "Mine", item_limit: 20 }];
+    const layout = (await loadHomeLayout(session))!;
+    await saveHomeLayout(session, layout, { hidden: {}, removed: [layout.rows.find(row => row.id === "mine")!] });
+    expect(server.puts[0].overrides).toEqual([{ id: "1", section_id: "a", hidden: true }]);
+  });
+
+  it("doesn't delete a row another device has since changed", async () => {
+    server.overrides = [{ id: "mine", position: 3, user_section_type: "random", user_title: "Mine", item_limit: 20 }];
+    const layout = (await loadHomeLayout(session))!;
+    server.overrides[0].user_title = "Renamed";
+    const result = await saveHomeLayout(session, layout, { hidden: {}, removed: [layout.rows.find(row => row.id === "mine")!] });
+    expect(result.outcome).toBe("changed-elsewhere");
+    expect(server.puts).toHaveLength(0);
+  });
+
+  it("writes nothing for a row already deleted elsewhere", async () => {
+    server.overrides = [{ id: "mine", position: 3, user_section_type: "random", user_title: "Mine", item_limit: 20 }];
+    const layout = (await loadHomeLayout(session))!;
+    server.overrides = [];
+    const result = await saveHomeLayout(session, layout, { hidden: {}, removed: [layout.rows[3]] });
+    expect(result.outcome).toBe("saved");
+    expect(ids(result.rows)).toEqual(["a", "b", "c"]);
+    expect(server.puts).toHaveLength(0);
+  });
+
+  it("resets one page with DELETE, and counts a reset whose answer was lost", async () => {
+    server.overrides = [{ id: "1", section_id: "a", hidden: true }];
+    server.afterPut = () => { throw new Error("network"); };
+    await resetHomeLayout(session, 7);
+    expect(server.paths).toContain("DELETE /profile/sections?scope=library&library_id=7");
+    localStorage.setItem(localKey(), JSON.stringify({ order: ["c"], hidden: [] }));
+    server.afterPut = undefined;
+    await resetHomeLayout(session);
+    expect(server.paths).toContain("DELETE /profile/sections?scope=home");
+    expect(localStorage.getItem(localKey())).toBeNull();
   });
 });
