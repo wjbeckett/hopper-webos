@@ -888,14 +888,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       pausedBeforeStart.current = parked;
       if (tvHlsPlayer.current) bufferQuality.noteStarting(!parked);
     },
-    play: () => {
-      playVideo();
-      if (hlsLoading.current) setPlaying(true);
-    },
+    play: () => playVideo(),
     pause: () => {
       const was = remoteStateRef.current().paused;
       pauseVideo();
-      if (hlsLoading.current) { pausedBeforeStart.current = true; setPlaying(false); }
       // Paused from elsewhere, so no pause screen; a hold or a start under way sends no event to say so.
       if (!was) setPausedHere(false);
     },
@@ -2592,7 +2588,16 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       .finally(() => setBusy(false));
   };
 
-  /** Pauses; during the TV player's start (awaitingStart), the start stops on its first frame (#357). */
+  /**
+   * The stream hasn't been told to play: Silo hasn't answered the start yet (#574), or the TV's
+   * player or hls.js is still loading it (#357). The video reads as paused then, whatever the viewer
+   * wants. In a party the first stream is the room's, so nothing is remembered before it is in.
+   */
+  function notPlayingYet() {
+    return awaitingStart.current || hlsLoading.current || !stateRef.current && !partyRef.current;
+  }
+
+  /** Pauses; before the start has played (notPlayingYet), it stops on its first frame (#357). */
   function pauseVideo() {
     const video = videoRef.current;
     if (!video) return;
@@ -2600,7 +2605,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (remotePort.holding()) setPlaying(false);
     remotePort.released();
     remotePort.paused();
-    if (awaitingStart.current) {
+    if (notPlayingYet()) {
       pausedBeforeStart.current = true;
       bufferQuality.noteStarting(false);
       setPlaying(false);
@@ -2609,7 +2614,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     video.pause();
   }
 
-  /** Plays; during the TV player's start, undoes a pause the viewer made while it loaded. */
+  /** Plays; before the start has played, undoes a pause the viewer made while it loaded. */
   function playVideo() {
     const video = videoRef.current;
     if (!video || filmEndingRef.current.hasEnded() || endedOnNextUp(ui.current.upNextOpen, video.ended)) return;
@@ -2617,7 +2622,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
     remotePort.released();
-    if (awaitingStart.current) {
+    if (notPlayingYet()) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
       setPlaying(true);
       return;
@@ -2625,11 +2630,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     void video.play().catch(() => undefined);
   }
 
-  /** Paused as the viewer sees it: during the TV player's start, whether they paused it. */
+  /** Paused as the viewer sees it: before the start has played, whether they paused it. */
   function viewerPaused() {
     // Held for another screen (#526) is still playing to the viewer.
     if (remotePort.holding()) return false;
-    return awaitingStart.current ? pausedBeforeStart.current : videoRef.current?.paused ?? true;
+    // A remote start asked for paused (#526) is paused before its plan is in, too.
+    if (!stateRef.current && !partyRef.current) return pausedBeforeStart.current || remotePort.parks();
+    return notPlayingYet() ? pausedBeforeStart.current : videoRef.current?.paused ?? true;
   }
 
   function togglePlayPause() {
@@ -2656,9 +2663,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   function clickPicture() {
     const video = videoRef.current;
     if (!video || outage || document.querySelector("[data-modal='true'], [role='dialog']")) return;
-    // No stream yet (Silo is planning, or hls.js is still loading): it starts by itself, and play()
-    // here would run ahead of it. The TV's own player remembers the press (awaitingStart).
-    if (!awaitingStart.current && video.readyState === 0) return;
+    // Before the start has played, the press is remembered (notPlayingYet). Otherwise an empty
+    // video has no stream to act on.
+    if (!notPlayingYet() && video.readyState === 0) return;
     if (ui.current.cleanSeek) { commitCleanSeek(); return; }
     commitScrub();
     togglePlayPause();
@@ -3850,8 +3857,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       fileId: file ? Number(file.file_id) : undefined,
       sessionId: active?.plan.session_id,
       attemptId: active?.playbackAttemptId,
-      // While hls.js loads, the empty video reads as paused: what was asked for is what counts.
-      paused: hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused(),
+      // Nothing is playing before the start's plan is in.
+      paused: !active || viewerPaused(),
       failed: failedAt.current != null,
       duration: playingFile?.duration ?? 0,
       audioIndex: tracks?.audio?.index,
