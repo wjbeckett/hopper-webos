@@ -6439,3 +6439,18 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
   animation: remote-status-turn .9s linear infinite;
 }
 @keyframes remote-status-turn { to { transform: rotate(360deg); } }
+
+/* A series' episodes in the Watch Party picker (#592): the episode in focus over the season tabs
+   and the episode row. The text lines keep their heights, so the row never moves. */
+.party-episodes-page { display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 24px; }
+.party-episodes-strip { position: absolute; top: 44px; right: var(--edge); left: var(--edge); display: flex; align-items: center; justify-content: space-between; }
+.party-episodes-strip .tv-button { margin-top: 0; }
+.party-episodes-hero { position: relative; width: 1000px; padding-left: var(--edge); }
+.party-episodes-hero h1 { margin: 0 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-48); line-height: 1.15; font-weight: calc(700 + var(--font-weight-boost)); }
+.party-episodes-hero .party-facts,
+.party-episodes-seen { height: 1.6em; overflow: hidden; white-space: pre; text-overflow: ellipsis; font-size: var(--text-20); line-height: 1.6; }
+.party-episodes-hero .party-overview { height: 4.5em; margin: 6px 0 0; -webkit-line-clamp: 3; line-height: 1.5; }
+.party-episodes-page .season-tabs,
+.party-episodes-page .episode-rail { position: relative; flex: 0 0 auto; margin: 0; padding-left: var(--edge); padding-right: var(--edge); }
+.party-episodes-page .episode-rail { min-height: 290px; }
+.party-episodes-status { position: absolute; left: var(--edge); bottom: 110px; font-size: var(--text-20); }
