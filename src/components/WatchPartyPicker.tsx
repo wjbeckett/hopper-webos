@@ -18,6 +18,18 @@ const MIN_QUERY = 2;
 const SEARCH_DELAY_MS = 300;
 
 /**
+ * What choosing a title does: a host-pick host stages it in the lobby, or switches everyone to it
+ * while the party plays; everyone else suggests it.
+ */
+export type PartyPickMode = "stage" | "replace" | "suggest";
+
+const CONFIRM: Record<PartyPickMode, { eyebrow: string; action: string }> = {
+  stage: { eyebrow: "Watch together", action: "Choose for the party" },
+  replace: { eyebrow: "Watch together", action: "Play for everyone" },
+  suggest: { eyebrow: "Suggest to the party", action: "Add suggestion" }
+};
+
+/**
  * The host's Choose a title (#329), as Android TV's TvWatchPartyPicker (which follows tvOS): a
  * full page of shelves (Continue Together, the profile's Continue Watching, On Your Watchlists,
  * or search results) under a strip with the page name, the search field and Close. A movie or
@@ -25,15 +37,16 @@ const SEARCH_DELAY_MS = 300;
  * offers the episode the room is up to, else the one its Play would start. Back leaves the
  * confirmation, then the picker.
  */
-export function WatchPartyPicker({ session, caps, members, suggest, onClose, onChosen }: {
+export function WatchPartyPicker({ session, caps, members, mode, onClose, onChosen, onReplace }: {
   session: Session;
   caps: WatchPartyCapabilities | undefined;
   members: RoomMember[];
-  /** Everyone but a host-pick host suggests the title rather than staging it. */
-  suggest: boolean;
+  mode: PartyPickMode;
   onClose: () => void;
   /** The pick is staged or suggested; the lobby shows it. */
   onChosen: () => void;
+  /** Replace mode: the picker closes and the lobby sends the pick, as on Android TV. */
+  onReplace?: (item: SiloItem) => void;
 }) {
   const roomId = useRef(currentRoomId());
   const [rows, setRows] = useState<RoomPicker | null>(null);
@@ -167,7 +180,7 @@ export function WatchPartyPicker({ session, caps, members, suggest, onClose, onC
   return (
     <main className="watch-party-screen party-picker" aria-hidden={choice ? true : undefined}>
       <header className="party-picker-strip">
-        <span className="party-picker-name">{suggest ? "Suggest a title" : "Choose a title"}</span>
+        <span className="party-picker-name">{mode === "suggest" ? "Suggest a title" : "Choose a title"}</span>
         <span className="party-header-spacer" />
         <input
           ref={searchRef}
@@ -201,21 +214,23 @@ export function WatchPartyPicker({ session, caps, members, suggest, onClose, onC
             session={session} onOpen={item => void open(item)} offersPlay={false} slide />
         ))}
       </div>
-      {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} suggest={suggest} onClose={closeChoice} onChosen={onChosen} /> : null}
+      {choice ? <PickerConfirmation session={session} item={choice} caps={caps} members={members} mode={mode} onClose={closeChoice} onChosen={onChosen} onReplace={onReplace} /> : null}
     </main>
   );
 }
 
 /** The confirmation page: the title's artwork and facts, who in the room has seen it, and one action. */
-function PickerConfirmation({ session, item, caps, members, suggest, onClose, onChosen }: {
+function PickerConfirmation({ session, item, caps, members, mode, onClose, onChosen, onReplace }: {
   session: Session;
   item: SiloItem;
   caps: WatchPartyCapabilities | undefined;
   members: RoomMember[];
-  suggest: boolean;
+  mode: PartyPickMode;
   onClose: () => void;
   onChosen: () => void;
+  onReplace?: (item: SiloItem) => void;
 }) {
+  const suggest = mode === "suggest";
   const [detail, setDetail] = useState<SiloItem>(item);
   const [series, setSeries] = useState<SiloItem | null>(null);
   const spoilers = useEpisodeSpoilerPreferences(session);
@@ -259,6 +274,7 @@ function PickerConfirmation({ session, item, caps, members, suggest, onClose, on
 
   const choose = async () => {
     if (busy) return;
+    if (mode === "replace") { onReplace?.(detail); return; }
     setBusy(true);
     setError("");
     try {
@@ -302,7 +318,7 @@ function PickerConfirmation({ session, item, caps, members, suggest, onClose, on
         <div className="party-confirm-head">
           {poster ? <img className="party-confirm-poster" src={poster} alt="" /> : null}
           <div>
-            <div className="party-eyebrow">{suggest ? "Suggest to the party" : "Watch together"}</div>
+            <div className="party-eyebrow">{CONFIRM[mode].eyebrow}</div>
             <h1>{title}</h1>
             {facts ? <div className="party-facts">{facts}</div> : null}
           </div>
@@ -311,7 +327,7 @@ function PickerConfirmation({ session, item, caps, members, suggest, onClose, on
         {error ? <div className="party-banner warning" role="alert">{error}</div> : null}
         <div className="party-confirm-buttons">
           <button ref={chooseRef} type="button" data-tv-focusable="true" className="tv-button party-primary" aria-disabled={busy} onClick={() => void choose()}>
-            {suggest ? "Add suggestion" : "Choose for the party"}
+            {CONFIRM[mode].action}
           </button>
           <button type="button" data-tv-focusable="true" className="tv-button secondary" onClick={onClose}>Back</button>
         </div>
