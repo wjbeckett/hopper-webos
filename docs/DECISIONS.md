@@ -46,6 +46,8 @@ Deliberate differences from the official TV apps (Android TV unless an entry say
   - Over hls.js a follower is held 0.1 s longer, because hls.js gains that over a hold.
   - The buffering controller counts no network stall for 8 s after a hold or seek that keeps the group in step.
   - No correction is made while the viewer is scanning the timeline.
+  - A join is measured, and corrected if need be, before the TV says it has started: a seek on a TV can land seconds early, and the server makes a TV within 2 s of the others the leader, which nothing then corrects.
+  - A join of a paused group plays muted up to the leader's frame and stops there, because a stopped picture on a TV can report a position it isn't at.
 - Version Auto opens the best file at or below the profile's Resolution setting, as on Android TV, but never above the TV's own limit (2160p on webOS), which Android doesn't apply. With Resolution on Auto or Original the TV's limit is the only cap (#199).
 - Search lists the profile's recent searches before anything is typed, each with a Remove, and Clear All below. They stay on this TV and are cleared at sign-out. No search history was found in Silo's API or either official TV client (#456).
 - A person's page can sort the filmography, newest first (the default) or by title, beside the All, Movies and Series choice Android TV and tvOS have; neither of them sorts it. The web client lists it newest first too. The controls are left out when there is only one row of titles (#457).
