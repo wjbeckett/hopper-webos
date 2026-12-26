@@ -42,6 +42,7 @@ vi.mock("./silo", () => ({
 
 const { loadHomeLayout, resetHomeLayout, saveHomeLayout } = await import("./homeLayout");
 const { customRow } = await import("../core/newRow");
+const { cachedHomeRails, storeHomeRails } = await import("../core/homeRailsCache");
 let count = 0;
 let session: Session;
 const localKey = () => `silo-webos-home-sections.${session.serverUrl}.p1`;
@@ -183,6 +184,18 @@ describe("rows the profile adds and deletes (#595)", () => {
     const result = await saveHomeLayout(session, layout, { hidden: {}, removed: [layout.rows.find(row => row.id === "mine")!] });
     expect(result.outcome).toBe("changed-elsewhere");
     expect(server.puts).toHaveLength(0);
+  });
+
+  it("keeps a row on Home whose delete was turned down", async () => {
+    server.overrides = [{ id: "mine", position: 3, user_section_type: "random", user_title: "Mine", item_limit: 20 }];
+    const layout = (await loadHomeLayout(session))!;
+    storeHomeRails(session, layout.rows.map(row => ({ id: row.id, title: row.title, items: [] })));
+    server.overrides[0].user_title = "Renamed";
+    await saveHomeLayout(session, layout, { hidden: {}, removed: [layout.rows[3]] });
+    expect(ids(cachedHomeRails(session)!)).toContain("mine");
+    server.overrides = [];
+    await saveHomeLayout(session, layout, { hidden: {}, removed: [layout.rows[3]] });
+    expect(ids(cachedHomeRails(session)!)).toEqual(["a", "b", "c"]);
   });
 
   it("writes nothing for a row already deleted elsewhere", async () => {

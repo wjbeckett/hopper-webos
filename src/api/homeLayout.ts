@@ -131,7 +131,8 @@ export function saveHomeLayout(session: Session, layout: HomeLayout, edit: HomeR
   return inTurn(session, async () => {
     const result = await save(session, layout, edit, libraryId);
     // A library's page is read again each time it opens.
-    if (libraryId == null) confirmed(session, result.rows, edit.removed);
+    // A delete that was turned down keeps its row; one already made elsewhere drops it too.
+    if (libraryId == null) confirmed(session, result.rows, edit.removed?.filter(row => !result.rows.some(kept => kept.id === row.id)));
     return result;
   });
 }

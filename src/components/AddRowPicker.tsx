@@ -120,7 +120,7 @@ export function AddRowPicker({ session, pageName, rows, libraries, notice, onAdd
         ))}
       </div>
       {notice ? <p className="add-row-notice" role="status">{notice}</p> : null}
-      <div className="add-row-list">
+      <div className="add-row-list" data-nav-list="true">
         {status ? (
           <div className="add-row-status">
             <span>{status}</span>

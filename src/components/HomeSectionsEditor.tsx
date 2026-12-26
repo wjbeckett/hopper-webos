@@ -42,6 +42,8 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
   const [notice, setNotice] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [resetting, setResetting] = useState(false);
+  /** For a press that comes before the reset is drawn. */
+  const resettingNow = useRef(false);
   const [libraries, setLibraries] = useState<SiloLibrary[]>([]);
   const [page, setPage] = useState<{ libraryId?: number }>({});
   // The rows as the server last had them, and what has been changed since: presses made while a
@@ -117,7 +119,8 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
   }
 
   function commit(edit: HomeRowEdit) {
-    if (!layout) return;
+    // An edit made now would be built on rows the reset is about to replace.
+    if (!layout || resettingNow.current) return;
     leaving.current = null;
     setWaiting(false);
     setNotice("");
@@ -129,7 +132,7 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
 
   function add(added: NewRow) {
     const current = shown.current;
-    if (resetting || onPage(added, current)) return;
+    if (resettingNow.current || onPage(added, current)) return;
     const hidden = hiddenTwin(added, current);
     if (hidden) commit({ hidden: { [hidden.id]: false } });
     else commit({ hidden: {}, added: [customRow(added, current, newRowId())] });
@@ -138,15 +141,18 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
   function reset() {
     // Changes still waiting would be saved over the reset.
     pending.current = NO_EDIT;
+    resettingNow.current = true;
     setResetting(true);
     setNotice("");
     const libraryId = page.libraryId;
     resetHomeLayout(session, libraryId).then(() => {
       if (!alive.current) return;
+      resettingNow.current = false;
       setResetting(false);
       setPage({ libraryId });
     }).catch(() => {
       if (!alive.current) return;
+      resettingNow.current = false;
       setResetting(false);
       setNotice(SAVE_FAILED);
     });
@@ -168,9 +174,10 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
         list: [{ name: "Home" }, ...libraries],
         selected: page.libraryId,
         // Choosing the open page again reads it again after a failure.
-        onSelect: id => { if (id !== page.libraryId || failed) leave(() => setPage({ libraryId: id })); }
+        onSelect: id => { if (!resettingNow.current && (id !== page.libraryId || failed)) leave(() => setPage({ libraryId: id })); }
       } : undefined}
       heading={library?.name}
+      busy={resetting}
       rows={layout ? rows.map(row => ({ id: row.id, title: row.title, visible: !row.hidden, detail: detail(row), custom: row.custom })) : null}
       actions={{
         ready: Boolean(layout) && !failed && !resetting && !waiting,
@@ -225,12 +232,14 @@ function LocalEditor({ session, onClose }: EditorProps) {
 }
 
 /** `rows` is null until they are read. `message` stands in for the rows when there are none. */
-function EditorView({ pages, heading, rows, actions, message, footer, note, onMove, onToggle, onClose }: {
+function EditorView({ pages, heading, rows, actions, busy, message, footer, note, onMove, onToggle, onClose }: {
   pages?: Pages;
   /** The library whose Recommended page this is; none for Home. */
   heading?: string;
   rows: EditorRow[] | null;
   actions?: ProfileActions;
+  /** A reset is on its way: no edits and no other page until it is answered. */
+  busy?: boolean;
   message?: string;
   footer?: string;
   note?: string;
@@ -324,7 +333,7 @@ function EditorView({ pages, heading, rows, actions, message, footer, note, onMo
       {pages ? (
         <div className="home-sections-pages">
           {pages.list.map(entry => (
-            <button key={entry.id ?? "home"} data-tv-focusable="true" data-page-selected={entry.id === pages.selected} aria-pressed={entry.id === pages.selected}
+            <button key={entry.id ?? "home"} data-tv-focusable="true" data-page-selected={entry.id === pages.selected} aria-pressed={entry.id === pages.selected} disabled={busy}
               className="home-sections-button home-sections-page" onClick={() => pages.onSelect(entry.id)}>
               <span>{entry.name}</span>{entry.id === pages.selected ? <b aria-hidden="true">✓</b> : null}
             </button>
@@ -340,7 +349,7 @@ function EditorView({ pages, heading, rows, actions, message, footer, note, onMo
             <small>{editing ? "Move rows into your preferred order." : heading ? "Choose which rows appear in Recommended." : "Choose which rows appear on Home."}</small>
           </span>
           {actions ? <button data-tv-focusable="true" data-add-row className="home-sections-button" disabled={!actions.ready} onClick={() => setOverlay({ kind: "add" })}>Add Row</button> : null}
-          <button data-tv-focusable="true" className="home-sections-button" disabled={arranged.length < 2} onClick={() => setEditing(value => !value)}>{editing ? "Done Editing" : "Edit"}</button>
+          <button data-tv-focusable="true" className="home-sections-button" disabled={busy || arranged.length < 2} onClick={() => setEditing(value => !value)}>{editing ? "Done Editing" : "Edit"}</button>
           <button data-tv-focusable="true" data-home-done className="home-sections-button" onClick={onClose}>Done</button>
         </div>
         {arranged.length === 0 ? <p className="home-sections-message">{message ?? "Loading Home sections..."}</p> : null}
@@ -358,12 +367,12 @@ function EditorView({ pages, heading, rows, actions, message, footer, note, onMo
                     </span>
                     {editing ? (
                       <>
-                        <button data-tv-focusable="true" data-move="up" aria-label={`Move ${title} earlier`} className="home-sections-button compact" disabled={index === 0} onClick={() => move(id, -1)}><SettingsGlyph name="up" className="home-sections-icon" /></button>
-                        <button data-tv-focusable="true" data-move="down" aria-label={`Move ${title} later`} className="home-sections-button compact" disabled={index === arranged.length - 1} onClick={() => move(id, 1)}><SettingsGlyph name="down" className="home-sections-icon" /></button>
+                        <button data-tv-focusable="true" data-move="up" aria-label={`Move ${title} earlier`} className="home-sections-button compact" disabled={busy || index === 0} onClick={() => move(id, -1)}><SettingsGlyph name="up" className="home-sections-icon" /></button>
+                        <button data-tv-focusable="true" data-move="down" aria-label={`Move ${title} later`} className="home-sections-button compact" disabled={busy || index === arranged.length - 1} onClick={() => move(id, 1)}><SettingsGlyph name="down" className="home-sections-icon" /></button>
                       </>
                     ) : null}
-                    <button data-tv-focusable="true" aria-label={`${visible ? "Hide" : "Show"} ${title}`} className="home-sections-button compact" onClick={() => onToggle(id)}><SettingsGlyph name={visible ? "eye" : "eyeoff"} className="home-sections-icon" /></button>
-                    <button data-tv-focusable="true" data-row-more aria-label={`${title}, More options`} className="home-sections-button compact" onClick={() => setOverlay({ kind: "options", id })}><MoreIcon /></button>
+                    <button data-tv-focusable="true" aria-label={`${visible ? "Hide" : "Show"} ${title}`} className="home-sections-button compact" disabled={busy} onClick={() => onToggle(id)}><SettingsGlyph name={visible ? "eye" : "eyeoff"} className="home-sections-icon" /></button>
+                    <button data-tv-focusable="true" data-row-more aria-label={`${title}, More options`} className="home-sections-button compact" disabled={busy} onClick={() => setOverlay({ kind: "options", id })}><MoreIcon /></button>
                   </div>
                 );
               })}
@@ -383,6 +392,10 @@ function EditorView({ pages, heading, rows, actions, message, footer, note, onMo
           <button data-tv-focusable="true" autoFocus={arranged[0] === overlayRow} className="home-sections-button" disabled={arranged[arranged.length - 1] === overlayRow} onClick={() => moveToEnd(overlayRow.id, false)}>Move to Bottom</button>
           {actions && overlayRow.custom ? (
             <button data-tv-focusable="true" autoFocus={arranged.length === 1} className="home-sections-button" disabled={!actions.ready} onClick={() => setOverlay({ kind: "delete", id: overlayRow.id })}>Delete Row</button>
+          ) : null}
+          {/* A lone row with nothing to delete has no move to make: the remote still needs somewhere to be. */}
+          {arranged.length === 1 && !(overlayRow.custom && actions?.ready) ? (
+            <button data-tv-focusable="true" autoFocus className="home-sections-button" onClick={dismiss}>Close</button>
           ) : null}
         </div>
       </div>
