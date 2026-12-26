@@ -18,6 +18,9 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
     held: false,
     short: over.short ?? 0,
     seekMs: 300,
+    /** How long the next start from a paused picture takes. */
+    startMs: 100,
+    muted: false,
     seeking: false,
     /** The last step a stopped clock shows. */
     stale: null as number | null,
@@ -37,7 +40,14 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
       tv.stale = tv.clock();
       tv.base = tv.at();
     },
-    go() { tv.since = Date.now() + 100; tv.claimed = tv.stale = null; },
+    go() { tv.since = Date.now() + tv.startMs; tv.startMs = 100; tv.claimed = tv.stale = null; },
+    /** Opens paused at `target`, on a keyframe `short` before it, as a direct-played file does. */
+    open(target: number, short: number) {
+      tv.paused = true;
+      tv.claimed = target;
+      tv.base = target - short;
+      tv.stale = null;
+    },
     port: null as unknown as RemotePlayerPort
   };
   tv.port = {
@@ -76,6 +86,7 @@ function fakeTv(over: { position?: number; paused?: boolean; short?: number } = 
       });
     },
     correcting() { tv.calls.push("quiet"); },
+    mute(on: boolean) { tv.muted = on; tv.calls.push(on ? "mute" : "unmute"); },
     stop: () => Promise.resolve(true)
   };
   return tv;
@@ -312,40 +323,105 @@ describe("out of a group", () => {
 });
 
 describe("joining", () => {
+  const add = (position = 100) => command("start", { operation_action: "add", position, session_id: undefined });
+
+  function start(tv: ReturnType<typeof fakeTv>, server: ReturnType<typeof world>, deadline = 85_000) {
+    const { keeper, logs } = setup(tv, server);
+    const cue = keeper.opening(add(server.at()), () => Date.now());
+    const result: { joined?: boolean; gap?: number } = {};
+    let gone = false;
+    const run = () => void keeper.join(cue.leader, () => gone, Date.now() + deadline).then(joined => {
+      result.joined = joined;
+      result.gap = gapOf(tv, server);
+      keeper.joinEnded();
+    });
+    return { keeper, logs, cue, result, run, takeBack: () => { gone = true; } };
+  }
+
   it("opens ahead and lets go when the leader arrives", async () => {
     const server = world({ grouped: false });
     const tv = fakeTv({ paused: true });
-    const { keeper, logs } = setup(tv, server);
-    const add = command("start", { operation_action: "add", position: 100, session_id: undefined });
-    const cue = keeper.opening(add, () => Date.now());
+    const { cue, result, run, logs } = start(tv, server);
     // Four seconds to start and one and a half to spare.
     expect(cue.open).toEqual({ position: 105.5, paused: true });
     tv.base = 105.5;
     await pass(2_000);
-    let joined: boolean | undefined;
-    void keeper.join(cue.leader, () => false).then(result => { joined = result; });
+    run();
     await pass(1_000);
     expect(tv.paused).toBe(true);
     await pass(5_000);
-    keeper.joinEnded();
-    expect(joined).toBe(true);
+    expect(result.joined).toBe(true);
     expect(tv.paused).toBe(false);
-    expect(Math.abs(gapOf(tv, server))).toBeLessThan(0.15);
+    expect(Math.abs(result.gap!)).toBeLessThan(0.15);
+    expect(seeks(tv)).toEqual([]);
     expect(logs.some(line => line.includes("event=joined"))).toBe(true);
   });
 
-  it("gives up when the start is taken back", async () => {
+  it("corrects a start that landed short before it says it is beside the group", async () => {
+    // As on the C1: 1264 ms short, and half a second to start moving.
     const server = world({ grouped: false });
-    const tv = fakeTv({ position: 110, paused: true });
-    const { keeper } = setup(tv, server);
-    const cue = keeper.opening(command("start", { operation_action: "add", position: 100 }), () => Date.now());
-    let gone = false;
-    let joined: boolean | undefined;
-    void keeper.join(cue.leader, () => gone).then(result => { joined = result; });
-    await pass(1_000);
-    gone = true;
-    await pass(1_000);
-    expect(joined).toBe(false);
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run, logs } = start(tv, server);
+    tv.open(cue.open!.position, 1.264);
+    tv.short = 1.264;
+    tv.startMs = 514;
+    tv.seekMs = 1_100;
+    await pass(2_000);
+    run();
+    await pass(6_000);
+    // Moving, and 1.7 s behind: not joined yet.
+    expect(result.joined).toBeUndefined();
+    await pass(20_000);
+    expect(result.joined).toBe(true);
+    expect(result.gap).toBeGreaterThan(-0.25);
+    expect(result.gap).toBeLessThan(0.15);
+    expect(logs.some(line => line.includes("event=landed_short short_ms=1264"))).toBe(true);
+    expect(logs.some(line => line.includes("event=join_correcting"))).toBe(true);
+    expect(tv.held).toBe(false);
+  });
+
+  it("takes what it has when the deadline leaves no time to correct", async () => {
+    const server = world({ grouped: false });
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run } = start(tv, server, 12_000);
+    tv.open(cue.open!.position, 1.264);
+    await pass(2_000);
+    run();
+    await pass(12_000);
+    expect(result.joined).toBe(true);
+    expect(seeks(tv)).toEqual([]);
+  });
+
+  it("plays a paused join muted up to the leader's frame, and reports only that", async () => {
+    // As on the C1: the paused picture was 940 ms short of what it reported.
+    const server = world({ grouped: false, paused: true });
+    const tv = fakeTv({ paused: true });
+    const { keeper, cue, result, run } = start(tv, server);
+    expect(cue.open).toEqual({ position: 99.5, paused: true });
+    tv.open(99.5, 0.94);
+    expect(tv.clock()).toBe(99.5);
+    run();
+    await pass(5_000);
+    expect(result.joined).toBe(true);
     expect(tv.paused).toBe(true);
+    expect(tv.muted).toBe(false);
+    expect(tv.calls.indexOf("mute")).toBeLessThan(tv.calls.indexOf("play"));
+    // Where it says it is, is where the picture is, and that is beside the leader.
+    expect(Math.abs(tv.at() - 100)).toBeLessThan(0.25);
+    expect(Math.abs(keeper.report()!.position - tv.at())).toBeLessThan(0.21);
+  });
+
+  it("gives up when the start is taken back, with the sound put back", async () => {
+    const server = world({ grouped: false, paused: true });
+    const tv = fakeTv({ paused: true });
+    const { cue, result, run, takeBack } = start(tv, server);
+    tv.open(cue.open!.position, 5);
+    run();
+    await pass(1_000);
+    takeBack();
+    await pass(1_000);
+    expect(result.joined).toBe(false);
+    expect(tv.paused).toBe(true);
+    expect(tv.muted).toBe(false);
   });
 });

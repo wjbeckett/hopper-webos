@@ -88,6 +88,7 @@ function fakePlayer(over: Partial<RemotePlayerState> = {}) {
       hold: () => true,
       release: () => true,
       correcting: () => undefined,
+      mute: () => undefined,
       seek: (seconds: number, byViewer?: boolean) => { player.calls.push(`${byViewer ? "own " : ""}seek ${seconds}`); player.at = seconds; return Promise.resolve({ kind: "landed" as const, position: seconds }); },
       stop: () => { player.calls.push("stop"); player.unregister(); return Promise.resolve(player.stops); }
     }
@@ -288,6 +289,16 @@ describe("a start", () => {
     expect(opened).toEqual([]);
   });
 
+  /** Once told to play, the fake player plays on beside a phone that was at 600 s when `began`. */
+  function playsOn(player: ReturnType<typeof fakePlayer>, began: number) {
+    const position = () => player.state.paused ? player.at : 600 + (Date.now() - began) / 1000;
+    player.port.position = position;
+    player.port.watch = listener => {
+      const timer = setInterval(() => listener({ position: position(), atMs: Date.now(), paused: player.state.paused }), 50);
+      return () => clearInterval(timer);
+    };
+  }
+
   it("comes in beside a group for an add, and only then answers started", async () => {
     const phone = { id: "phone", name: "Phone", platform: "android", leader: false, session_id: "S9", content_id: "m1", file_id: "7", position: 600, paused: false };
     const began = Date.now();
@@ -302,13 +313,13 @@ describe("a start", () => {
     expect(currentRemoteStatus()).toBe(JOINING_STATUS);
     const player = fakePlayer({ paused: true });
     player.at = opened[0].position;
+    playsOn(player, began);
     opened[0].outcome({ kind: "started", sessionId: "S1", attemptId: ATTEMPT, position: player.at, paused: true });
     await pass(2_000);
     expect(results()).toEqual([]);
     expect(player.calls).not.toContain("play");
     await pass(15_000);
     expect(player.calls).toContain("play");
-    player.at += 1;
     await pass(5_000);
     expect(results()).toEqual(["started"]);
     expect(currentRemoteStatus()).toBeNull();
@@ -324,6 +335,7 @@ describe("a start", () => {
     await deliver([startCommand({ operation_action: operation })]);
     const player = fakePlayer({ paused: true });
     player.at = opened[0].position;
+    playsOn(player, began);
     opened[0].outcome({ kind: "started", sessionId: "S1", attemptId: ATTEMPT, position: player.at, paused: true });
     await pass(1_000);
     return player;
@@ -344,11 +356,9 @@ describe("a start", () => {
   });
 
   it("is joining until the server has taken `started`", async () => {
-    const player = await joiningBesideAPhone("add");
+    await joiningBesideAPhone("add");
     expect(joiningAttempt()).toBe(ATTEMPT);
-    await pass(15_000);
-    player.at += 1;
-    await pass(5_000);
+    await pass(20_000);
     expect(results()).toEqual(["started"]);
     expect(joiningAttempt()).toBeNull();
   });

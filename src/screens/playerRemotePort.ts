@@ -73,6 +73,8 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
   let closed = false;
   let holdTimer: number | undefined;
   const quiet = new QuietMedia();
+  /** How the sound was before the port muted it, while it has. */
+  let mutedBefore: boolean | undefined;
   const watchers = new Set<(sample: PlayerSample) => void>();
   let watchTimer: number | undefined;
   let lastRead: number | undefined;
@@ -180,6 +182,17 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
     },
     release,
     correcting() { if (acts()) host().quiet(); },
+    mute(on) {
+      const video = host().video();
+      if (!video) return;
+      if (on) {
+        mutedBefore ??= video.muted;
+        video.muted = true;
+      } else if (mutedBefore !== undefined) {
+        video.muted = mutedBefore;
+        mutedBefore = undefined;
+      }
+    },
     seek(seconds, byViewer, correction) {
       const video = host().video();
       if (!video || !acts() || !Number.isFinite(seconds)) return Promise.resolve({ kind: "failed" });

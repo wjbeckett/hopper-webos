@@ -2,7 +2,10 @@
  * Keeping a Silo Control group in step (#526). As the group's leader this TV says where it is as
  * soon as the others would have it wrong. As a follower it moves back beside its leader by standing
  * still or by seeking past it, never by changing speed, and a screen that joins stands a little
- * ahead until the leader arrives. Ported from Android's `RemoteDevices.kt` (`keepUp`, `realign`,
+ * ahead until the leader arrives. A join isn't over until this TV has measured itself beside the
+ * leader, because a seek here can land seconds early and a stopped picture reports the target it was
+ * sent to, not the frame it shows (the join of a playing group is corrected, and a paused one plays
+ * muted up to the leader's frame). Ported from Android's `RemoteDevices.kt` (`keepUp`, `realign`,
  * `correct`, `park`, `join`, `owesReport`, `logSync`) and `LeaderCue.kt`; the rules are in
  * `core/remoteSync.ts`, and `core/remoteDevices.ts` runs one of these.
  *
@@ -12,7 +15,7 @@
 import type { RemoteCommand, RemoteDevice, RemoteSnapshot } from "../api/remotePlayback";
 import { remotePlayerPort, type RemotePlayerPort, type SeekResult } from "./remotePlayerPort";
 import {
-  DriftCorrection, Joining, LATE_SECONDS, LeaderLine, MEET_SECONDS, PositionTracker, projectedPosition, Reports,
+  AHEAD_SECONDS, BEHIND_SECONDS, DriftCorrection, HOLD_LIMIT_SECONDS, Joining, LATE_SECONDS, LeaderLine, MEET_SECONDS, PositionTracker, projectedPosition, Reports,
   SEEK_MARGIN_SECONDS, SHORT_SECONDS, Shortfalls, SteadyGap, SyncTimings, type CorrectionStep, type Report
 } from "./remoteSync";
 import type { Roster } from "./remoteRoster";
@@ -23,6 +26,16 @@ const ALONE_LOOK_MS = 250;
 /** Spare time on top of the expected start of a screen that joins. */
 const START_MARGIN_SECONDS = 1.5;
 const START_SEEK_MARGIN_SECONDS = 1;
+/** Corrections a join makes after its first try. */
+const JOIN_CORRECTIONS = 3;
+/** None is begun with less than this left of the start's deadline. */
+const JOIN_CORRECTION_MS = 10_000;
+/** How long a join measures for before it takes the position as it is. */
+const MEASURE_MS = 5_000;
+/** A paused join opens this far before the leader, to play up to its frame. */
+const RUN_UP_SECONDS = 0.5;
+/** The most a paused join plays: seeks have landed up to 9 s early (#526 measurements). */
+const RUN_UP_LIMIT_MS = 12_000;
 /** Beyond this a seek gets the screen playing sooner than waiting does. */
 const MAX_WAIT_SECONDS = 8;
 const MAX_SEEKS = 2;
@@ -457,7 +470,8 @@ export function createKeeper(deps: KeeperDeps) {
 
   /** Ends a hold that waits for a leader this TV no longer follows, or a group that paused. */
   function settle() {
-    if (!waiting) return;
+    // A screen coming in isn't in the group yet; the join holds and lets go by itself.
+    if (!waiting || joining) return;
     const port = remotePlayerPort();
     const me = self();
     if (!port || !grouped(port) || port.state().paused || port.state().contentId !== title || me?.leader) stopCorrecting();
@@ -620,11 +634,77 @@ export function createKeeper(deps: KeeperDeps) {
       return position === null ? null : { position, paused: command.paused, steady: !group.found };
     };
     const lead = leader();
-    return { leader, open: lead ? { position: lead.position + (lead.paused ? 0 : timings.start + START_MARGIN_SECONDS), paused: true } : null };
+    const ahead = lead?.paused ? -RUN_UP_SECONDS : timings.start + START_MARGIN_SECONDS;
+    return { leader, open: lead ? { position: Math.max(0, lead.position + ahead), paused: true } : null };
   }
 
-  /** Comes in beside the leader, and returns once the picture moves. False when it was called off. */
-  async function join(leader: () => LeaderSample | null, gone: () => boolean): Promise<boolean> {
+  /** How far behind its leader a playing TV is, or null when that can't be said. */
+  async function measure(mine: Job, leader: () => LeaderSample | null): Promise<number | null> {
+    const readings = new SteadyGap();
+    const began = deps.now();
+    while (!abandoned(mine) && deps.now() - began < MEASURE_MS) {
+      const lead = leader();
+      if (!lead || lead.paused || mine.port.state().paused) return null;
+      const at = here(mine.port);
+      if (at === null || !lead.steady) readings.clear();
+      else {
+        const behind = readings.add(lead.position - at, deps.now());
+        if (behind !== null) return behind;
+      }
+      await sleep(KEEP_LOOK_MS);
+    }
+    return null;
+  }
+
+  /**
+   * A stopped picture reports where it was sent, not the frame it landed on. So a paused join plays,
+   * muted, from there to the leader's frame and stops: then the clock and the picture agree.
+   */
+  async function runUp(mine: Job, leader: () => LeaderSample | null) {
+    const port = mine.port;
+    let lead = leader();
+    const claimed = port.position();
+    if (!lead?.paused || claimed === null || port.state().asleep) return;
+    const from = Math.max(0, lead.position - RUN_UP_SECONDS);
+    // Sent elsewhere since it opened: the group paused, or moved, while this TV got ready.
+    if (Math.abs(claimed - from) > RUN_UP_SECONDS + MEET_SECONDS && await seekTo(mine, from) === null) return;
+    const shown = port.position();
+    if (shown === null) return;
+    const began = deps.now();
+    let moved = false;
+    port.mute(true);
+    try {
+      port.play();
+      while (!abandoned(mine) && deps.now() - began < RUN_UP_LIMIT_MS) {
+        await sleep(POLL_MS);
+        lead = leader();
+        // The group plays on: so does this TV, and the measuring that follows puts it beside.
+        if (!lead?.paused) return;
+        const raw = port.position();
+        if (raw === null) continue;
+        if (!moved) {
+          if (raw === shown) continue;
+          moved = true;
+          if (raw < shown - SHORT_SECONDS) {
+            shortfalls.record(port.state().fileId, shown - raw);
+            deps.log(`remote_sync event=landed_short short_ms=${ms(shown - raw)} aim_past_ms=${ms(shortfalls.of(port.state().fileId))}`);
+          }
+        }
+        if ((here(port) ?? raw) >= lead.position - LATE_SECONDS / 2) break;
+      }
+      if (remotePlayerPort() !== port) return;
+      pausing();
+      port.pause();
+    } finally {
+      port.mute(false);
+    }
+  }
+
+  /**
+   * Comes in beside the leader. It returns once this TV has measured itself there, or has tried what
+   * it can before `deadlineMs`; false when it was called off.
+   */
+  async function join(leader: () => LeaderSample | null, gone: () => boolean, deadlineMs: number): Promise<boolean> {
     const port = remotePlayerPort();
     if (!port) return false;
     attach();
@@ -636,10 +716,25 @@ export function createKeeper(deps: KeeperDeps) {
       // Nor does it end a sleep timer that ran out, which a Play here would.
       const end = await release(mine, START_SEEK_MARGIN_SECONDS, () => { if (!port.state().asleep) port.play(); }, cue);
       // Wait beside it. The server tells this screen when to play.
-      if (end === "leader-paused") {
-        const lead = leader();
-        const at = here(port);
-        if (lead && at !== null && Math.abs(at - lead.position) > MEET_SECONDS) await seekTo(mine, lead.position);
+      if (end === "leader-paused") await runUp(mine, leader);
+      for (let tries = 0; !abandoned(mine) && !port.state().paused; tries++) {
+        const behind = await measure(mine, leader);
+        if (behind === null || behind < BEHIND_SECONDS && -behind < AHEAD_SECONDS) break;
+        if (tries === JOIN_CORRECTIONS || deps.now() + JOIN_CORRECTION_MS > deadlineMs) break;
+        const seeks = behind >= BEHIND_SECONDS || -behind >= HOLD_LIMIT_SECONDS;
+        deps.log(`remote_sync event=join_correcting gap_ms=${ms(-behind)} path=${seeks ? "seek" : "stop"}`);
+        if (!hold(port)) break;
+        if (seeks) {
+          const lead = leader();
+          if (lead && !lead.paused) await seekAhead(mine, lead.position, SEEK_MARGIN_SECONDS);
+        } else await sleep(STOPPED_MS);
+        const again = await release(mine, seeks ? SEEK_MARGIN_SECONDS : null, letGo, leader);
+        if (again === "leader-paused") {
+          // Held for a leader that has stopped meanwhile: stop for real, then find its frame.
+          pausing();
+          port.pause();
+          await runUp(mine, leader);
+        }
       }
       if (abandoned(mine) || gone()) return false;
       drift.joined(deps.now());
@@ -647,6 +742,7 @@ export function createKeeper(deps: KeeperDeps) {
       return true;
     } finally {
       window.clearInterval(watch);
+      letGo();
     }
   }
 
