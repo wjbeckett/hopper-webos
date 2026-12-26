@@ -26,7 +26,7 @@ describe("when the pause screen may show (#445)", () => {
 });
 
 describe("keys on the pause screen (#445)", () => {
-  it("lets OK and the media keys do what they say", () => {
+  it("passes OK and the media keys on to the player", () => {
     for (const media of ["play", "playpause", "stop", "rewind", "forward"]) expect(pauseScreenKeyActs("", media)).toBe(true);
     expect(pauseScreenKeyActs("Enter", undefined)).toBe(true);
   });

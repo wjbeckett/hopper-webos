@@ -88,3 +88,67 @@ describe("OK on a menu row that closes the menu (#470)", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("OK with the controls hidden", () => {
+  afterEach(() => vi.useRealTimers());
+  const video = () => host.querySelector("video")!;
+  const shown = () => host.querySelector(".player-chrome")!.classList.contains("visible");
+  const key = (type: "keydown" | "keyup", name: string) => act(async () => { document.body.dispatchEvent(new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true })); });
+  let paused: boolean;
+  let pause: ReturnType<typeof vi.fn>;
+  beforeEach(async () => {
+    paused = false;
+    pause = vi.fn();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(pause as never);
+    Object.defineProperty(video(), "paused", { configurable: true, get: () => paused });
+    await act(async () => { for (const type of ["play", "playing"]) video().dispatchEvent(new Event(type)); });
+    await key("keydown", "Escape");
+    await key("keyup", "Escape");
+    expect(shown()).toBe(false);
+  });
+
+  it("only brings them up, on Pause; the next press pauses", async () => {
+    await ok("keydown");
+    await ok("keyup");
+    expect(shown()).toBe(true);
+    expect(pause).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Pause"));
+    await ok("keydown");
+    await ok("keyup");
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings them up on Play when paused; the next press plays", async () => {
+    // Pausing shows the controls, which hide again after a while.
+    paused = true;
+    vi.useFakeTimers();
+    await act(async () => { video().dispatchEvent(new Event("pause")); });
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    expect(shown()).toBe(false);
+    play.mockClear();
+    await ok("keydown");
+    await ok("keyup");
+    await act(async () => { vi.advanceTimersByTime(50); });
+    vi.useRealTimers();
+    expect(shown()).toBe(true);
+    expect(play).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Play"));
+    await ok("keydown");
+    await ok("keyup");
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("a keyboard's Space still pauses", async () => {
+    await key("keydown", " ");
+    await key("keyup", " ");
+    expect(shown()).toBe(true);
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("a click on the picture still pauses", async () => {
+    Object.defineProperty(video(), "readyState", { configurable: true, get: () => 4 });
+    await act(async () => { video().click(); });
+    expect(shown()).toBe(true);
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+});
