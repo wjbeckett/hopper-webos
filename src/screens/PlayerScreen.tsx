@@ -511,7 +511,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** A lost session has been replaced and nothing has played since. */
   const sessionRenewed = useRef(false);
   /** True when `reason` says `sessionId` is gone and a new session is being started for it (#514). */
-  const renewLostSession = useRef<(reason: unknown, sessionId: string) => boolean>(() => false);
+  const renewLostSession = useRef<(reason: unknown, sessionId: string, byViewer?: boolean) => boolean>(() => false);
   const playBookPart = useRef<(index: number) => void>(() => undefined);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
   // can both report the same fault, so a failure reported while a restart is under way belongs
@@ -1989,7 +1989,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         })
         .catch(reason => {
           // The new session starts at this target, so the seek has not failed.
-          if (renewLostSession.current(reason, active.plan.session_id)) return;
+          if (renewLostSession.current(reason, active.plan.session_id, true)) return;
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
@@ -2623,7 +2623,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       } catch (reason) {
         if (serverEnded.current(reason)) return false;
         // The server lost the session: the pick is sent again once the new one is in.
-        if (renewLostSession.current(reason, active.plan.session_id)) {
+        if (renewLostSession.current(reason, active.plan.session_id, !quiet)) {
           deferAgain();
           if (quiet) return false;
           continue;
@@ -2720,7 +2720,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!stillReplaces(replacement)) return false;
       installReplacement(replacement, selected);
       return true;
-    } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id); return false; }
+    } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
@@ -3170,16 +3170,25 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // The server no longer has this session: start another with the same file, tracks and pause state,
   // where the viewer is (Android TV's missing-session renewal). Once until something plays, so
   // sessions that are gone before they play end in an error.
-  renewLostSession.current = (reason: unknown, sessionId: string) => {
+  renewLostSession.current = (reason: unknown, sessionId: string, byViewer = false) => {
     if (!playbackSessionLost(reason) || unmounted.current || leftForServerEnd.current) return false;
     if (stateRef.current?.plan.session_id !== sessionId || closedSessions.current.has(sessionId)) return false;
-    // Nothing is left to play, or something else is already deciding what comes next.
-    if (failedAt.current != null || outageWait.current || restartId.current || videoRef.current?.ended || filmEndingRef.current.hasEnded()) return false;
+    // Nothing is left to play, or something else is already deciding what comes next. Over an early
+    // end (#586) the video has stopped but the title hasn't: the viewer's seek or pick goes on.
+    const fromCard = byViewer && earlyEndRef.current;
+    if (failedAt.current != null || outageWait.current || restartId.current || videoRef.current?.ended && !fromCard || filmEndingRef.current.hasEnded()) return false;
     if (sessionRenewed.current) return false;
     sessionRenewed.current = true;
     clientDiagnostic("the server no longer has this playback session; starting a new one", { at: sourcePosition() });
     if (!session.temporary) notePlaybackEvent("the server lost the session; started a new one");
     noteLostSession(sessionId);
+    if (fromCard) {
+      // The card goes first, so a restart that fails can be seen, and what was asked for plays.
+      markEarlyEnd(false);
+      setUpNextCard(null);
+      upNextHandled.current = false;
+      pausedBeforeStart.current = false;
+    }
     clearError();
     void resumeAfterOutage(sourcePosition());
     return true;

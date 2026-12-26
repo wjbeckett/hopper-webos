@@ -2,7 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { replanPlaybackV3, startPlaybackV3 } from "../api/playback";
+import { apiError } from "../api/errors";
+import { replanPlaybackV3, reportProgress, startPlaybackV3 } from "../api/playback";
 import type { RemotePlayer } from "../control/hub";
 import { registerRemotePlayer } from "../control/hub";
 import { remotePlayerPort } from "../core/remotePlayerPort";
@@ -181,5 +182,38 @@ describe("a stream that stops before the title does (#586)", () => {
     await open("original_http");
     await end(600);
     expect(card()!.textContent).not.toContain("Connection lost");
+  });
+
+  const lost = (path: string) => apiError(path, 404, JSON.stringify({ type: "https://siloserver.org/docs/api/v2/problems/not_found", detail: "Playback session not found" }));
+
+  it.each([
+    ["seek", { name: "seek", seconds: 300 }, 300],
+    ["change quality", { name: "set_quality", value: "720p" }, 600]
+  ])("lets the phone %s from the card after the server lost the session", async (_name, command, position) => {
+    answerReplans();
+    vi.mocked(replanPlaybackV3).mockRejectedValueOnce(lost("/playback/S1/replan"));
+    await open("original_http");
+    await end(600);
+    await act(async () => { phone().command(command as never); });
+    await reopened();
+    await vi.waitFor(() => expect(starts).toBe(2));
+    expect(vi.mocked(startPlaybackV3).mock.calls[1][6]).toBe(position);
+    await vi.waitFor(() => expect(card()).toBeNull());
+    play.mockClear();
+    await load();
+    expect(play).toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Couldn't seek");
+  });
+
+  it("leaves the card alone when only the progress report finds the session gone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await open("original_http");
+    await end(600);
+    vi.mocked(reportProgress).mockRejectedValueOnce(lost("/playback/S1/progress"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(reportProgress).toHaveBeenCalled();
+    expect(starts).toBe(1);
+    expect(card()).not.toBeNull();
+    vi.useRealTimers();
   });
 });
