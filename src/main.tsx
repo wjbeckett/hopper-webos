@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppNoticeHost } from "./components/AppNotice";
 import { RemoteStatusHost } from "./components/RemoteStatus";
+import { RemotePickerHost } from "./components/RemotePicker";
 import { HouseholdPinHost } from "./components/HouseholdPin";
 import { loadHouseholdPin } from "./core/childLock";
 import "./styles.css";
@@ -53,6 +54,7 @@ void loadSecrets()
         <React.StrictMode>
           <App />
           <AppNoticeHost />
+          <RemotePickerHost />
           <RemoteStatusHost />
           <HouseholdPinHost />
         </React.StrictMode>

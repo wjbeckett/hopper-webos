@@ -435,7 +435,8 @@ export default function App() {
   const freeForRemote = () => freeForRemoteStart({
     profileOpen: Boolean(remoteProfileRef.current), restored: restoredRef.current, visible: document.visibilityState === "visible",
     route: routeRef.current.name, section: sectionRef.current, inParty: Boolean(currentParty()),
-    covered: Boolean(document.querySelector('.player-shell, [data-modal="true"]'))
+    // The Devices picker is where this viewer asks for the title to play here.
+    covered: Boolean(document.querySelector('.player-shell, [data-modal="true"]:not(.remote-picker)'))
   });
   const remoteHost = useRef<RemoteDevicesHost>(undefined!);
   remoteHost.current = {
