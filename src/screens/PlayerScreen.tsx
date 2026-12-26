@@ -17,6 +17,9 @@ import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, sub
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
+import { SkipArc, TransportGlyph } from "../components/player/TransportGlyph";
+import { formatClock } from "../core/clock";
+import { remotePicker, remotePickerOpen, subscribeRemotePicker } from "../core/remotePicker";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, requestSourceFallback } from "../core/watchParty";
 import type { RoomSnapshot } from "../api/watchParty";
@@ -198,15 +201,6 @@ function clientDiagnostic(event: string, details: Record<string, unknown>) {
   }
 }
 
-function formatClock(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
-  const total = Math.floor(seconds);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}` : `${minutes}:${String(secs).padStart(2, "0")}`;
-}
-
 /** A runtime as the Info view shows it: "1h 32m", or "48m". */
 function runtimeLabel(seconds: number) {
   const minutes = Math.round(seconds / 60);
@@ -221,33 +215,6 @@ type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: numb
  * their buttons. Down from the controls opens the row of chapter pictures (#483), and Down again Info. */
 type PanelName = "audio" | "subtitles" | "quality" | "info" | "chapters";
 type UiSnapshot = { upNextOpen: boolean; upNextEnded: boolean; hud: boolean; panel: PanelName | null; hudTab: HudTab; audioAvailable: boolean; subtitlesAvailable: boolean; scrubPreview: number | null; autoSeekRate: number; cleanSeek: { rate: number; preview: number } | null; pill: Pill | null; position: number; duration: number; playing: boolean };
-
-/** A skip arrow: an open circle with its arrowhead at the top, turning clockwise for forward. */
-function SkipArc({ forward, strokeWidth }: { forward: boolean; strokeWidth: number }) {
-  return <g fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-    <path d={forward ? "M12 4a8 8 0 1 0 7.4 4.9" : "M12 4a8 8 0 1 1-7.4 4.9"} />
-    <path d={forward ? "M10.4 1.2 13.2 4 10.4 6.8" : "M13.6 1.2 10.8 4 13.6 6.8"} />
-  </g>;
-}
-
-/** The player's transport glyphs: dark-disc buttons inverting to Paper on focus. */
-function TransportGlyph({ name, seconds = 0 }: { name: "play" | "pause" | "back10" | "forward30" | "subtitles" | "audio" | "tune" | "close" | "upNext"; seconds?: number }) {
-  const arc = (forward: boolean, seconds: number) => <g>
-    <SkipArc forward={forward} strokeWidth={2.1} />
-    <text x="12" y="15.6" textAnchor="middle" fontSize="7.6" fontWeight="700" fill="currentColor" stroke="none" fontFamily="inherit">{seconds}</text>
-  </g>;
-  switch (name) {
-    case "play": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 5.6v12.8c0 .9 1 1.4 1.7.9l9-6.4c.6-.4.6-1.4 0-1.8l-9-6.4c-.7-.5-1.7 0-1.7.9z" fill="currentColor" /></svg>;
-    case "pause": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.4" y="5" width="3.9" height="14" rx="1.3" fill="currentColor" /><rect x="13.7" y="5" width="3.9" height="14" rx="1.3" fill="currentColor" /></svg>;
-    case "back10": return <svg viewBox="0 0 24 24" aria-hidden="true">{arc(false, seconds)}</svg>;
-    case "audio": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3.2L12 5.8v12.4l-4.3-3.7H4.5z" fill="currentColor" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /><path d="M15.4 9.2a4 4 0 0 1 0 5.6M17.9 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
-    case "forward30": return <svg viewBox="0 0 24 24" aria-hidden="true">{arc(true, seconds)}</svg>;
-    case "subtitles": return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="4.8" width="17.2" height="14.4" rx="2.6" fill="none" stroke="currentColor" strokeWidth="1.9" /><path d="M6.6 14.6h6.2M15.2 14.6h2.4M6.6 10.4h2.2M11 10.4h6.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>;
-    case "tune": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9m4 0h3M4 16h3m4 0h9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /><circle cx="15" cy="8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.9" /><circle cx="9" cy="16" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.9" /></svg>;
-    case "close": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 6.6l10.8 10.8M17.4 6.6 6.6 17.4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" /></svg>;
-    case "upNext": return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14l11-7L4 5zm13 0v14h3V5h-3z" fill="currentColor" /></svg>;
-  }
-}
 
 type LgMediaKey = "play" | "pause" | "playpause" | "stop" | "rewind" | "forward";
 
@@ -374,6 +341,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   partyLobbyRef.current = partyLobby;
   /** The key of a press that began while the lobby showed, so its key-up never reaches the player. */
   const lobbyPress = useRef<string | null>(null);
+  /** The same for the Devices picker over this player (#526), which takes the keys while it is open. */
+  const pickerPress = useRef<string | null>(null);
   /**
    * The key of a press that began while the player was open. OK acts on its key-up, and the press on
    * Play that opened the player is often still down when it mounts: its release isn't a press here.
@@ -386,11 +355,19 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       pressBegan.current = event.key;
       if (!startedRef.current) setStartTouched(true);
       if (partyLobbyRef.current) lobbyPress.current = event.key;
+      pickerPress.current = remotePickerOpen() ? event.key : null;
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
   const [panel, setPanel] = useState<PanelName | null>(null);
+  /** Silo lists this playback among other screens (#526), so the Playback menu has its Devices row. */
+  const [devicesOffered, setDevicesOffered] = useState(false);
+  useEffect(() => {
+    const look = () => setDevicesOffered(!party && Boolean(remotePicker()?.offered(plan?.session_id)));
+    look();
+    return subscribeRemotePicker(look);
+  }, [party != null, plan?.session_id]);
   const [hudPicker, setHudPicker] = useState<{ title: string; choices: Array<{ label: string; value: string }>; selected: string; returnKey: string; onSelect: (value: string) => void } | null>(null);
   const hudPickerRef = useRef(hudPicker);
   hudPickerRef.current = hudPicker;
@@ -3160,6 +3137,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const onKeyDown = (event: KeyboardEvent) => {
       // The Watch Party lobby over the player takes every key while it shows.
       if (partyLobbyRef.current) return;
+      // The Devices picker has the keys, the remote's media keys aside, which still work the video.
+      // `pickerPress`: the press that closed it, which spatial navigation may have handled first.
+      if ((remotePickerOpen() || pickerPress.current === event.key) && !lgMediaKey(event)) return;
       // Playback failed (#438): the dialog has the remote. Back and Stop leave; Play is Try Again.
       if (failedRef.current) {
         event.preventDefault(); event.stopPropagation();
@@ -3538,6 +3518,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         return;
       }
       if (partyLobbyRef.current) return;
+      // A press that began in the Devices picker ends there, even when it closed it.
+      if (pickerPress.current === event.key) {
+        pickerPress.current = null;
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       // A key pressed before the failure dialog came up does nothing when it is let go.
       if (failedRef.current) { event.preventDefault(); event.stopPropagation(); return; }
       // Nor one pressed before Up Next, or the page after a film, which both act on the key-down.
@@ -4202,6 +4188,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             <button data-tv-focusable="true" data-hud-row="aspect" className="option-row" onClick={() => presentHudPicker("Aspect", [{ label: "Letterbox", value: "Fit" }, { label: "Zoom (crop)", value: "Zoom" }, { label: "Stretch", value: "Stretch" }], aspectMode, "aspect", value => setAspectMode(value as typeof aspectMode))}><span>Aspect</span><small>{aspectLabel(aspectMode)}</small></button>
           </div>
           <div><div className="player-hud-eyebrow">Playback</div>
+            {devicesOffered ? <button data-tv-focusable="true" data-hud-row="devices" className="option-row" onClick={() => remotePicker()?.open(plan!.session_id, skipRef.current)}><span>Devices</span></button> : null}
             {item.Type === "Episode" && nextUpEnabled ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
             <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) }))], sleepDeadline != null ? "cancel" : "off", "sleep-timer", value => {
               if (value === "cancel" || value === "off") changeSleepTimer(null);

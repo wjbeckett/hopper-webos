@@ -256,6 +256,40 @@ function rowEntry(row: HTMLElement): HTMLElement | undefined {
   return focusables("[data-tv-focusable='true']").find(item => row.contains(item) && item.offsetParent !== null);
 }
 
+/**
+ * A step in the Devices picker (#526): rows from top to bottom, a `data-picker-row` holding several
+ * side by side, and the transport in a column of its own on the left, reached from a row's start.
+ */
+export function pickerStep(picker: HTMLElement, active: HTMLElement | null, direction: Direction): HTMLElement | undefined {
+  const items = Array.from(picker.querySelectorAll<HTMLElement>("[data-tv-focusable='true']"));
+  if (!active || !items.includes(active)) return picker.querySelector<HTMLElement>("[data-picker-first]") ?? items[0];
+  const transport = items.filter(item => item.closest(".remote-picker-transport"));
+  const rows: HTMLElement[][] = [];
+  const keys = new Map<Element, HTMLElement[]>();
+  items.filter(item => !transport.includes(item)).forEach(item => {
+    const key = item.closest("[data-picker-row]") ?? item;
+    const row = keys.get(key);
+    if (row) row.push(item);
+    else {
+      keys.set(key, [item]);
+      rows.push(keys.get(key)!);
+    }
+  });
+  const side = direction === "right" ? 1 : -1;
+  if (transport.includes(active)) {
+    if (direction === "up" || direction === "down") return undefined;
+    return transport[transport.indexOf(active) + side]
+      ?? (direction === "right" ? picker.querySelector<HTMLElement>("[data-picker-first]") ?? rows[0]?.[0] : undefined);
+  }
+  const at = rows.findIndex(row => row.includes(active));
+  const column = rows[at].indexOf(active);
+  if (direction === "left" || direction === "right") {
+    return rows[at][column + side] ?? (direction === "left" ? transport[1] ?? transport[0] : undefined);
+  }
+  const row = rows[at + (direction === "down" ? 1 : -1)];
+  return row?.find(item => item.getAttribute("aria-pressed") === "true") ?? row?.[0];
+}
+
 function focusElement(element: HTMLElement) {
   element.focus({ preventScroll: true });
   const row = element.closest<HTMLElement>(RAIL_SELECTOR);
@@ -839,14 +873,25 @@ export function installSpatialNavigation() {
     // The player owns the remote end to end (its key map is the Android TV
     // player's); spatial navigation would double-drive its scrubber and
     // transport focus. The Watch Party lobby over the player is an ordinary screen (#329).
-    if (document.querySelector(".player-shell") && !document.querySelector(".party-over-player")) return;
+    // So is the Devices picker over the player (#526).
+    if (document.querySelector(".player-shell") && !document.querySelector(".party-over-player, .remote-picker")) return;
     keyHeld = event.repeat;
     if (event.repeat && (event.key === "ArrowLeft" || event.key === "ArrowRight") && performance.now() < railStepUntil) {
       event.preventDefault();
       return;
     }
-    const modal = document.querySelector<HTMLElement>('[data-modal="true"]');
+    // The Devices picker lies over the player, whose open menu is a modal too.
+    const modal = document.querySelector<HTMLElement>(".remote-picker") ?? document.querySelector<HTMLElement>('[data-modal="true"]');
     const modalDirection = directionKeys[event.key];
+    if (modal && modalDirection && modal.classList.contains("remote-picker")) {
+      const active = document.activeElement instanceof HTMLElement && modal.contains(document.activeElement) ? document.activeElement : null;
+      // Left and Right move the caret in the group's name.
+      if (active instanceof HTMLInputElement && (modalDirection === "left" || modalDirection === "right")) return;
+      const next = pickerStep(modal, active, modalDirection);
+      if (next) focusElement(next);
+      event.preventDefault();
+      return;
+    }
     if (modal && modalDirection && modal.classList.contains("home-sections-editor")) {
       const items = Array.from(modal.querySelectorAll<HTMLElement>("[data-tv-focusable='true']:not([disabled])")).filter(item => item.offsetParent !== null);
       const active = document.activeElement instanceof HTMLElement && items.includes(document.activeElement) ? document.activeElement : null;

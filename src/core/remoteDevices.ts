@@ -8,7 +8,7 @@
  * In a group, the viewer's own Play, Pause and seeks go to it (`core/remoteGroupControl.ts`), and
  * this TV keeps in step with it, as its leader or as a follower (`core/remoteKeeping.ts`).
  *
- * Not built: the TV's own room picker.
+ * The TV's own Devices picker is `core/remotePicker.ts`, which this runs.
  */
 import {
   getRemoteSupport, REMOTE_DIRECT_START, remoteDisabled, requestRemotePlayback, respondRemotePlayback, syncRemotePlayback,
@@ -18,8 +18,11 @@ import { ApiError, mayPass } from "../api/errors";
 import { tvName } from "../platform/tvName";
 import type { Session } from "../types";
 import { showAppNotice } from "./appNotice";
+import { getCatalogItem } from "../api/silo";
+import { pickerTitle } from "./pickerTitle";
 import { createGroupControls, registerGroupControls } from "./remoteGroupControl";
 import { createKeeper, KEEP_LOOK_MS } from "./remoteKeeping";
+import { createRemotePicker, registerRemotePicker, type PickerTitle } from "./remotePicker";
 import { SyncTimings } from "./remoteSync";
 import {
   advancingToNext, remotePlayerPort, remoteStartTitle, subscribeRemotePlayerPort,
@@ -29,7 +32,7 @@ import {
   CommandLedger, commandLive, commandRemainingMs, POLL_START, pollFailed, pollSucceeded, pollWaitMs, presence, promptReply,
   RemoteClock, remoteEligible, snapshotOrder, type RemoteSample, type Roster, type SnapshotOrder
 } from "./remoteRoster";
-import { setJoiningAttempt, setRemoteStatus } from "./remoteStatus";
+import { setJoiningAttempt, setRemoteStatus, setRoomsStatus } from "./remoteStatus";
 
 /** The app, as far as a remote start needs it. */
 export type RemoteDevicesHost = {
@@ -69,6 +72,8 @@ export type RemoteDevicesDeps = {
   now(): number;
   /** Kept on the TV; left out, the first guesses each time. */
   timings?: SyncTimings;
+  /** A title's name, for the Devices picker. */
+  title?(contentId: string): Promise<PickerTitle>;
 };
 
 export const MOVING_STATUS = "Moving playback…";
@@ -151,6 +156,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
   const timings = deps.timings ?? new SyncTimings();
   let unsubscribe: (() => void) | undefined;
   let unregisterControls: (() => void) | undefined;
+  let unregisterPicker: (() => void) | undefined;
 
   const controls = createGroupControls({
     snapshot: () => running ? roster?.snapshot ?? null : null,
@@ -176,6 +182,26 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     timings,
     // A string, so the debug log keeps it whole.
     log: line => console.info(`[Hopper] ${line}`)
+  });
+
+  const picker = createRemotePicker({
+    roster: () => running ? roster : null,
+    support: () => support,
+    operate: request => timed(REQUEST_TIMEOUT_MS, new AbortController(), signal => deps.operate(request, signal)),
+    receive: snapshot => { if (running) receive(snapshot, "reply"); },
+    refresh: () => {
+      dirty = true;
+      waiting?.abort();
+      signal();
+    },
+    disabled: () => turnedOff(),
+    notice: showAppNotice,
+    now: () => deps.now(),
+    title: contentId => deps.title?.(contentId) ?? Promise.resolve({ heading: "" })
+  });
+  picker.subscribe(() => {
+    const status = picker.status();
+    setRoomsStatus(status === "moving" ? MOVING_STATUS : status === "joining" ? JOINING_STATUS : null);
   });
 
   /** The server has turned remote devices off: presses under way are done here, and nothing is kept. */
@@ -321,6 +347,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
       clock.reset();
       controls.forget();
       keeper.reset();
+      picker.reset();
       asked.clear();
       following.clear();
       leftBehind = null;
@@ -332,6 +359,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     signal();
     controls.observe(snapshot);
     keeper.observe(snapshot);
+    picker.observe(snapshot);
     dispatch();
     // Nothing to carry out: see that Play, Pause and position still match the leader.
     if (running && !snapshot.commands.length && !command) keeper.realign();
@@ -498,6 +526,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     setRemoteStatus(cmd.operation_action === "move" ? MOVING_STATUS : joins ? JOINING_STATUS : STARTING_STATUS);
     const mine = run;
     const opened = deps.now();
+    // The player that opens needs the screen.
+    picker.close();
     deps.host.open(request);
     await until(() => outcome !== null || !offered(cmd), budget);
     if (mine !== run || start !== request) return null;
@@ -779,6 +809,7 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     roster = null;
     seen = null;
     unregisterControls = registerGroupControls(controls);
+    unregisterPicker = registerRemotePicker(picker);
     void poll(mine).catch(cause => log("the poll ended", { reason: String(cause) }));
   }
 
@@ -797,6 +828,8 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     unregisterControls?.();
     controls.forget();
     keeper.reset();
+    picker.reset();
+    unregisterPicker?.();
     asked.clear();
     unwatchPlayer();
     waiting?.abort();
@@ -845,7 +878,8 @@ export function startRemoteDevices(getSession: () => Session | null, host: Remot
     name: tvName,
     host,
     now: () => performance.now(),
-    timings: new SyncTimings(localStorage)
+    timings: new SyncTimings(localStorage),
+    title: async contentId => pickerTitle(await getCatalogItem(session(), contentId))
   });
   const visibility = () => {
     if (document.visibilityState === "hidden") devices.suspend();
