@@ -212,6 +212,18 @@ export class Shortfalls {
     return direct && worst > ACCURATE_SECONDS ? Math.max(worst, UNSEEN_DIRECT_SECONDS) : worst;
   }
 
+  /**
+   * What a seek in this file usually comes short by: the median of the last few, 0 before any. For
+   * judging one seek that can't be checked; one bad landing must not stand for all of them.
+   */
+  typical(fileId: number | undefined): number {
+    const seen = fileId === undefined ? undefined : this.files.get(fileId);
+    if (!seen) return 0;
+    const sorted = [...seen].sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  }
+
   record(fileId: number | undefined, seconds: number) {
     if (fileId === undefined || !Number.isFinite(seconds)) return;
     const value = Math.min(SHORT_CAP_SECONDS, Math.max(0, seconds));

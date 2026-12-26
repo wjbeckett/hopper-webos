@@ -102,6 +102,15 @@ describe("Shortfalls", () => {
     expect(short.of(undefined, true)).toBe(0);
   });
 
+  it("takes the median for what a seek usually comes short by", () => {
+    const short = new Shortfalls();
+    expect(short.typical(7)).toBe(0);
+    for (const value of [0.6, 9, 0.5]) short.record(7, value);
+    expect(short.typical(7)).toBe(0.6);
+    short.record(7, 1);
+    expect(short.typical(7)).toBeCloseTo(0.8);
+  });
+
   it("takes a direct-played file to land short until it has shown otherwise", () => {
     const short = new Shortfalls();
     expect(short.of(7, true)).toBe(1.6);

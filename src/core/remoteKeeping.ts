@@ -116,6 +116,8 @@ export function createKeeper(deps: KeeperDeps) {
   let apart = false;
   /** When the start of a join was asked for. */
   let openedAt = 0;
+  /** Goes up with every seek asked for here, so that a start being timed knows it was moved. */
+  let sought = 0;
   /** Where the last shared Play or seek was meant to take the leader, as position minus server seconds. */
   let meant: number | null = null;
   let meantUntilMs = 0;
@@ -319,11 +321,13 @@ export function createKeeper(deps: KeeperDeps) {
   }
 
   /** Seconds between being told to go on from `from` and a picture that moves, or null. */
-  async function startLag(mine: Job, from: number, began: number, shown: number | null): Promise<number | null> {
+  /** `seeksBefore`: `sought` when the picture was told to go on. */
+  async function startLag(mine: Job, from: number, began: number, shown: number | null, seeksBefore = sought): Promise<number | null> {
     let stepped = false;
     while (deps.now() - began < MOVING_TIMEOUT_MS) {
       await sleep(POLL_MS);
-      if (abandoned(mine)) return null;
+      // A seek since then moved the picture: what it shows now says nothing about this start.
+      if (abandoned(mine) || sought !== seeksBefore) return null;
       const at = mine.port.position();
       if (at === null) continue;
       // It was not where it said: a stopped picture reports the target of its last seek.
@@ -427,7 +431,7 @@ export function createKeeper(deps: KeeperDeps) {
       if (step === "meet") {
         const lead = followedSample();
         // A seek that lands further off than the gap makes it worse.
-        const short = shortfalls.of(file);
+        const short = shortfalls.typical(file);
         if (short > MEET_SECONDS && Math.abs(behind) < short) deps.log(`remote_sync event=meet_skipped gap_ms=${ms(-behind)} aim_past_ms=${ms(short)}`);
         else if (lead) await seekTo(mine, lead.position);
       } else if (step === "hold") {
@@ -566,6 +570,7 @@ export function createKeeper(deps: KeeperDeps) {
     meantUntilMs = (at ?? 0) + (command.action === "seek" ? LANDS_WITHIN_MS : STARTS_WITHIN_MS);
     line.reset();
     gap.clear();
+    if (command.action === "seek") sought++;
     target = command.action === "seek" && Number.isFinite(command.position) ? command.position : null;
     if (target !== null) {
       tracker.reset();
@@ -609,10 +614,11 @@ export function createKeeper(deps: KeeperDeps) {
     const from = here(port);
     const shown = port.position();
     if (from === null) return;
+    const seeksBefore = sought;
     const mine: Job = { cancelled: false, port };
     const began = deps.now();
     // After the Play, which is made in this same turn.
-    void Promise.resolve().then(() => startLag(mine, from, began, shown)).then(lag => { if (lag !== null) timings.learn("resume", lag); });
+    void Promise.resolve().then(() => startLag(mine, from, began, shown, seeksBefore)).then(lag => { if (lag !== null) timings.learn("resume", lag); });
   }
 
   /**

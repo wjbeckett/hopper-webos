@@ -46,6 +46,8 @@ Deliberate differences from the official TV apps (Android TV unless an entry say
   - Over hls.js a follower is held 0.1 s longer, because hls.js gains that over a hold.
   - The buffering controller counts no network stall for 8 s after a hold or seek that keeps the group in step.
   - No correction is made while the viewer is scanning the timeline.
+  - Proposed, waiting for the maintainer's decision: a follower aims past by the worst of a file's last five short landings plus 0.25 s, and takes a direct-played file it hasn't seen seek to come up to 1.6 s short.
+  - Proposed, waiting for the maintainer's decision: the time to let go of a hold is learned only from holds, not from the first start of a join.
   - A join is measured, and corrected if need be, before the TV says it has started: a seek on a TV can land seconds early, and the server makes a TV within 2 s of the others the leader, which nothing then corrects.
   - A join of a paused group plays muted up to the leader's frame and stops there, because a stopped picture on a TV can report a position it isn't at.
 - Version Auto opens the best file at or below the profile's Resolution setting, as on Android TV, but never above the TV's own limit (2160p on webOS), which Android doesn't apply. With Resolution on Auto or Original the TV's limit is the only cap (#199).

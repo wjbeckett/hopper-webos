@@ -219,6 +219,43 @@ describe("a follower", () => {
     expect(seeks(tv).length).toBeLessThanOrEqual(3);
   });
 
+  it("still meets a paused leader after one seek that landed 9 s short", async () => {
+    const server = world();
+    const tv = fakeTv({ position: 98 });
+    tv.shorts = [9];
+    const { keeper, logs, receive } = setup(tv, server);
+    // One 9 s miss, and ordinary landings since.
+    await pass(30_000);
+    tv.shorts = [0.1];
+    tv.base -= 3;
+    await pass(40_000);
+    tv.calls.length = 0;
+    server.other.paused = true;
+    server.other.base = server.at();
+    receive();
+    keeper.realign();
+    tv.base = server.other.base - 2;
+    tv.stale = null;
+    await pass(70_000);
+    expect(logs.some(line => line.includes("event=meet_skipped"))).toBe(false);
+    expect(Math.abs(tv.clock() - server.other.base)).toBeLessThan(0.15);
+  });
+
+  it("doesn't take a seek that interrupts a Play being timed for a short landing", async () => {
+    const server = world({ paused: true });
+    const tv = fakeTv({ paused: true });
+    const { keeper, logs, timings } = setup(tv, server);
+    await pass(1_000);
+    keeper.timeResume();
+    tv.startMs = 2_000;
+    tv.port.play();
+    keeper.aim(command("seek", { execute_at_ms: Date.now(), position: 40 }));
+    void tv.port.seek(40);
+    await pass(5_000);
+    expect(logs.some(line => line.includes("event=landed_short"))).toBe(false);
+    expect(timings.resume).toBe(0.1);
+  });
+
   it("plays and pauses with its leader, but not a TV whose sleep timer ran out", async () => {
     const server = world({ paused: true });
     const tv = fakeTv();
