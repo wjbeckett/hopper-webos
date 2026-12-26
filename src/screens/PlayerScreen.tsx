@@ -936,6 +936,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     skipWatch.current = null;
     // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
     if (!partyRef.current) videoRef.current?.pause();
+    // With no plan yet, no pause event will follow.
+    if (!stateRef.current) setPlaying(false);
     setPassing("");
     setFailure(message);
     remotePort.failed(code);
@@ -1359,14 +1361,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     };
     const cached = cachedHomeRails(session);
     if (cached) fill(cached);
-    else if (playing) {
+    else if (playing && plan) {
       // Without the cards removed from Home while this was being read (#440).
       const startedAt = performance.now();
       void getHomeRails(session).then(rails => fill(storeHomeRails(session, withoutRemovedSince(session, rails, startedAt)))).catch(() => { if (alive) setOnDeckItems([]); });
     }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.Id, session, needsOnDeckFetch && playing]);
+  }, [item.Id, session, needsOnDeckFetch && playing && Boolean(plan)]);
 
   const showShuffleMessage = useCallback((message: string) => {
     window.clearTimeout(shuffleMessageTimer.current);
@@ -1574,6 +1576,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     allowDirectPlay(true);
     directGivenUp.current = false;
     allowNativeHls(true);
+    // Before the plan, the button and a phone show what a press will change (#574): playing, unless a
+    // pause is remembered or a remote start was asked for paused. A party's start is the room's.
+    if (!partyRef.current) setPlaying(!(pausedBeforeStart.current || remotePort.parks()));
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
     pinMediaFile(!!party, party?.transitionId && preparingParty.current ? { roomId: party.roomId, transitionId: party.transitionId } : undefined);
@@ -2635,7 +2640,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Held for another screen (#526) is still playing to the viewer.
     if (remotePort.holding()) return false;
     // A remote start asked for paused (#526) is paused before its plan is in, too.
-    if (!stateRef.current && !partyRef.current) return pausedBeforeStart.current || remotePort.parks();
+    if (!stateRef.current && !partyRef.current) return failedAt.current != null || pausedBeforeStart.current || remotePort.parks();
     return notPlayingYet() ? pausedBeforeStart.current : videoRef.current?.paused ?? true;
   }
 
@@ -3857,8 +3862,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       fileId: file ? Number(file.file_id) : undefined,
       sessionId: active?.plan.session_id,
       attemptId: active?.playbackAttemptId,
-      // Nothing is playing before the start's plan is in.
-      paused: !active || viewerPaused(),
+      paused: viewerPaused(),
       failed: failedAt.current != null,
       duration: playingFile?.duration ?? 0,
       audioIndex: tracks?.audio?.index,

@@ -3,6 +3,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Session, SiloItem } from "../types";
+import type { RemotePlayer } from "../control/hub";
+import { registerRemotePlayer } from "../control/hub";
+import { remotePlayerPort } from "../core/remotePlayerPort";
 import { PlayerScreen } from "./PlayerScreen";
 
 /** The start waits here until the test answers it. */
@@ -10,6 +13,7 @@ const server = vi.hoisted(() => ({ answer: undefined as undefined | (() => void)
 
 const plan = { protocol_version: 3, plan_id: "start", plan_attempt_key: "k", session_id: "S", delivery: "remux", stream: { url: "/s/start.mp4", protocol: "http" }, timeline: { source_start_seconds: 0, player_start_seconds: 0, timeline_offset_seconds: 0, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: 0, seek_window_end_seconds: null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [] };
 
+vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
   startPlaybackV3: vi.fn(() => new Promise(resolve => {
@@ -26,6 +30,10 @@ const watch = { content_id: "m1", title: "A Film", versions: [{ file_id: 1, dura
 let root: Root;
 let host: HTMLElement;
 let play: ReturnType<typeof vi.spyOn>;
+let phone: RemotePlayer;
+const button = () => host.querySelector(".player-chrome button.primary")!.getAttribute("aria-label");
+/** What a phone is told, by either of the two ways it can ask. */
+const told = () => [phone.snapshot().isPlaying, remotePlayerPort()!.state().paused];
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
 const video = () => host.querySelector("video")!;
@@ -51,6 +59,7 @@ async function open() {
     : new Promise(() => undefined)));
   play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
   for (const method of ["pause", "load"] as const) vi.spyOn(HTMLMediaElement.prototype, method).mockImplementation(() => undefined);
+  vi.mocked(registerRemotePlayer).mockImplementation((_id, player) => { phone = player; return () => undefined; });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => { root.render(createElement(PlayerScreen, { session, item: { Id: "m1", Name: "A Film", Type: "Movie" } as SiloItem, onBack: () => undefined })); });
@@ -87,6 +96,16 @@ describe("a pause pressed before Silo has answered the start (#574)", () => {
     await act(async () => { video().click(); });
     await load();
     expect(play).not.toHaveBeenCalled();
+  });
+
+  it("says playing until a press pauses it, on the button and to a phone", async () => {
+    await open();
+    expect([button(), ...told()]).toEqual(["Pause", true, false]);
+    await act(async () => { phone.command({ name: "play_pause" } as never); });
+    expect([button(), ...told()]).toEqual(["Play", false, true]);
+    await load();
+    expect(play).not.toHaveBeenCalled();
+    expect(button()).toBe("Play");
   });
 
   it("leaves a start with no press to play", async () => {
