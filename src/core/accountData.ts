@@ -1,5 +1,6 @@
 import { forgetProfileAccents } from "./accent";
 import { forgetHomeRails } from "./homeRailsCache";
+import { libraryMenuKey } from "./libraryMenu";
 import { forgetRecentSearches } from "./recentSearches";
 
 /** The saved route: the screen to reopen, with the server and profile it belongs to. */
@@ -8,7 +9,7 @@ export const NAVIGATION_KEY = "silo-webos-navigation-v1";
 /**
  * Clears what this TV keeps for an account's profiles once the account is signed out (#181,
  * as Android removes an account's local data): browse sort and filters, the Home layout,
- * the accent pick, following the TV's captions, recent searches, the saved route and the cached
+ * the accent pick, the libraries' places in the top menu (#621), following the TV's captions, recent searches, the saved route and the cached
  * Home rows. Recent searches go for every profile of the account, listed in `profileIds` or not.
  * What belongs to the TV stays: allowed phones, the device ID, the launch setting, the
  * server's accent and the bandwidth reading.
@@ -19,7 +20,7 @@ export function forgetAccountData(serverUrl: string, userId: string, profileIds:
   const ids = profileIds.filter(Boolean);
   if (!ids.length) return;
   forgetProfileAccents(serverUrl, ids);
-  const exact = new Set(ids.flatMap(id => [`silo-webos-home-sections.${serverUrl}.${id}`, `silo.subtitleMatchesDevice.${id}`]));
+  const exact = new Set(ids.flatMap(id => [`silo-webos-home-sections.${serverUrl}.${id}`, `silo.subtitleMatchesDevice.${id}`, libraryMenuKey(serverUrl, id)]));
   const prefixes = ids.map(id => `silo.browsePrefs.${serverUrl}.${id}.`);
   try {
     const keys: string[] = [];

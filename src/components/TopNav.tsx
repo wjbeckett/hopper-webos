@@ -1,4 +1,4 @@
-export type AppSection = "home" | "forYou" | "calendar" | "requests" | "library" | "collections" | "movies" | "series" | "music" | "audiobooks" | "search" | "favorites" | "watchlist" | "history" | "profiles" | "settings";
+export type AppSection = "home" | "forYou" | "calendar" | "requests" | "library" | "collections" | "movies" | "series" | "music" | "audiobooks" | "pinned" | "search" | "favorites" | "watchlist" | "history" | "profiles" | "settings";
 export type LibraryLanding = "recommended" | "browse" | "collections" | "authors" | "series" | "alphabet" | "genres";
 
 import { HopperLockup } from "./HopperMark";
@@ -6,16 +6,19 @@ import { Clock } from "./Clock";
 import { SignOutDialog } from "./ConfirmDialog";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
-type LibraryMenuId = "movies" | "series" | "music" | "audiobooks";
+/** A pinned library's own item, and the menu of those that don't fit (#621). */
+type NavId = PrimaryNavId | `library-${number}` | "more";
 type CalloutIconName = "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
 
-function isLibraryMenu(id: PrimaryNavId): id is LibraryMenuId {
+function isLibraryMenu(id: NavId): id is LibraryGroup {
   return id === "movies" || id === "series" || id === "music" || id === "audiobooks";
 }
 
 export function TopNav({
   active,
+  activeLibraryId,
   libraries,
+  libraryChoices = {},
   requestsAvailable,
   username,
   session,
@@ -31,7 +34,11 @@ export function TopNav({
   onChangeAccount
 }: {
   active: AppSection;
+  /** The library open, which says which pinned item is the active one. */
+  activeLibraryId?: number | null;
   libraries: SiloLibrary[];
+  /** Which libraries have their own item, and the view each opens (#621). */
+  libraryChoices?: LibraryChoices;
   requestsAvailable?: boolean;
   username: string;
   session: Session;
@@ -51,65 +58,71 @@ export function TopNav({
   const [profileOpen, setProfileOpen] = useState(false);
   // Sign Out asks first (#441); the menu stays open behind the question, so Back returns to its row.
   const [signingOut, setSigningOut] = useState(false);
-  const [openMenu, setOpenMenu] = useState<PrimaryNavId | null>(null);
+  const [openMenu, setOpenMenu] = useState<NavId | null>(null);
   const [openLibrary, setOpenLibrary] = useState<number | null>(null);
   const serverName = serverRegistry.active()?.name ?? (() => {
     try { return new URL(session.serverUrl).hostname; } catch { return "Silo"; }
   })();
   const profileRole = username.toLowerCase().includes("admin") ? "Administrator" : "Profile";
   const profileSubtitle = `${profileRole.toUpperCase()} · ${serverName.toUpperCase()}`;
-  const musicLibraries = libraries.filter(library => {
-    const type = library.type.replace(/[\s_-]/g, "").toLowerCase();
-    return ["music", "audio"].includes(type);
-  });
-  const audiobookLibraries = libraries.filter(library => {
-    const type = library.type.replace(/[\s_-]/g, "").toLowerCase();
-    return ["audiobook", "audiobooks"].includes(type);
-  });
-  const movieLibraries = libraries.filter(library => {
-    const type = library.type.replace(/[\s_-]/g, "").toLowerCase();
-    return ["movie", "movies", "mixed"].includes(type);
-  });
-  const seriesLibraries = libraries.filter(library => {
-    const type = library.type.replace(/[\s_-]/g, "").toLowerCase();
-    return ["series", "show", "shows", "tv", "mixed"].includes(type);
-  });
+  const movieLibraries = groupedLibraries(libraries, "movies", libraryChoices);
+  const seriesLibraries = groupedLibraries(libraries, "series", libraryChoices);
+  const musicLibraries = groupedLibraries(libraries, "music", libraryChoices);
+  const audiobookLibraries = groupedLibraries(libraries, "audiobooks", libraryChoices);
+  const pins = pinnedLibraries(libraries, libraryChoices);
   const [collectionsPresent, setCollectionsPresent] = useState<Record<number, boolean>>({});
   const librariesKey = libraries.map(library => library.id).join(",");
   const hasCollections = (library: SiloLibrary) => collectionsPresent[library.id] !== false;
-  type Landing = { id: LibraryLanding; label: string; icon: CalloutIconName };
-  const recommended: Landing = { id: "recommended", label: "Recommended", icon: "sparkles" };
-  const browse: Landing = { id: "browse", label: "Browse", icon: "grid" };
-  const collections = (library: SiloLibrary): Landing[] => hasCollections(library) ? [{ id: "collections", label: "Collections", icon: "collections" }] : [];
   // Android TV's cascade (TvCascadeSelector): each type lists its libraries, and each library its sections.
-  const libraryMenus: Record<LibraryMenuId, { libraries: SiloLibrary[]; header: string; icon: CalloutIconName; landings: (library: SiloLibrary) => Landing[] }> = {
-    movies: { libraries: movieLibraries, header: "Movie Libraries", icon: "film", landings: library => [recommended, browse, ...collections(library)] },
-    series: { libraries: seriesLibraries, header: "Series Libraries", icon: "series", landings: library => [recommended, browse, ...collections(library)] },
-    music: { libraries: musicLibraries, header: "Music Libraries", icon: "music", landings: () => [recommended, browse, { id: "genres", label: "Genres", icon: "sparkles" }] },
-    audiobooks: {
-      libraries: audiobookLibraries,
-      header: "Audiobook Libraries",
-      icon: "book",
-      landings: library => [
-        recommended,
-        browse,
-        { id: "authors", label: "Authors", icon: "series" },
-        { id: "series", label: "Series", icon: "collections" },
-        ...collections(library),
-        { id: "alphabet", label: "A-Z", icon: "grid" }
-      ]
-    }
+  const libraryMenus: Record<LibraryGroup, { libraries: SiloLibrary[]; header: string }> = {
+    movies: { libraries: movieLibraries, header: "Movie Libraries" },
+    series: { libraries: seriesLibraries, header: "Series Libraries" },
+    music: { libraries: musicLibraries, header: "Music Libraries" },
+    audiobooks: { libraries: audiobookLibraries, header: "Audiobook Libraries" }
   };
-  const navItems: { id: PrimaryNavId; label: string }[] = [
+  const opening = (library: SiloLibrary) => openingView(libraryChoices, library, hasCollections(library));
+  // How many pinned libraries are on the menu itself; the rest are under More.
+  const [fit, setFit] = useState({ shown: Number.POSITIVE_INFINITY, crowded: false });
+  const [, setFontsReady] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
+  const overflow = pins.slice(Math.min(fit.shown, pins.length));
+  const navItems: { id: NavId; label: string; library?: SiloLibrary }[] = [
     { id: "search", label: "Search" },
     { id: "home", label: "Home" },
     ...(movieLibraries.length ? [{ id: "movies" as const, label: "Movies" }] : []),
     ...(seriesLibraries.length ? [{ id: "series" as const, label: "Series" }] : []),
     ...(musicLibraries.length ? [{ id: "music" as const, label: "Music" }] : []),
     ...(audiobookLibraries.length ? [{ id: "audiobooks" as const, label: "Audiobooks" }] : []),
+    ...pins.slice(0, pins.length - overflow.length).map(library => ({ id: `library-${library.id}` as const, label: library.name, library })),
+    ...(overflow.length ? [{ id: "more" as const, label: "More" }] : []),
     { id: "forYou", label: "For You" },
     ...(childsApp(session) ? [] : [{ id: "calendar" as const, label: "Calendar" }])
   ];
+  const hasMenu = (id: NavId) => isLibraryMenu(id) || id === "forYou" || id === "more" || id.startsWith("library-");
+
+  // Measured before it is painted, from the other items and a hidden copy of the pinned names.
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const nav = header?.querySelector("nav");
+    if (!header || !nav || !pins.length) return;
+    const box = nav.getBoundingClientRect();
+    if (!box.width) return;
+    const fixed = Array.from(nav.querySelectorAll(":scope > .nav-entry:not(.nav-entry-pinned):not(.nav-entry-more)"), entry => entry.getBoundingClientRect());
+    const names = Array.from(header.querySelectorAll("[data-measure-pin]"), name => name.getBoundingClientRect().width);
+    const more = header.querySelector("[data-measure-more]")?.getBoundingClientRect().width ?? 0;
+    const gap = fixed.length > 1 ? Math.max(0, fixed[1].left - fixed[0].right) : 0;
+    const used = fixed.reduce((sum, entry) => sum + entry.width, 0) + gap * Math.max(0, fixed.length - 1);
+    // The clock sits over the right of the row (#298).
+    const end = Math.min(box.right, (header.querySelector(".tv-nav-clock")?.getBoundingClientRect().left ?? box.right) - 16);
+    const shown = fitPins(names, used, more, gap, end - box.left);
+    const total = used + names.slice(0, shown).reduce((sum, width) => sum + width + gap, 0) + (shown < names.length ? more + gap : 0);
+    // Too wide to stay centred without running under the clock: start beside the logo.
+    const crowded = total > 2 * (end - (box.left + box.width / 2));
+    if (shown !== fit.shown || crowded !== fit.crowded) setFit({ shown, crowded });
+  });
+
+  // The names measure differently once the fonts are in.
+  useEffect(() => { void document.fonts?.ready.then(() => setFontsReady(true)); }, []);
   // Android TV #881: Switch Profile with several profiles, Add Profile with one and room for
   // another, neither when the account allows one. Switch Profile until the count is known.
   const [profileRow, setProfileRow] = useState<"switch" | "add" | "none">("switch");
@@ -170,8 +183,8 @@ export function TopNav({
   // Normally known since soon after the launch (App.tsx); this asks again if that got no answer.
   useEffect(() => { if (openMenu === "forYou") void checkPicksOffered(session); }, [openMenu, session]);
 
-  function showMenu(id: PrimaryNavId) {
-    setOpenMenu(["movies", "series", "music", "audiobooks", "forYou"].includes(id) ? id : null);
+  function showMenu(id: NavId) {
+    setOpenMenu(hasMenu(id) ? id : null);
     setOpenLibrary(null);
   }
 
@@ -181,8 +194,57 @@ export function TopNav({
     onSelect(section, libraryId, landing);
   }
 
+  /** A library's views, as one group of its menu. */
+  function views(section: AppSection, library: SiloLibrary) {
+    const kind = libraryKind(library)!;
+    return (
+      <div data-nav-callout-group>
+        {libraryViews(kind, hasCollections(library)).map(view => (
+          <CalloutButton key={view.id} icon={VIEW_ICONS[view.id]} onClick={() => selectSection(section, library.id, view.id)}>{view.label}</CalloutButton>
+        ))}
+      </div>
+    );
+  }
+
+  /** Libraries to pick from, each opening its views beside it. */
+  function cascade(section: AppSection, entries: SiloLibrary[], header: string) {
+    return (
+      <div className="nav-callout nav-library-callout" role="menu" aria-label={header}>
+        <div data-nav-callout-group>
+          {entries.map((library) => (
+            <div className="nav-library-entry" key={library.id}>
+              <button
+                type="button"
+                role="menuitem"
+                data-tv-focusable="true"
+                data-nav-callout-item="true"
+                data-nav-library={library.id}
+                aria-haspopup="menu"
+                aria-expanded={openLibrary === library.id}
+                onFocus={() => setOpenLibrary(library.id)}
+                onMouseEnter={() => setOpenLibrary(library.id)}
+                onClick={() => selectSection(section, library.id, opening(library))}
+              >
+                {/* A mixed library under Series takes the Series icon. */}
+                <CalloutIcon name={KIND_ICONS[section === "series" ? "series" : libraryKind(library)!]} />
+                <span>{library.name}</span>
+                <CalloutIcon name="chevron" />
+              </button>
+              {openLibrary === library.id ? (
+                <div className="nav-callout nav-library-subcallout" role="menu" aria-label={`${library.name} options`}>
+                  {views(section, library)}
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <header
+      ref={headerRef}
       className="tv-nav"
       onBlurCapture={(event) => {
         if (signingOut) return;
@@ -196,15 +258,22 @@ export function TopNav({
       <div className="brand-mark" role="img" aria-label="Hopper">
         <HopperLockup />
       </div>
-      <nav aria-label="Primary navigation">
+      {pins.length ? (
+        <div className="nav-measure" aria-hidden="true">
+          {pins.map(library => <span key={library.id} data-measure-pin><span className="nav-item-name">{library.name}</span></span>)}
+          <span data-measure-more>More</span>
+        </div>
+      ) : null}
+      <nav aria-label="Primary navigation" className={pins.length && fit.crowded ? "is-crowded" : undefined}>
         {navItems.map((item) => {
+          const library = item.library;
           const isActive = active === item.id
             || (item.id === "forYou" && (active === "favorites" || active === "watchlist"))
-            || (item.id === "search" && active === "search");
+            || (active === "pinned" && (library ? library.id === activeLibraryId : item.id === "more" && overflow.some(entry => entry.id === activeLibraryId)));
           return (
             <div
               key={item.id}
-              className={`nav-entry nav-entry-${item.id}`}
+              className={`nav-entry nav-entry-${item.id}${library ? " nav-entry-pinned" : ""}`}
               data-nav-entry={item.id}
               onMouseEnter={() => showMenu(item.id)}
             >
@@ -215,68 +284,42 @@ export function TopNav({
                 className={`nav-item ${isActive ? "active" : ""}`}
                 aria-current={isActive ? "page" : undefined}
                 aria-label={item.id === "search" ? "Search" : undefined}
-                aria-haspopup={["movies", "series", "music", "audiobooks", "forYou"].includes(item.id) ? "menu" : undefined}
+                aria-haspopup={hasMenu(item.id) ? "menu" : undefined}
                 aria-expanded={openMenu === item.id}
                 onFocus={() => showMenu(item.id)}
-                onClick={() => selectSection(item.id)}
+                onClick={(event) => {
+                  if (library) { selectSection("pinned", library.id, opening(library)); return; }
+                  // More isn't a page: OK goes into its menu.
+                  if (item.id === "more") {
+                    showMenu(item.id);
+                    event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-nav-library]")?.focus();
+                    return;
+                  }
+                  // A type with one library is that library's name, so it opens its view.
+                  const only = isLibraryMenu(item.id) && libraryMenus[item.id].libraries.length === 1 ? libraryMenus[item.id].libraries[0] : undefined;
+                  selectSection(item.id as AppSection, only?.id, only ? opening(only) : undefined);
+                }}
               >
                 {item.id === "search" ? (
                   <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
                     <circle cx="10.8" cy="10.8" r="6.3" />
                     <path d="m15.4 15.4 4.2 4.2" />
                   </svg>
-                ) : item.label}
+                ) : library ? <span className="nav-item-name">{item.label}</span> : item.label}
               </button>
+              {openMenu === item.id && library ? (
+                <div className="nav-callout" role="menu" aria-label={library.name}>{views("pinned", library)}</div>
+              ) : null}
+              {openMenu === item.id && item.id === "more" ? cascade("pinned", overflow, "More Libraries") : null}
               {openMenu === item.id && isLibraryMenu(item.id) ? (() => {
                 const menu = libraryMenus[item.id];
-                const sections = (library: SiloLibrary) => (
-                  <div data-nav-callout-group>
-                    {menu.landings(library).map(landing => (
-                      <CalloutButton key={landing.id} icon={landing.icon} onClick={() => selectSection(item.id, library.id, landing.id)}>{landing.label}</CalloutButton>
-                    ))}
-                  </div>
-                );
                 // One library: its sections are the whole menu, as on Android TV.
                 if (menu.libraries.length === 1) {
-                  const [library] = menu.libraries;
-                  return (
-                    <div className="nav-callout" role="menu" aria-label={library.name}>
-                      {sections(library)}
-                    </div>
-                  );
+                  const [only] = menu.libraries;
+                  return <div className="nav-callout" role="menu" aria-label={only.name}>{views(item.id, only)}</div>;
                 }
                 // Several: pick a library first (#249). Focus or Right shows its sections; OK opens it.
-                return (
-                  <div className="nav-callout nav-library-callout" role="menu" aria-label={menu.header}>
-                    <div data-nav-callout-group>
-                      {menu.libraries.map((library) => (
-                        <div className="nav-library-entry" key={library.id}>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            data-tv-focusable="true"
-                            data-nav-callout-item="true"
-                            data-nav-library={library.id}
-                            aria-haspopup="menu"
-                            aria-expanded={openLibrary === library.id}
-                            onFocus={() => setOpenLibrary(library.id)}
-                            onMouseEnter={() => setOpenLibrary(library.id)}
-                            onClick={() => selectSection(item.id, library.id, "recommended")}
-                          >
-                            <CalloutIcon name={menu.icon} />
-                            <span>{library.name}</span>
-                            <CalloutIcon name="chevron" />
-                          </button>
-                          {openLibrary === library.id ? (
-                            <div className="nav-callout nav-library-subcallout" role="menu" aria-label={`${library.name} options`}>
-                              {sections(library)}
-                            </div>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
+                return cascade(item.id, menu.libraries, menu.header);
               })() : null}
               {openMenu === item.id && item.id === "forYou" ? (
                 <div className="nav-callout" role="menu" aria-label="For You">
@@ -327,6 +370,9 @@ export function TopNav({
     </header>
   );
 }
+
+const KIND_ICONS: Record<LibraryKind, CalloutIconName> = { movies: "film", series: "series", mixed: "film", music: "music", audiobooks: "book" };
+const VIEW_ICONS: Record<LibraryLanding, CalloutIconName> = { recommended: "sparkles", browse: "grid", collections: "collections", authors: "series", series: "collections", alphabet: "grid", genres: "sparkles" };
 
 function ProfileMenuIcon({ name }: { name: "switch-profile" | "add-profile" | "requests" | "history" | "watch-party" | "settings" | "server" | "sign-out" }) {
   const paths: Record<typeof name, React.ReactNode> = {
@@ -465,11 +511,12 @@ export function ProfileAvatar({ session }: { session: Session }) {
 function isSiloAsset(value: string) {
   return Boolean(value) && !/^(https?:|data:image\/|preset:|\/profile-avatars\/)/i.test(value);
 }
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
 import { mediaHeaders } from "../api/credentials";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
 import { childsApp } from "../core/childProfile";
+import { fitPins, groupedLibraries, libraryKind, libraryViews, openingView, pinnedLibraries, type LibraryChoices, type LibraryGroup, type LibraryKind } from "../core/libraryMenu";
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
 import { serverRegistry } from "../core/serverRegistry";
 import type { Session, SiloLibrary } from "../types";
