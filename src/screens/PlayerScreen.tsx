@@ -3185,6 +3185,16 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
   }
 
+  /**
+   * A stream that failed is started again. Before a remote start's first frame it must stay the same
+   * attempt, the only one the server takes `started` for (#575): so a replan of the session, as
+   * Android TV recovers, not a new start.
+   */
+  function startOverAfter(active: PlaybackState, failure: PlaybackFailure) {
+    if (remotePort.unstarted()) void replanAfterFailure(active, failure);
+    else void resumeAfterOutage(sourcePosition());
+  }
+
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
@@ -3198,7 +3208,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
       allowNativeHls(false);
       clearError();
-      void resumeAfterOutage(sourcePosition());
+      if (remotePort.unstarted()) {
+        // The same plan in the other player: the server has nothing to do with it (#575).
+        const replacement = beginReplacement(true);
+        installReplacement(replacement, active);
+        dropReplacement(replacement);
+      } else void resumeAfterOutage(sourcePosition());
       return true;
     }
     // A file the TV would not play as it is: play it again over HLS, before any other recovery. Once:
@@ -3209,7 +3224,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       allowDirectPlay(false);
       directGivenUp.current = true;
       clearError();
-      void resumeAfterOutage(sourcePosition());
+      startOverAfter(active, failure);
       return true;
     }
     const failures = streamFailures.current;
@@ -3225,7 +3240,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     clearError();
     if (withoutDolby) {
       allowDolbyAudio(false);
-      void resumeAfterOutage(sourcePosition());
+      startOverAfter(active, failure);
     } else {
       void replanAfterFailure(active, failure);
     }
