@@ -1,3 +1,4 @@
+import type { UnavailableSeason } from "../core/seasonPicker";
 import type { CustomOverlayEntry } from "../core/cardOverlays";
 import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
@@ -2145,18 +2146,38 @@ export async function getEpisodes(session: Session, seriesId: string, seasonNumb
 }
 
 /**
- * Whether the server lists a season's episodes without files (#304): `available` in
- * `/capabilities/unavailable-episodes`, as Android's `unavailableEpisodesAvailable`. A 404 (an
- * older server) is false; any other failure throws, so a later read can ask again.
+ * What `/capabilities/unavailable-episodes` offers, as Android's `unavailableEpisodesSupport`: a
+ * season's episodes without files (#304), and with `unavailable_seasons` a series' seasons without
+ * any (#578). A 404 (an older server) is neither; any other failure throws, so a later read can ask
+ * again.
  */
-export async function getUnavailableEpisodesCapability(session: Session): Promise<boolean> {
+export async function getUnavailableSupport(session: Session): Promise<{ episodes: boolean; seasons: boolean }> {
   try {
-    const capability = await requestV2<{ state?: string; allowed?: boolean }>(session, "/capabilities/unavailable-episodes");
-    return capability.state === "available" && capability.allowed !== false;
+    const capability = await requestV2<{ state?: string; allowed?: boolean; unavailable_seasons?: boolean }>(session, "/capabilities/unavailable-episodes");
+    const episodes = capability.state === "available" && capability.allowed !== false;
+    return { episodes, seasons: episodes && capability.unavailable_seasons === true };
   } catch (reason) {
-    if (answeredWith(reason, 404)) return false;
+    if (answeredWith(reason, 404)) return { episodes: false, seasons: false };
     throw reason;
   }
+}
+
+export async function getUnavailableEpisodesCapability(session: Session): Promise<boolean> {
+  return (await getUnavailableSupport(session)).episodes;
+}
+
+/**
+ * A series' seasons that no library has a file for (`listCatalogItemUnavailableSeasons`), missing
+ * or upcoming as of the viewer's day `today`. Only asked where the capability offers it.
+ */
+export async function getUnavailableSeasons(session: Session, seriesId: string, today: string, libraryId?: string): Promise<UnavailableSeason[]> {
+  const query = libraryQuery(libraryId);
+  const data = await requestV2<{ items?: Array<{ content_id: string; season_number: number; state?: string; first_air_date?: string; aired_episode_count?: number; poster_url?: string }> }>(
+    session, `/catalog/items/${encodeURIComponent(seriesId)}/unavailable-seasons${query}${query ? "&" : "?"}today=${today}`
+  );
+  return (data.items ?? []).flatMap(season => season.state === "missing" || season.state === "upcoming"
+    ? [{ id: season.content_id, number: season.season_number, state: season.state, firstAirDate: season.first_air_date, airedCount: season.aired_episode_count ?? 0, posterUrl: season.poster_url || undefined }]
+    : []);
 }
 
 /** Every listed, dated episode of a season the library has no file for, aired or not (`listCatalogItemUnavailableEpisodes`). */
