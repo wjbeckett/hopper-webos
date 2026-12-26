@@ -41,12 +41,11 @@ Deliberate differences from the official TV apps (Android TV unless an entry say
 - When the server answers such a press with 404, 408 or 429 (the playback it named is gone, or the server timed out or is too busy), Hopper carries it out on the TV alone and shows the notice. Android TV shows the notice and the press does nothing. Other refusals do nothing on both. Decided by the maintainer on 2026-12-26.
 - Keeping a Silo Control group in step (#526) follows Android TV's thresholds, with these differences for a TV. Decided by the maintainer on 2026-12-26.
   - There is no change of speed, because the TV ignores it: a follower only stands still or seeks.
-  - In a file whose seeks land early, a follower seeks while playing and aims past the target by what earlier seeks came short by. Android TV has no such step.
+  - In a file whose seeks land early, a follower seeks while playing, aims past the target by the worst of the last five short landings plus 0.25 s, and holds what it gained. A direct-played file it hasn't seen seek is taken to come up to 1.6 s short. Android TV has no such step.
   - A follower leaves a paused gap alone when it is smaller than that shortfall, because seeking would make it worse.
   - Over hls.js a follower is held 0.1 s longer, because hls.js gains that over a hold.
   - The buffering controller counts no network stall for 8 s after a hold or seek that keeps the group in step.
   - No correction is made while the viewer is scanning the timeline.
-  - Proposed, waiting for the maintainer's decision: a follower aims past by the worst of a file's last five short landings plus 0.25 s, and takes a direct-played file it hasn't seen seek to come up to 1.6 s short.
   - Proposed, waiting for the maintainer's decision: the time to let go of a hold is learned only from holds, not from the first start of a join.
   - A join is measured, and corrected if need be, before the TV says it has started: a seek on a TV can land seconds early, and the server makes a TV within 2 s of the others the leader, which nothing then corrects.
   - A join of a paused group plays muted up to the leader's frame and stops there, because a stopped picture on a TV can report a position it isn't at.
