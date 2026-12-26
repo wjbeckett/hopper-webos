@@ -8,7 +8,11 @@ import type { HomeRail, Session } from "../types";
 export type HomeSectionLayout = { order: string[]; hidden: string[] };
 
 /** One Home row as the profile sees it, hidden rows included (`GET /profile/sections/settings`). */
-export type HomeRow = { id: string; title: string; hidden: boolean; custom: boolean; customized: boolean; position: number };
+export type HomeRow = {
+  id: string; title: string; hidden: boolean; custom: boolean; customized: boolean; position: number;
+  /** What the row shows: Add Row marks what is already on the page, and a delete checks it is still the same row. */
+  sectionType?: string; config?: Record<string, unknown>; itemLimit?: number; featured?: boolean;
+};
 
 /** A saved change to one row (`/profile/sections`). Members the editor doesn't know go back as they came. */
 export type RowOverride = {
@@ -20,8 +24,11 @@ export type RowOverride = {
   [member: string]: unknown;
 };
 
-/** What the viewer changed since the last save: a whole new order, and rows hidden or shown. */
-export type HomeRowEdit = { order?: string[]; hidden: Record<string, boolean> };
+/**
+ * What the viewer changed since the last save: a whole new order, rows hidden or shown, rows the
+ * profile added, and added rows it deleted (#595), each as the viewer saw it.
+ */
+export type HomeRowEdit = { order?: string[]; hidden: Record<string, boolean>; added?: HomeRow[]; removed?: HomeRow[] };
 
 function layoutKey(session: Session) {
   return `silo-webos-home-sections.${session.serverUrl}.${session.profileId ?? ""}`;
@@ -74,38 +81,99 @@ export function retainedOrder(ids: string[], remembered: string[]) {
   return [...known, ...Array.from(new Set(remembered)).filter(id => !known.includes(id))];
 }
 
-export const followedBy = (first: HomeRowEdit, next: HomeRowEdit): HomeRowEdit =>
-  ({ order: next.order ?? first.order, hidden: { ...first.hidden, ...next.hidden } });
+const idsOf = (rows: HomeRow[] = []) => new Set(rows.map(row => row.id));
 
-export const editedIds = (edit: HomeRowEdit): string[] => Array.from(new Set([...(edit.order ?? []), ...Object.keys(edit.hidden)]));
+export function followedBy(first: HomeRowEdit, next: HomeRowEdit): HomeRowEdit {
+  const gone = idsOf(next.removed);
+  const added = [...(first.added ?? []).filter(row => !gone.has(row.id)), ...(next.added ?? [])];
+  const removed = [...(first.removed ?? []), ...(next.removed ?? [])];
+  const order = next.order ?? (first.order
+    ? [...first.order.filter(id => !gone.has(id)), ...(next.added ?? []).map(row => row.id)]
+    : undefined);
+  return {
+    order,
+    hidden: Object.fromEntries(Object.entries({ ...first.hidden, ...next.hidden }).filter(([id]) => !gone.has(id))),
+    ...(added.length ? { added } : {}),
+    ...(removed.length ? { removed } : {})
+  };
+}
+
+export const editedIds = (edit: HomeRowEdit): string[] => Array.from(new Set([
+  ...(edit.order ?? []), ...Object.keys(edit.hidden), ...idsOf(edit.added), ...idsOf(edit.removed)
+]));
 
 export const isEmptyEdit = (edit: HomeRowEdit) => editedIds(edit).length === 0;
 
-/** The rows with the edit made. The editor shows this while the save is on its way. */
-export function withEdit(rows: HomeRow[], edit: HomeRowEdit): HomeRow[] {
-  const byId = new Map(rows.map(row => [row.id, row]));
-  const ordered = edit.order ? edit.order.map((id, position) => ({ ...byId.get(id)!, position })) : rows;
-  return ordered.map(row => row.id in edit.hidden ? { ...row, hidden: edit.hidden[row.id] } : row);
+/**
+ * The rows a save on `current` writes. A deleted row that is already gone is not one: its id could
+ * name an override the page no longer shows.
+ */
+export function targetsOn(current: HomeRow[], edit: HomeRowEdit): string[] {
+  const now = idsOf(current);
+  const removed = idsOf(edit.removed);
+  return editedIds(edit).filter(id => !removed.has(id) || now.has(id));
 }
 
 /**
+ * The rows with the edit's added rows at the end and its deleted rows gone. Positions can be
+ * sparse, so a new row goes one past the highest. A row the server already stored, although its
+ * answer was lost, is not added again.
+ */
+function withMembership(rows: HomeRow[], edit: HomeRowEdit): HomeRow[] {
+  const removed = idsOf(edit.removed);
+  const kept = rows.filter(row => !removed.has(row.id));
+  const ids = idsOf(kept);
+  let position = kept.reduce((highest, row) => Math.max(highest, row.position), -1);
+  return [...kept, ...(edit.added ?? []).filter(row => !ids.has(row.id)).map(row => ({ ...row, position: position += 1 }))];
+}
+
+/** The rows with the edit made. The editor shows this while the save is on its way. */
+export function withEdit(rows: HomeRow[], edit: HomeRowEdit): HomeRow[] {
+  const page = withMembership(rows, edit);
+  const byId = new Map(page.map(row => [row.id, row]));
+  const ordered = edit.order ? edit.order.map((id, position) => ({ ...byId.get(id)!, position })) : page;
+  return ordered.map(row => row.id in edit.hidden ? { ...row, hidden: edit.hidden[row.id] } : row);
+}
+
+/** JSON with its keys in order, so the same options compare the same. */
+export const stableJson = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) =>
+  entry && typeof entry === "object" && !Array.isArray(entry)
+    ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : 1))
+    : entry);
+
+/** Whether `other` is this row still showing the same thing, wherever it stands. */
+const isSameRow = (row: HomeRow, other: HomeRow) => row.custom === other.custom && row.sectionType === other.sectionType
+  && row.title === other.title && stableJson(row.config ?? {}) === stableJson(other.config ?? {});
+
+/**
  * The edit made on the rows the server has now, or null when they are no longer the ones the
- * viewer was arranging: a move sets every row's position, so a changed list needs a new choice.
+ * viewer was arranging: a move sets every row's position, so a changed list needs a new choice,
+ * and so does deleting a row another device has since made into a different one.
  */
 export function applyEdit(current: HomeRow[], edited: HomeRow[], edit: HomeRowEdit): HomeRow[] | null {
   const now = new Map(current.map(row => [row.id, row]));
-  const before = new Map(edited.map(row => [row.id, row]));
-  if (editedIds(edit).some(id => !now.has(id) || now.get(id)!.custom !== before.get(id)?.custom)) return null;
+  if ((edit.removed ?? []).some(seen => now.has(seen.id) && !isSameRow(now.get(seen.id)!, seen))) return null;
+  const page = withMembership(current, edit);
+  const editedPage = withMembership(edited, edit);
+  const byId = new Map(page.map(row => [row.id, row]));
+  const before = new Map(editedPage.map(row => [row.id, row]));
+  const removed = idsOf(edit.removed);
+  if (editedIds(edit).some(id => !removed.has(id) && (!byId.has(id) || byId.get(id)!.custom !== before.get(id)?.custom))) return null;
   if (edit.order) {
-    const same = (ids: string[]) => ids.length === current.length && ids.every((id, index) => id === current[index].id);
-    if (edit.order.length !== current.length || (!same(edit.order) && !same(edited.map(row => row.id)))) return null;
+    const same = (rows: HomeRow[]) => edit.order!.length === rows.length && rows.every((row, index) => row.id === edit.order![index]);
+    const ids = (rows: HomeRow[]) => rows.map(row => row.id).join("\n");
+    if (edit.order.length !== page.length || (!same(page) && ids(page) !== ids(editedPage))) return null;
   }
   return withEdit(current, edit);
 }
 
-export const editLanded = (rows: HomeRow[], edit: HomeRowEdit) =>
-  Object.entries(edit.hidden).every(([id, hidden]) => rows.find(row => row.id === id)?.hidden === hidden)
-  && (!edit.order || edit.order.join("\n") === rows.map(row => row.id).filter(id => edit.order!.includes(id)).join("\n"));
+export const editLanded = (rows: HomeRow[], edit: HomeRowEdit) => {
+  const ids = idsOf(rows);
+  return Object.entries(edit.hidden).every(([id, hidden]) => rows.find(row => row.id === id)?.hidden === hidden)
+    && (!edit.order || edit.order.join("\n") === rows.map(row => row.id).filter(id => edit.order!.includes(id)).join("\n"))
+    && (edit.added ?? []).every(row => ids.has(row.id))
+    && (edit.removed ?? []).every(row => !ids.has(row.id));
+};
 
 /** Admin rows are matched by section, rows the profile built by their override's own ID. */
 const rowKey = (row: HomeRow) => row.custom ? `custom:${row.id}` : `admin:${row.id}`;
@@ -140,6 +208,7 @@ export function readsAgree(rows: HomeRow[], saved: RowOverride[]): boolean {
 export function buildOverrides(rows: HomeRow[], saved: RowOverride[], edit: HomeRowEdit, scoped: boolean, newId: () => string): RowOverride[] {
   const byRow = savedByRow(saved);
   const targets = new Set(editedIds(edit));
+  const added = idsOf(edit.added);
   const kept = new Set<RowOverride>();
   const overrides: RowOverride[] = [];
   rows.forEach((row, position) => {
@@ -148,11 +217,21 @@ export function buildOverrides(rows: HomeRow[], saved: RowOverride[], edit: Home
     if (existing) {
       kept.add(existing);
       overrides.push({ ...existing, id: existing.id || newId(), position: edit.order ? position : existing.position, hidden: row.hidden });
+    } else if (added.has(row.id)) {
+      // A row the profile built only exists as its override, which takes the row's id.
+      overrides.push({
+        id: row.id, position: edit.order ? position : row.position, hidden: row.hidden, is_user_added: true,
+        user_section_type: row.sectionType, user_title: row.title, item_limit: row.itemLimit,
+        ...(row.config && Object.keys(row.config).length ? { user_config: row.config } : {})
+      });
     } else if (!row.custom && (edit.order || row.hidden)) {
       overrides.push({ id: newId(), section_id: row.id, hidden: row.hidden, ...(edit.order ? { position } : {}) });
     }
   });
-  return scoped ? overrides : [...saved.filter(override => !kept.has(override)), ...overrides];
+  if (scoped) return overrides;
+  // A server that replaces the whole page gets the rest back, without the deleted rows'.
+  const deleted = idsOf(edit.removed);
+  return [...saved.filter(override => !kept.has(override) && !(!override.section_id && deleted.has(override.id ?? ""))), ...overrides];
 }
 
 /** This TV's old layout as an edit: rows it never ranked stay in the places the server gives them. */
