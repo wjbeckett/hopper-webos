@@ -9,6 +9,7 @@ import { WatchPartyPicker, type PartyPickMode } from "../components/WatchPartyPi
 import { PartyBallot, PartySuggestionStrip, SuggestionMenu } from "../components/WatchPartySuggestions";
 import { episodeLabel } from "../core/episodeLabel";
 import {
+  changeTitle,
   chooseSelectionMode,
   currentParty,
   endParty,
@@ -20,7 +21,6 @@ import {
   partyCapabilities,
   queueSuggestion,
   removeSuggestion,
-  replaceTitle,
   returnEveryoneToLobby,
   setGuestPolicy,
   setLobbyReady,
@@ -451,11 +451,11 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
     returnToReplace.current = picking === "replace";
     setPicking(null);
   };
-  // The picker closes first and the party's title goes on; a refusal is told in the lobby.
+  // The picker closes first and the party's title goes on; a refused change is told in a notice.
   const send = (item: SiloItem) => {
     const selection = { contentId: item.Id, libraryId: item.LibraryId };
     closePicker();
-    if (picking === "replace") void run(() => replaceTitle(selection, pickedOver.current), `Couldn't switch the party to ${item.Name}.`);
+    if (picking === "replace") void run(() => changeTitle(selection, pickedOver.current, item.Name), "");
     else void run(() => stageTitle(selection), "Couldn't choose this title. Try again.");
   };
   if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} mode={picking} onClose={closePicker} onChosen={closePicker} onSend={send} />;

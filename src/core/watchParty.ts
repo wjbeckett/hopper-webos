@@ -39,7 +39,8 @@ import {
 } from "../api/watchParty";
 import { connectRoomSocket, type RoomConnection, type RoomEvent, type TransportAction } from "../api/watchPartySocket";
 import type { Session } from "../types";
-import { rankSuggestions } from "./watchPartyLobby";
+import { showAppNotice } from "./appNotice";
+import { partyErrorText, rankSuggestions } from "./watchPartyLobby";
 import { nextPingDelayMs, RoomClockEstimator } from "./roomClock";
 import type { RoomPlaybackRoom, ScheduledCommand } from "./roomPlaybackBinding";
 
@@ -303,6 +304,18 @@ export async function replaceTitle(selection: RoomSelection, revision: number): 
   } catch (cause) {
     void refreshRoom();
     throw cause;
+  }
+}
+
+/**
+ * `replaceTitle`, telling a refusal in a notice over any screen, as Android TV's toast does: the
+ * lobby it was asked from may be closed by the time the answer comes.
+ */
+export async function changeTitle(selection: RoomSelection, revision: number, name: string): Promise<void> {
+  try {
+    await replaceTitle(selection, revision);
+  } catch (cause) {
+    showAppNotice(partyErrorText(errorStatus(cause), `Couldn't switch the party to ${name}.`));
   }
 }
 
