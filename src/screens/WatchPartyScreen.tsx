@@ -5,10 +5,11 @@ import { serverPlaybackFeatures, WATCH_PARTY_PLAYBACK_FEATURES } from "../api/pl
 import { errorStatus, watchPartyUsable, type RoomSnapshot, type SelectionMode, type Suggestion, type WatchPartyCapabilities } from "../api/watchParty";
 import { JoinCodeDialog } from "../components/JoinCodeDialog";
 import { placeRailItem } from "../navigation/spatial";
-import { WatchPartyPicker } from "../components/WatchPartyPicker";
+import { WatchPartyPicker, type PartyPickMode } from "../components/WatchPartyPicker";
 import { PartyBallot, PartySuggestionStrip, SuggestionMenu } from "../components/WatchPartySuggestions";
 import { episodeLabel } from "../core/episodeLabel";
 import {
+  changeTitle,
   chooseSelectionMode,
   currentParty,
   endParty,
@@ -224,8 +225,12 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [modal, setModal] = useState<Modal>(null);
-  /** The picker: "stage" for a host-pick host's pick, "suggest" for everyone else's suggestion. */
-  const [picking, setPicking] = useState<"stage" | "suggest" | null>(null);
+  /** The picker: a host-pick host's pick ("stage", or "replace" while playing), everyone else's suggestion. */
+  const [picking, setPicking] = useState<PartyPickMode | null>(null);
+  /** The selection a replacing pick was opened over. */
+  const pickedOver = useRef(0);
+  /** Back from a replacing pick, or a refused one, returns to Choose something else. */
+  const returnToReplace = useRef(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
@@ -293,7 +298,7 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
   /** The suggestion card focused last, by position, for the focus recovery when cards go. */
   const lastIndex = useRef(-1);
   useEffect(() => {
-    const onKey = () => { moved.current = true; };
+    const onKey = () => { moved.current = true; returnToReplace.current = false; };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
@@ -306,7 +311,8 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
       if (moved.current && inLobby && !onPrimary) return;
       // Focus lost with a card the viewer was on: the card recovery below puts it on a neighbour.
       if (moved.current && !inLobby && lastIndex.current >= 0 && document.querySelector(".party-suggestions [data-tv-focusable='true']")) return;
-      (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
+      const replace = returnToReplace.current ? document.querySelector<HTMLElement>(".party-replace") : null;
+      (replace ?? primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
     };
     const frame = requestAnimationFrame(claim);
     const later = window.setTimeout(() => { if (!moved.current) claim(); }, 300);
@@ -351,8 +357,9 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function openPicker(kind: "stage" | "suggest") {
+  function openPicker(kind: PartyPickMode) {
     moved.current = false;
+    pickedOver.current = room.selectionRevision;
     setPicking(kind);
   }
 
@@ -370,6 +377,12 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
       else (primaryRef.current ?? document.querySelector<HTMLElement>(".party-lobby [data-tv-focusable='true']"))?.focus();
     });
   };
+  // A replacing pick belongs to the title it was opened over: once the party has left it, or this
+  // viewer no longer picks, the picker closes and nothing is sent.
+  const mayReplace = secondaryAction(room, primary) === "choose-something-else";
+  useEffect(() => {
+    if (picking === "replace" && (!mayReplace || room.selectionRevision !== pickedOver.current)) { moved.current = false; setPicking(null); }
+  }, [picking, mayReplace, room.selectionRevision]);
   const menuSuggestion = menuFor ? suggestions.find(suggestion => suggestion.id === menuFor) ?? null : null;
   // The suggestion went away (removed, promoted) while its menu was open.
   useEffect(() => { if (menuFor && !menuSuggestion) closeMenu(); });
@@ -432,8 +445,17 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
 
   // The host's Choose a title: the picker takes the screen until a pick lands or Back leaves it.
   // Back returns focus to the lobby's one action.
-  const closePicker = () => { moved.current = false; setPicking(null); };
-  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} suggest={picking === "suggest"} onClose={closePicker} onChosen={closePicker} />;
+  const closePicker = () => {
+    moved.current = false;
+    returnToReplace.current = picking === "replace";
+    setPicking(null);
+  };
+  // The picker closes first and the party's title goes on; a refusal is told in a notice.
+  const replace = (item: SiloItem) => {
+    closePicker();
+    void run(() => changeTitle({ contentId: item.Id, libraryId: item.LibraryId }, pickedOver.current, item.Name), "");
+  };
+  if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} mode={picking} onClose={closePicker} onChosen={closePicker} onReplace={replace} />;
 
   const secondary = secondaryAction(room, primary);
   const hero = lobbyHero(room, suggestions);
@@ -503,6 +525,9 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback }: { session: 
             {secondary === "change-title" ? (
               <button type="button" data-tv-focusable="true" className="tv-button secondary" aria-disabled={busy}
                 onClick={() => { if (!busy) openPicker("stage"); }}>Change title</button>
+            ) : secondary === "choose-something-else" ? (
+              <button type="button" data-tv-focusable="true" className="tv-button secondary party-replace" aria-disabled={busy || !connected}
+                onClick={() => { if (!busy && connected) openPicker("replace"); }}>Choose something else</button>
             ) : secondary === "suggest" && rights.canSuggest ? (
               <button type="button" data-tv-focusable="true" className="tv-button secondary"
                 onClick={() => openPicker("suggest")}>{primary.kind === "start" ? "Suggest" : "Suggest a title"}</button>

@@ -13,6 +13,7 @@ import {
   listSuggestions,
   promoteSuggestion,
   reportSourceFallback,
+  selectNow,
   setSelectionMode,
   setVote,
   getMemberStates,
@@ -38,7 +39,8 @@ import {
 } from "../api/watchParty";
 import { connectRoomSocket, type RoomConnection, type RoomEvent, type TransportAction } from "../api/watchPartySocket";
 import type { Session } from "../types";
-import { rankSuggestions } from "./watchPartyLobby";
+import { showAppNotice } from "./appNotice";
+import { partyErrorText, rankSuggestions } from "./watchPartyLobby";
 import { nextPingDelayMs, RoomClockEstimator } from "./roomClock";
 import type { RoomPlaybackRoom, ScheduledCommand } from "./roomPlaybackBinding";
 
@@ -77,6 +79,8 @@ let rawSuggestions: Suggestion[] = [];
 let votedIds = new Set<string>();
 /** Counts socket suggestion broadcasts, so an HTTP read that overlapped one keeps its newer tallies. */
 let socketSuggestionsSeq = 0;
+/** Counts socket room snapshots, so an HTTP answer that one overtook doesn't replace it. */
+let socketSnapshotSeq = 0;
 const listeners = new Set<Listener>();
 const capabilities = new Map<string, WatchPartyCapabilities>();
 
@@ -167,6 +171,9 @@ function onEvent(event: RoomEvent) {
       break;
     case "snapshot":
       if (event.room.roomId !== party.proof.roomId) return;
+      // An older state than the one here, such as one an HTTP answer has overtaken.
+      if (event.room.phase !== "ended" && event.room.generation < party.room.generation) return;
+      socketSnapshotSeq += 1;
       party = { ...party, room: event.room };
       attachEcho = event.room.attachedSessionId ? { epoch: connectionEpoch, sessionId: event.room.attachedSessionId } : null;
       if (event.room.phase === "ended") { finish("ended"); return; }
@@ -216,17 +223,26 @@ function finish(reason: PartyEndReason) {
   publish();
 }
 
-/** Takes a room answer from the HTTP side, when it is still this party's room. */
-function applyRoom(room: RoomSnapshot) {
+/**
+ * Takes a room answer from the HTTP side, when it is still this party's room and no older than the
+ * state here, as Android's repository does: a newer `generation` wins, and an equal one only when
+ * no socket snapshot arrived since the request started (`seqAtRequest`), so a slow answer never
+ * takes the room back.
+ */
+function applyRoom(room: RoomSnapshot, seqAtRequest: number) {
   if (!party || room.roomId !== party.proof.roomId) return;
+  const newer = room.phase === "ended" || room.generation > party.room.generation
+    || (room.generation === party.room.generation && socketSnapshotSeq === seqAtRequest);
+  if (!newer) return;
   party = { ...party, room };
   publish();
 }
 
 async function refreshRoom() {
   if (!party || !partySession) return;
+  const seq = socketSnapshotSeq;
   try {
-    applyRoom(await getRoom(partySession, party.proof));
+    applyRoom(await getRoom(partySession, party.proof), seq);
   } catch {
     // The socket's next snapshot covers it.
   }
@@ -237,7 +253,10 @@ export async function hostParty(session: Session, stage?: RoomSelection): Promis
   leaveParty();
   const entry = await createRoom(session, "host_pick");
   adopt(session, entry.proof, entry.room);
-  if (stage) applyRoom(await stageSelection(session, entry.proof, stage));
+  if (stage) {
+    const seq = socketSnapshotSeq;
+    applyRoom(await stageSelection(session, entry.proof, stage), seq);
+  }
 }
 
 /** Joins by an 8-character code. Leaves any party this TV is in. */
@@ -280,11 +299,70 @@ async function roomAction(call: (session: Session, proof: RoomProof) => Promise<
   const current = party;
   const session = partySession;
   if (!current || !session) throw new Error("You're not in a Watch Party.");
-  applyRoom(await call(session, current.proof));
+  const seq = socketSnapshotSeq;
+  applyRoom(await call(session, current.proof), seq);
 }
 
 export function stageTitle(selection: RoomSelection): Promise<void> {
   return roomAction((session, proof) => stageSelection(session, proof, selection));
+}
+
+/**
+ * Host-pick host while the party plays: everyone switches to this title now. `revision` is the
+ * selection the host chose over. Nothing is sent once the party plays another one, is back in the
+ * lobby (where this would start the title without a press on Start) or can't be heard from.
+ * Never retried: an answer that doesn't come is read back from the room.
+ */
+export async function replaceTitle(selection: RoomSelection, revision: number): Promise<void> {
+  if (!party || party.connection !== "open" || party.room.phase !== "playing" || party.room.selectionRevision !== revision) {
+    throw new Error("The party has moved on.");
+  }
+  try {
+    await roomAction((session, proof) => selectNow(session, proof, selection));
+  } catch (cause) {
+    void refreshRoom();
+    throw cause;
+  }
+}
+
+/**
+ * `replaceTitle`, telling a refusal in a notice over any screen, as Android TV's toast does: the
+ * lobby it was asked from may be closed by the time the answer comes.
+ */
+export async function changeTitle(selection: RoomSelection, revision: number, name: string): Promise<void> {
+  try {
+    await replaceTitle(selection, revision);
+  } catch (cause) {
+    showAppNotice(partyErrorText(errorStatus(cause), `Couldn't switch the party to ${name}.`));
+  }
+}
+
+/**
+ * Reads the title the room moved to under a player, for the player that follows. Only the newest
+ * one is opened when the room moves again meanwhile. "lobby" when there is nothing to play, and
+ * null when `stillWanted` says the viewer has left the old player.
+ */
+export async function followSelection<T>(
+  room: RoomSnapshot,
+  read: (contentId: string, libraryId?: string) => Promise<T>,
+  stillWanted: () => boolean
+): Promise<{ item: T; room: RoomSnapshot } | "lobby" | null> {
+  let target = room;
+  for (;;) {
+    if (!target.selectedContentId) return "lobby";
+    let answer: { item: T } | null;
+    try {
+      answer = { item: await read(target.selectedContentId, target.selectedLibraryId) };
+    } catch {
+      answer = null;
+    }
+    if (!stillWanted()) return null;
+    const latest = party?.room.roomId === target.roomId ? party.room : null;
+    if (!latest || latest.phase !== "playing") return "lobby";
+    // A title that couldn't be read matters only while the room is still on it.
+    if (latest.selectionRevision === target.selectionRevision) return answer ? { item: answer.item, room: latest } : "lobby";
+    target = latest;
+  }
 }
 
 export function startForEveryone(): Promise<void> {
@@ -564,9 +642,10 @@ export async function requestSourceFallback(selectionRevision: number, failedFil
   const session = partySession;
   const approved = FALLBACK_REASONS.find(candidate => candidate === reason?.trim().toLowerCase());
   if (!current || !session || !approved || current.room.selectionRevision !== selectionRevision) return false;
+  const seq = socketSnapshotSeq;
   try {
     const room = await reportSourceFallback(session, current.proof, selectionRevision, String(failedFileId), approved);
-    applyRoom(room);
+    applyRoom(room, seq);
     return room.selectionRevision !== selectionRevision;
   } catch {
     return false;
