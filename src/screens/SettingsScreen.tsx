@@ -44,7 +44,6 @@ import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
 import { audiobooksShown, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
-import { setShowMissingEpisodes, showMissingEpisodes } from "../core/missingEpisodes";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
@@ -437,7 +436,6 @@ export function SettingsScreen({
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
   const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
-  const [missingEpisodes, setMissingEpisodes] = useState(showMissingEpisodes);
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
@@ -1076,7 +1074,6 @@ export function SettingsScreen({
           {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
           {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
           {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
-          {toggleRow("missing-episodes", "Show Missing Episodes", missingEpisodes, () => { const next = !missingEpisodes; setMissingEpisodes(next); setShowMissingEpisodes(next); })}
         </section>
         {renderSeekGroup("Video", "video")}
         {renderSeekGroup("Audiobooks", "audiobook")}
@@ -1704,7 +1701,6 @@ export function SettingsScreen({
       case "playback.next_up_prompt_seconds": return "How long before the end Next Up appears.";
       case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
       case "player.passout_threshold": return "Episodes played in a row before Silo asks if you're still watching.";
-      case "missing-episodes": return "Lists aired episodes that aren't in your library.";
       case "player.hdr_enabled":
       case "player.dolby_vision_enabled":
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";

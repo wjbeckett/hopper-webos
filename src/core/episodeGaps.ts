@@ -78,10 +78,9 @@ export function groupMissingRuns<T extends Episode>(missing: EpisodeGap<T>[], sh
  * `unfolded`, where a fold card sits at each end of the run instead. At equal numbers the real
  * episode comes first.
  */
-export function seasonRail<T extends Episode>(episodes: T[], unavailable: T[], today: string, unfolded: ReadonlySet<string>, showMissing = true): RailEntry<T>[] {
+export function seasonRail<T extends Episode>(episodes: T[], unavailable: T[], today: string, unfolded: ReadonlySet<string>): RailEntry<T>[] {
   const real: RailEntry<T>[] = episodes.map(episode => ({ type: "episode", key: episode.Id, episode }));
-  // With missing episodes turned off (Settings → Playback), only upcoming ones join the row.
-  const gaps = splitGaps(unavailable, episodes, today).filter(gap => showMissing || gap.kind !== "missing");
+  const gaps = splitGaps(unavailable, episodes, today);
   if (!gaps.length) return real;
   const upcoming = gaps.filter(gap => gap.kind === "upcoming");
   const shownNumbers = [
