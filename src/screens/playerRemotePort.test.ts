@@ -49,6 +49,8 @@ vi.mock("hls.js", () => ({
 vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
+  // A failed stream asks whether its session is still there (#514): it is.
+  reportProgress: vi.fn(() => Promise.resolve()),
   startPlaybackV3: vi.fn((...args: unknown[]) => {
     server.starts.push(args);
     const attemptId = (args[10] as { attemptId?: string } | undefined)?.attemptId ?? "a1";
