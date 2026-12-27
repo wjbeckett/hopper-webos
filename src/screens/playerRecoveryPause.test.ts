@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiError, NetworkError } from "../api/errors";
 import { replanPlaybackV3, reportProgress, startPlaybackV3 } from "../api/playback";
+import type { RemotePlayer } from "../control/hub";
+import { registerRemotePlayer } from "../control/hub";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
@@ -23,8 +25,9 @@ vi.mock("../api/playback", async original => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type Kind = { delivery: string; protocol?: string; audio?: string };
-const planFor = (id: string, { delivery, protocol = "http", audio }: Kind) => ({ protocol_version: 3, plan_id: id, plan_attempt_key: id, session_id: "S", delivery, stream: { url: `/s/${id}.${protocol === "hls" ? "m3u8" : "mp4"}`, protocol }, timeline: { source_start_seconds: 0, player_start_seconds: 0, timeline_offset_seconds: 0, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: 0, seek_window_end_seconds: null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [], claims: audio ? { audio: { codec: audio } } : undefined });
+/** `seekEnd`: how far a seek can go without a new stream. */
+type Kind = { delivery: string; protocol?: string; audio?: string; seekEnd?: number };
+const planFor = (id: string, { delivery, protocol = "http", audio, seekEnd }: Kind) => ({ protocol_version: 3, plan_id: id, plan_attempt_key: id, session_id: "S", delivery, stream: { url: `/s/${id}.${protocol === "hls" ? "m3u8" : "mp4"}`, protocol }, timeline: { source_start_seconds: 0, player_start_seconds: 0, timeline_offset_seconds: 0, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: 0, seek_window_end_seconds: seekEnd ?? null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [], claims: audio ? { audio: { codec: audio } } : undefined });
 
 const session = { serverUrl: "http://silo.test", accessToken: "t", userId: "u", profileId: "p", username: "u" } as unknown as Session;
 const watch = { content_id: "m1", title: "A Film", versions: [{ file_id: 1, duration: 6000, resolution: "1080p", codec_video: "h264", codec_audio: "aac", audio_tracks: [], subtitle_tracks: [], chapters: [] }] };
@@ -140,5 +143,122 @@ describe("a stream started again after a failure on a TV", () => {
     await wait(20);
     await load();
     expect(play).toHaveBeenCalled();
+  });
+});
+
+describe("what the next failure goes by", () => {
+  const converted: Kind = { delivery: "server_transcode_hls", seekEnd: 5 };
+  const phone = () => vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer;
+  const command = async (body: object) => { await act(async () => { phone().command(body as never); }); await wait(20); };
+  const src = () => video().getAttribute("src")!;
+  /** The new stream has its metadata, so it is told to play or left stopped; whether it was told. */
+  const starts = async () => {
+    play.mockClear();
+    await load();
+    return play.mock.calls.length > 0;
+  };
+  /** A request whose answer the test gives. */
+  const held = () => {
+    let answer!: () => void;
+    const gate = new Promise<void>(resolve => { answer = resolve; });
+    return { gate, answer: async () => { await act(async () => answer()); await wait(20); } };
+  };
+  const holdRecovery = () => {
+    const recovery = held();
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => {
+      await recovery.gate;
+      return { ...state, plan: planFor(`p${++ids}`, converted) } as never;
+    });
+    return recovery;
+  };
+
+  it.each([
+    ["a seek that needs a new stream", { name: "seek", seconds: 300 }],
+    ["a quality pick", { name: "set_quality", value: "720p" }]
+  ])("is not a pause from before %s, when that stream fails before it plays", async (_name, change) => {
+    await open(converted);
+    await press("MediaPause", 19);
+    await command(change);
+    expect(src()).toContain("/s/p2.");
+    expect(await starts()).toBe(true);
+    await tvError(3, false);
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    expect(vi.mocked(reportProgress).mock.calls.slice(-1)[0][3]).toBe(false);
+    expect(await starts()).toBe(true);
+  });
+
+  it("is not a pause from before Try Again", async () => {
+    await open(converted);
+    await press("MediaPause", 19);
+    vi.mocked(replanPlaybackV3).mockRejectedValue(new Error("no plan"));
+    vi.mocked(startPlaybackV3).mockRejectedValueOnce(new Error("refused"));
+    await tvError(3, false);
+    const again = () => Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Try Again");
+    await vi.waitFor(() => expect(again()).toBeDefined());
+    const before = src();
+    await act(async () => again()!.click());
+    await vi.waitFor(() => expect(src()).not.toBe(before));
+    expect(await starts()).toBe(true);
+  });
+
+  it.each([
+    ["the Pause key", () => press("MediaPause", 19)],
+    ["a phone", () => command({ name: "pause" })]
+  ])("is a pause from %s while the video reads paused after its failure", async (_name, pause) => {
+    await open(converted);
+    const check = held();
+    vi.mocked(reportProgress).mockImplementationOnce(async () => { await check.gate; });
+    await tvError(3, false);
+    await pause();
+    await check.answer();
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    expect(await starts()).toBe(false);
+  });
+
+  it.each([
+    ["the Pause key", () => press("MediaPause", 19)],
+    ["a phone", () => command({ name: "pause" })]
+  ])("is a pause from %s while the recovery is on its way", async (_name, pause) => {
+    await open(converted);
+    const recovery = holdRecovery();
+    await tvError(3, false);
+    await pause();
+    await recovery.answer();
+    expect(src()).toContain("/s/p2.");
+    expect(await starts()).toBe(false);
+  });
+
+  it("is a pause pressed while a restart for a lost session is on its way", async () => {
+    await open(converted);
+    lost();
+    const restart = held();
+    vi.mocked(startPlaybackV3).mockImplementationOnce(async () => {
+      await restart.gate;
+      return { plan: planFor(`p${++ids}`, converted), playbackAttemptId: "b", planAttemptId: "pb", capKbps: null, quality: "auto" } as never;
+    });
+    await tvError(2, false);
+    await press("MediaPause", 19);
+    await restart.answer();
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    expect(await starts()).toBe(false);
+  });
+
+  it("is a pause pressed after a seek, before its stream is in", async () => {
+    await open(converted);
+    const seek = holdRecovery();
+    await command({ name: "seek", seconds: 300 });
+    await press("MediaPause", 19);
+    await seek.answer();
+    expect(src()).toContain("/s/p2.");
+    expect(await starts()).toBe(false);
+  });
+
+  it("is a pause pressed with a playing event still to come", async () => {
+    await open(converted);
+    await press("MediaPause", 19);
+    await act(async () => { video().dispatchEvent(new Event("playing")); });
+    await tvError(3, false);
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    expect(await starts()).toBe(false);
   });
 });

@@ -805,11 +805,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
   const pausedBeforeStart = useRef(false);
   /**
-   * The viewer, or someone for them, asked for the picture to stand. A restart after a failure goes
-   * by this and not by the video: the TV marks a failed video paused right after its first error,
-   * though nobody paused it (#514).
+   * The one record of whether a pause is wanted: the viewer, or a phone or a party for them, asked
+   * for the picture to stand, and nobody has asked for it to play since. Every Pause sets it and
+   * every Play clears it, and `installPlan` starts a new stream by it. Never read from the video,
+   * which the TV marks paused after a failed stream's first error (#514). `count` is how many
+   * pauses there have been, so a change can tell one pressed after it from one that was there.
    */
-  const pauseAsked = useRef(false);
+  const pauses = useRef({ asked: false, count: 0 });
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
   /** A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch). */
@@ -1057,12 +1059,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     remotePort.failed(code);
   }, [session, sourcePosition]);
 
-  const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS, unasked = false) => {
+  const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS, unasked = false, playsOn?: number) => {
     // A seek, quality pick or restart answered after the film ended (#446): stop it, don't play it.
     if (filmEndingRef.current.hasEnded()) { void stopPlayback(session, next.plan.session_id).catch(() => undefined); return; }
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
-    // Paused on the stream being replaced. A change nobody at this TV asked for must not undo that.
-    const stayPaused = unasked && (hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused());
     stateRef.current = next;
     renewingSession.current = false;
     // There is something to play: the move to this title is no longer on the clock (#587).
@@ -1077,6 +1077,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       upNextHandled.current = false;
     }
     partyMount.current += 1;
+    // A seek or a pick of the viewer's (`playsOn`: the pauses there had been when they made it) plays
+    // on from a pause that was already there, not from one pressed since. Any other new stream, a
+    // restart after a failure above all, stands where a pause is wanted.
+    if (playsOn === pauses.current.count) pauses.current.asked = false;
+    if (pauses.current.asked) {
+      pausedBeforeStart.current = true;
+      if (!remotePort.holding()) setPlaying(false);
+    }
     // In a party every new stream starts paused unless the room is playing; the room's next command moves it.
     if (partyRef.current) {
       const room = currentParty()?.room;
@@ -1089,10 +1097,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Paused or held for another device (#526): the new stream waits on its first frame too.
       pausedBeforeStart.current = true;
       if (!remotePort.holding()) setPlaying(false);
-    } else if (stayPaused) {
-      pausedBeforeStart.current = true;
-      setPlaying(false);
     }
+    // A stream that is to play leaves no pause behind it, such as one a party's room has moved past.
+    if (!pausedBeforeStart.current) pauses.current.asked = false;
     remotePort.installed(pausedBeforeStart.current, unasked);
     hlsLoading.current = false;
     tvHlsPlayer.current = false;
@@ -1167,8 +1174,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Another device's pause or hold (#526) leaves them as they are.
       if (pausedBeforeStart.current) {
         pausedBeforeStart.current = false;
-        // Left stopped on its first frame, whoever asked for that.
-        pauseAsked.current = true;
+        // Left stopped on its first frame, whoever asked for that; a hold is no pause.
+        if (!remotePort.holding()) pauses.current.asked = true;
         if (!remotePort.parks() && !unasked) setHud(true);
         return;
       }
@@ -1259,8 +1266,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           // A pause made during a start the TV's player didn't finish (#357) holds here too.
           if (pausedBeforeStart.current) {
             pausedBeforeStart.current = false;
-            pauseAsked.current = true;
-            if (!remotePort.holding()) setPlaying(false);
+            if (!remotePort.holding()) { pauses.current.asked = true; setPlaying(false); }
             if (!remotePort.parks() && !unasked) setHud(true);
             return;
           }
@@ -2015,11 +2021,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       reanchoring.current = generation;
       reanchorTarget.current = target;
       const askedAt = performance.now();
+      const since = pauses.current.count;
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
         .then(next => {
           // Not over a restart that has closed this session meanwhile.
           if (generation !== seekGeneration.current || closedSessions.current.has(active.plan.session_id)) return;
-          installPlan(next);
+          installPlan(next, undefined, false, since);
           const now = performance.now();
           clientDiagnostic("skip: Silo opened a new stream", { target, answeredMs: Math.round(now - askedAt), playerStart: next.plan.timeline.player_start_seconds, tvPlayer: tvHlsPlayer.current });
           // hls.js reports its own stalls; the TV's player can stand still without a word (#416).
@@ -2088,7 +2095,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Installs the replacement, started where the viewer has gone since it was asked for. A plan that
    * can't start there is installed as it came and then seeks there, as any seek does.
    */
-  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false) => {
+  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false, playsOn?: number) => {
     const seeks = replacementSeeks.current;
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
@@ -2100,7 +2107,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       seeks.drop(recovery.current.replacement);
     }
     if (target != null) clearPendingSeek();
-    installPlan(state, undefined, unasked);
+    installPlan(state, undefined, unasked, playsOn);
     if (seekAfter != null) seekToPosition(seekAfter, heldSeekFailed.current);
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
@@ -2564,6 +2571,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     let waited = false;
     /** The pick found the session gone and is being sent to the new one. */
     let renewed = false;
+    const since = pauses.current.count;
     for (;;) {
       if (!quiet && changeInFlight()) {
         waited = true;
@@ -2644,8 +2652,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // In a party the room's stall count and reload pacing start over with the new quality.
         if (pick) partyPlayback.binding.current?.onQualityChanged();
         // The new session stands paused if the viewer had paused, and so does the pick made on it.
-        if (renewed) keepPause();
-        installReplacement(replacement, next, quiet);
+        // Sent again to a new session, the pick stands as that one does.
+        installReplacement(replacement, next, quiet, quiet || renewed ? undefined : since);
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
         // With another pick waiting, or a picker open again, focus stays where the viewer has it.
@@ -2750,18 +2758,19 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
     const replacement = beginReplacement();
     awaitedChanges.current.set(replacement, { planId: active.plan.plan_id });
+    const since = pauses.current.count;
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
       const added = refreshed.plan.subtitle.inventory.filter(track => !known.has(track.track_id));
       if (!stillReplaces(replacement)) return false;
-      if (!added.length) { installReplacement(replacement, refreshed); return false; }
+      if (!added.length) { installReplacement(replacement, refreshed, false, since); return false; }
       const track = added[added.length - 1];
       if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
       // The next request starts from here, seeks made so far included.
       replacementSeeks.current.asked(replacement);
       const selected = await replanPlaybackV3(session, refreshed, "track_change", sourcePosition(), qualityRef.current, { audio: refreshed.plan.selected_tracks.audio, subtitle: { id: track.track_id, index: track.combined_index } });
       if (!stillReplaces(replacement)) return false;
-      installReplacement(replacement, selected);
+      installReplacement(replacement, selected, false, since);
       return true;
     } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }
@@ -2890,7 +2899,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (remotePort.holding()) setPlaying(false);
     remotePort.released();
     remotePort.paused();
-    pauseAsked.current = true;
+    pauses.current.asked = true;
+    pauses.current.count += 1;
     if (notPlayingYet()) {
       pausedBeforeStart.current = true;
       bufferQuality.noteStarting(false);
@@ -2911,7 +2921,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
-    pauseAsked.current = false;
+    pauses.current.asked = false;
     remotePort.released();
     if (notPlayingYet()) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
@@ -3209,6 +3219,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   };
   reopenEarlyEnd.current = () => {
     clearError();
+    pauses.current.asked = false;
     startingAt.current = sourcePosition();
     void resumeAfterOutage(startingAt.current);
   };
@@ -3216,7 +3227,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The lost session gets no stop, and the one that replaces it starts as this one stands. */
   function noteLostSession(sessionId: string) {
     lostSessions.current.add(sessionId);
-    keepPause();
   }
 
   // The server no longer has this session: start another with the same file, tracks and pause state,
@@ -3240,6 +3250,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       setUpNextCard(null);
       upNextHandled.current = false;
       pausedBeforeStart.current = false;
+      pauses.current.asked = false;
     }
     clearError();
     renewingSession.current = true;
@@ -3322,6 +3333,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   function tryAgain() {
     if (failure == null) return;
+    pauses.current.asked = false;
     clientDiagnostic("trying again", { at: failedAt.current });
     streamFailures.current = { count: 0, at: 0 };
     outageRestarts.current = 0;
@@ -3344,8 +3356,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (outageWait.current) return true;
     if (outageRestarts.current >= MAX_OUTAGE_RESTARTS) return false;
     const at = sourcePosition();
-    // A viewer who had paused stays paused when the stream comes back.
-    keepPause();
     // No answer before the first frame: another device is not kept waiting (#526).
     remotePort.failed("network");
     setOutage(true);
@@ -3398,11 +3408,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     else void resumeAfterOutage(sourcePosition());
   }
 
-  /** Before a failed stream is started again: a viewer who had paused stays paused on the new one. */
-  function keepPause() {
-    if (pauseAsked.current) pausedBeforeStart.current = true;
-  }
-
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
@@ -3415,7 +3420,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       clientDiagnostic("the TV's HLS player failed; starting again with hls.js", { reason });
       if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
       allowNativeHls(false);
-      keepPause();
       clearError();
       if (remotePort.unstarted()) {
         // The same plan in the other player: the server has nothing to do with it (#575).
@@ -3432,7 +3436,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);
       directGivenUp.current = true;
-      keepPause();
       clearError();
       startOverAfter(active, failure);
       return true;
@@ -3444,7 +3447,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     failures.count += 1;
     const step = recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: failures.count, dolby: isDolbyAudio(active.plan.claims?.audio?.codec) });
     if (step === "give_up") return false;
-    keepPause();
     const withoutDolby = step === "without_dolby";
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
     if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
@@ -3537,7 +3539,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // The errors of a stream that is closed or being replaced say nothing.
     if (closedSessions.current.has(id) || restartId.current || checkingSession.current === planId) return;
     checkingSession.current = planId;
-    const report = reportProgress(session, id, sourcePosition(), pauseAsked.current).then(() => null, (reason: unknown) => reason);
+    const report = reportProgress(session, id, sourcePosition(), pauses.current.asked).then(() => null, (reason: unknown) => reason);
     const late = new Promise<null>(resolve => window.setTimeout(() => resolve(null), SESSION_CHECK_MS));
     void Promise.race([report, late]).then(reason => {
       // A newer plan's check may be under way by now, and stays.
@@ -3845,6 +3847,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           }
           // In a group a dedicated key asks for what it says, whatever this screen shows just now.
           else if (mediaKey !== "playpause" && groupPress(mediaKey)) noteViewerActivity();
+          else if (mediaKey === "pause" && !partyRef.current) { noteViewerActivity(); pauseVideo(); }
           else if (mediaKey === "playpause" || (mediaKey === "play") === paused) togglePlayPause();
         }
         return;
@@ -4395,7 +4398,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { pauseAsked.current = false; hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; sessionRenewed.current = false; notePresented(); }}
+      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; sessionRenewed.current = false; notePresented(); }}
       onCanPlay={event => {
         setBuffering(false);
         // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
