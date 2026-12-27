@@ -6664,3 +6664,21 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-details h2 { margin: 0 0 12px; font-size: var(--text-42); line-height: 1.2; }
 .live-details p { margin: 12px 0 0; font-size: 1.5rem; line-height: 1.5; color: var(--text-soft); }
 .live-details .settings-confirm-actions { margin-top: 8px; }
+/* Watching a channel: the card where there is no picture, and the channel list over it. */
+.live-waiting { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: var(--background); }
+.live-waiting h1 { margin: 0 0 12px; font-size: 2.625rem; }
+.live-waiting p { margin: 0; font-size: 1.5rem; color: var(--text-soft); }
+.live-waiting-actions { display: flex; }
+.live-waiting-actions .tv-button { margin: 32px 10px 0; }
+.channel-list-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 120; display: flex; }
+.channel-list { width: 36rem; max-width: 50vw; height: 100%; padding: 48px 32px; background: rgba(12,13,15,.94); color: var(--foreground); overflow: hidden; }
+.channel-list h2 { margin: 0 0 20px; font-size: 2rem; }
+.channel-list p { font-size: 1.25rem; color: var(--text-soft); }
+.channel-list-row { display: flex; align-items: center; width: 100%; height: 6rem; margin-bottom: 8px; padding: 0 16px; border: 0; border-radius: var(--radius-12, 12px); background: transparent; color: var(--foreground); text-align: left; cursor: pointer; }
+.channel-list-row[aria-current="true"] { background: var(--selected); }
+.channel-list-row:focus { outline: none; background: var(--primary); color: var(--primary-foreground); }
+.channel-list-row > b { flex-shrink: 0; width: 4rem; font-size: 1.5rem; }
+.channel-list-row > span { min-width: 0; }
+.channel-list-row strong, .channel-list-row small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-list-row strong { font-size: 1.375rem; }
+.channel-list-row small { font-size: 1.25rem; opacity: .75; }

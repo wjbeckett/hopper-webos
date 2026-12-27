@@ -754,6 +754,22 @@ export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "us
   return autoFile(edition.versions, cap, edition.serverOrdered);
 }
 
+/**
+ * The file to start for a Live TV slot (#583, Silo's docs/tv-api.md, "Playing a tuned channel"). The
+ * schedule's file only fixes the slot's length: among the single files of its edition within 5 s of
+ * that length, Version Auto picks by the profile's Resolution, and the schedule's file is played when
+ * none fits. `tuned` is the schedule's own file; undefined when the title doesn't list it.
+ */
+export function channelVersion(detail: Pick<WatchDetail, "versions" | "playback_variants">, fileId: number): { tuned: FileVersion; version: FileVersion } | undefined {
+  const tuned = detail.versions.find(candidate => Number(candidate.file_id) === fileId);
+  if (!tuned) return undefined;
+  const edition = playbackEditions(detail.versions, detail.playback_variants).find(entry => entry.fileIds.some(id => Number(id) === fileId));
+  const fits = (edition?.versions ?? []).filter(candidate =>
+    (candidate.presentation_part_index == null || candidate.presentation_part_total === 1)
+    && candidate.duration != null && tuned.duration != null && Math.abs(candidate.duration - tuned.duration) <= 5);
+  return { tuned, version: autoFile(fits, autoCap(), edition?.serverOrdered) ?? tuned };
+}
+
 /** Silo answered a start or replan with a terminal decision: its words, and its reason code. */
 export class PlaybackRefused extends PlainError {
   constructor(message: string, readonly reason?: string) {
@@ -946,7 +962,7 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * What a start for another device changes (#526): the server's own `playback_attempt_id`, and the
  * requested file or none. Passed with the call, so Watch Party's `pinMediaFile` is left alone.
  */
-export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean };
+export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean; origin?: "tv" };
 
 /**
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
@@ -991,7 +1007,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);

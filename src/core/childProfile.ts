@@ -32,7 +32,7 @@ export const CHILD_SECTIONS: Record<AppSection, ChildDecision> = {
 
 /** The routes over the main screens (`DetailRoute` in App.tsx). */
 export const CHILD_PAGES: Record<string, ChildDecision> = {
-  main: "shown", details: "shown", series: "shown", boxset: "shown", person: "shown", player: "shown", pick: "shown",
+  main: "shown", channel: "shown", details: "shown", series: "shown", boxset: "shown", person: "shown", player: "shown", pick: "shown",
   "watch-party": "hidden"
 };
 
