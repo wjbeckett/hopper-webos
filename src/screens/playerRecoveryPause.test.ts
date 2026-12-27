@@ -299,6 +299,21 @@ describe("what the next failure goes by", () => {
     vi.useRealTimers();
   });
 
+  it("is kept when a skip is made while the viewer's paused pick is still on its way (#625)", async () => {
+    await open(converted);
+    const change = held();
+    vi.mocked(replanPlaybackV3).mockImplementationOnce(async (_session, state) => {
+      await change.gate;
+      return { ...state, plan: planFor(`p${++ids}`, converted) } as never;
+    });
+    await press("MediaPause", 19);
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "seek", seconds: 3 });
+    await change.answer();
+    expect(src()).toContain("/s/p2.");
+    expect(await starts()).toBe(false);
+  });
+
   it.each([["is in, and can't start at the seek", false], ["fails", true]])("is a pause pressed after a skip held for a quality change that %s", async (_name, refused) => {
     await open(converted);
     const change = held();
