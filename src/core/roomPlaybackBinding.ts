@@ -63,6 +63,17 @@ export type RoomPlayerObservation = {
   preparingParty?: boolean;
 };
 
+/**
+ * Whether this player sits at the end of the title `room` is playing (Android's
+ * `RoomPlayerObservation.finished`). A player that skips past the end while paused stops on the
+ * last frame and never says it ended, so less than a second left counts.
+ */
+export function titleFinished(obs: RoomPlayerObservation, room: RoomSnapshot): boolean {
+  if (obs.seekPending || obs.selectionRevision !== room.selectionRevision) return false;
+  if (obs.state === "ended") return true;
+  return !obs.playWhenReady && obs.durationSeconds > 0 && obs.sourcePositionSeconds > obs.durationSeconds - 1;
+}
+
 export const IDLE_OBSERVATION: RoomPlayerObservation = {
   sessionId: null,
   selectionRevision: -1,
@@ -257,6 +268,7 @@ export class RoomPlaybackBinding {
   private lastRevision: number | null = null;
   private lastContinuityCheckMs = NEVER_MS;
   private catchingUpNow = false;
+  private finishedNow = false;
   private clockNoticeSent = false;
   /** The prepared session confirmed on this player, and the connection that last heard party_started. */
   private confirmedStart: { sessionId: string; mount: number | null; sentEpoch: number | null } | null = null;
@@ -273,6 +285,11 @@ export class RoomPlaybackBinding {
   /** This viewer is catching up alone while the room goes on. */
   get catchingUp(): boolean {
     return this.catchingUpNow;
+  }
+
+  /** This player sits at the end of the title the room is playing. */
+  get finished(): boolean {
+    return this.finishedNow;
   }
 
   /** The unanswered target of this member's last seek request; the timeline shows it while set. */
@@ -534,6 +551,7 @@ export class RoomPlaybackBinding {
     const snapshot = this.room.snapshot();
     const connection = this.room.connection();
     const obs = this.player.observe();
+    this.finishedNow = snapshot?.phase === "playing" && titleFinished(obs, snapshot);
     if (!snapshot || snapshot.phase !== "playing") {
       this.resetEpoch();
       return;
