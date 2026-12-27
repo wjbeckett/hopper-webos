@@ -88,9 +88,9 @@ export function PhoneSetupScreen({
   const copy = view.kind === "waiting" ? null : phoneSetupCopy(view);
   const button = copy ? copy.button : manualLabel;
   // Each question has its own buttons. Allow has focus, as on Android TV and Apple TV, but not
-  // on a question that took another's place: an OK on its way must not allow a server unread.
+  // on any later question: an OK meant for an earlier one must not allow a server unread.
   const question = view.kind === "consent" ? view.id : 0;
-  const startOnAllow = view.kind === "consent" && !view.replaced;
+  const startOnAllow = view.kind === "consent" && !view.again;
   useEffect(() => {
     if (!question) return;
     copyRef.current?.querySelector<HTMLButtonElement>(startOnAllow ? "[data-answer='allow']" : "[data-answer='refuse']")?.focus();

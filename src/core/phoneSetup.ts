@@ -39,9 +39,10 @@ export type PhoneSetupView =
   | { kind: "connected" }
   /**
    * A phone sent a server and nothing is asked of it until the viewer allows it. `address` is
-   * where the TV would sign in. `replaced`: it took the place of a question already up.
+   * where the TV would sign in. `again`: this screen has asked before, so the viewer may be
+   * pressing OK for the earlier question.
    */
-  | { kind: "consent"; id: number; address: string; account?: string; unencrypted: boolean; replaced: boolean }
+  | { kind: "consent"; id: number; address: string; account?: string; unencrypted: boolean; again: boolean }
   | { kind: "working"; server: string; account?: string }
   /** `automatic`: the phone checks this code itself, because it trusts the session's binding. */
   | { kind: "approval"; server: string; account?: string; code: string; automatic: boolean }
@@ -207,14 +208,16 @@ export function createPhoneSetup({ onView, onFinished }: {
   /** One push at a time: signed in at once where the viewer has allowed it, else asked about. */
   function receive(push: Push, session: PhoneSession) {
     const { address, origin, unencrypted } = addressOf(push.serverURL);
-    const replaced = Boolean(session.asking);
     session.asking = undefined;
     if (session.allowed && (!unencrypted || session.unencrypted.has(origin))) {
       void signIn(push, session);
       return;
     }
     session.asking = { push, since: Date.now() };
-    show({ kind: "consent", id: ++asked, address, account: accountLabel(push), unencrypted, replaced });
+    // Any question after the screen's first: a phone can leave and come back between two
+    // polls, so the one it replaces may never be seen to go.
+    asked += 1;
+    show({ kind: "consent", id: asked, address, account: accountLabel(push), unencrypted, again: asked > 1 });
     armIdle();
   }
 

@@ -159,7 +159,7 @@ describe("before a phone's server is used", () => {
     event("connected");
     sends("https://Silo.example:8443/silo/", "sam");
     await settle();
-    expect(view()).toMatchObject({ kind: "consent", address: "https://silo.example:8443/silo", account: "sam", unencrypted: false, replaced: false });
+    expect(view()).toMatchObject({ kind: "consent", address: "https://silo.example:8443/silo", account: "sam", unencrypted: false, again: false });
     expect(mocks.bindingFor).not.toHaveBeenCalled();
     expect(mocks.start).not.toHaveBeenCalled();
     expect(mocks.sent).toEqual([]);
@@ -189,7 +189,7 @@ describe("before a phone's server is used", () => {
     await pushApproved(HOME, "u1");
     sends("http://lan.test:8080");
     await settle();
-    expect(view()).toMatchObject({ kind: "consent", unencrypted: true });
+    expect(view()).toMatchObject({ kind: "consent", unencrypted: true, again: true });
     await allow();
     expect(view().kind).toBe("approval");
     sends("http://lan.test:8080");
@@ -217,13 +217,25 @@ describe("before a phone's server is used", () => {
     expect(view().kind).toBe("consent");
   });
 
+  it("marks a question after a phone left and another came between two polls", async () => {
+    event("connected");
+    sends(HOME);
+    await settle(ALLOW_GUARD_MS);
+    // One batch of events: nothing is drawn between them.
+    event("disconnected");
+    event("connected");
+    sends(AWAY);
+    await settle();
+    expect(view()).toMatchObject({ kind: "consent", address: AWAY, again: true });
+  });
+
   it("asks about the newer server when the phone sends another, without starting on Allow", async () => {
     event("connected");
     sends(HOME);
     await settle(ALLOW_GUARD_MS);
     sends(AWAY);
     await settle();
-    expect(view()).toMatchObject({ kind: "consent", address: AWAY, replaced: true });
+    expect(view()).toMatchObject({ kind: "consent", address: AWAY, again: true });
     setup.allow();
     await settle();
     expect(mocks.start).not.toHaveBeenCalled();
