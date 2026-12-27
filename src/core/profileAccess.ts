@@ -98,6 +98,26 @@ function sameIds(left: number[], right: number[]): boolean {
   return left.every(id => wanted.has(id));
 }
 
+/**
+ * The form over a profile read again: a limit the form hasn't changed takes what is stored now, so
+ * the next save doesn't undo what was set elsewhere. The library switch and its list go together.
+ */
+export function rebaseAccess(form: AccessLimits, loaded: AccessLimits, stored: AccessLimits): AccessLimits {
+  const pick = <K extends keyof AccessLimits>(key: K) => (form[key] === loaded[key] ? stored[key] : form[key]);
+  const libraries = allowlistChanged(form, loaded) ? form : stored;
+  return {
+    ...form,
+    isChild: pick("isChild"),
+    maxContentRating: pick("maxContentRating"),
+    maxAdvisoryAge: pick("maxAdvisoryAge"),
+    requireAdvisoryAge: pick("requireAdvisoryAge"),
+    maxPlaybackQuality: pick("maxPlaybackQuality"),
+    requestsAllowed: pick("requestsAllowed"),
+    libraryRestrictionsEnabled: libraries.libraryRestrictionsEnabled,
+    allowedLibraryIds: libraries.allowedLibraryIds
+  };
+}
+
 function allowlistChanged(limits: AccessLimits, loaded: AccessLimits): boolean {
   return limits.libraryRestrictionsEnabled !== loaded.libraryRestrictionsEnabled
     || (limits.libraryRestrictionsEnabled && !sameIds(limits.allowedLibraryIds, loaded.allowedLibraryIds));

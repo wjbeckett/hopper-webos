@@ -21,6 +21,8 @@ function householdPrimary(profiles: SiloProfile[]): SiloProfile | undefined {
   return profiles.find(profile => profile.isPrimary) ?? (profiles.length === 1 ? profiles[0] : undefined);
 }
 
+type PinAsk = { id: number; stale: HouseholdManager; answer: (renewed: HouseholdManager | null) => void };
+
 const isBackKey = (event: KeyboardEvent) =>
   ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 
@@ -63,28 +65,39 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   const primary = householdPrimary(profiles);
   const canManage = primary !== undefined;
   // The server wants the primary's PIN again (a saved limit makes its token stale): who is waiting for it.
-  const [pinAsk, setPinAsk] = useState<{ stale: HouseholdManager; answer: (renewed: HouseholdManager | null) => void } | null>(null);
+  const [pinAsk, setPinAsk] = useState<PinAsk | null>(null);
+  /** The question still open. An answer to any other, such as a PIN checked after Cancel, is dropped. */
+  const openAsk = useRef<PinAsk | null>(null);
   const managerRef = useRef(manager);
   managerRef.current = manager;
   const [run] = useState(() => managerRunner(
     () => managerRef.current,
-    stale => new Promise<HouseholdManager | null>(answer => setPinAsk({ stale, answer }))
+    stale => new Promise<HouseholdManager | null>(answer => {
+      const ask = { id: Date.now() + Math.random(), stale, answer };
+      openAsk.current = ask;
+      setPinAsk(ask);
+    })
   ));
 
-  function answerPinAsk(renewed: HouseholdManager | null) {
-    if (renewed) {
-      managerRef.current = renewed;
-      setManager(renewed);
+  function answerPinAsk(ask: PinAsk, renewed: HouseholdManager | null) {
+    if (openAsk.current !== ask) return;
+    openAsk.current = null;
+    managerRef.current = renewed;
+    setManager(renewed);
+    if (!renewed) {
+      // Cancel ends the Manage session, as on Android TV: whoever holds the remote may not know the PIN.
+      setEditor(null);
+      setDeleteCandidate(null);
+      requestAnimationFrame(() => requestAnimationFrame(focusFirstContentCard));
     }
-    pinAsk?.answer(renewed);
+    ask.answer(renewed);
     setPinAsk(null);
   }
 
-  async function renewManager(pin: string): Promise<string | null> {
-    if (!pinAsk) return null;
+  async function renewManager(ask: PinAsk, pin: string): Promise<string | null> {
     try {
-      const token = await verifyProfilePin(session, pinAsk.stale.profileId, pin);
-      answerPinAsk({ profileId: pinAsk.stale.profileId, profileToken: token });
+      const token = await verifyProfilePin(session, ask.stale.profileId, pin);
+      answerPinAsk(ask, { profileId: ask.stale.profileId, profileToken: token });
       return null;
     } catch (cause) {
       return errorText(cause, "Couldn't verify the PIN.");
@@ -93,13 +106,14 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
 
   const pinPrompt = pinAsk ? (
     <PinScreen
+      key={pinAsk.id}
       title={primary?.name ?? "Primary profile"}
       text="Enter this PIN to manage profiles"
       step="check"
       checked={false}
       allowShort
-      onPin={renewManager}
-      onCancel={() => answerPinAsk(null)}
+      onPin={pin => renewManager(pinAsk, pin)}
+      onCancel={() => answerPinAsk(pinAsk, null)}
     />
   ) : null;
 

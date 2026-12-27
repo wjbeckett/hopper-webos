@@ -21,6 +21,7 @@ import {
   createAccessFields,
   hasProfileNamed,
   needsLibrary,
+  rebaseAccess,
   updateAccessFields,
   withRequests,
   withChild,
@@ -88,6 +89,7 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   // Loaded state an edit compares against (Android loadedHasPin / loadedAccess).
   const existing = useRef<EditableProfile[]>([]);
   const loadedHasPin = useRef(false);
+  const loadedName = useRef("");
   const loadedAccess = useRef<AccessLimits>(EMPTY_ACCESS);
 
   const loadLibraries = useCallback(() => {
@@ -114,6 +116,7 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   /** What an edit is compared with (Android loadedHasPin / loadedAccess). */
   const rememberStored = useCallback((profile: EditableProfile) => {
     loadedHasPin.current = profile.hasPin;
+    loadedName.current = profile.name;
     loadedAccess.current = accessOf(profile);
     setLoadedAvatar(profile.avatarEmoji || null);
     setAllowable(canHaveAllowances(profile));
@@ -167,28 +170,45 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
     setSubmitting(true);
     setError(null);
     try {
+      // What is saved: the form, with anything it didn't change brought up to date below.
+      let form = { name, access, avatar: selectedAvatar, pinEnabled };
+      let loadedPicture = loadedAvatar;
       if (editing && profileId) {
         if (staleProfile.current) {
           const stored = (await getEditableProfileList(session)).profiles.find(candidate => candidate.id === profileId);
           if (!stored) throw new PlainError("Profile not found");
+          form = {
+            name: name === loadedName.current ? stored.name : name,
+            access: rebaseAccess(access, loadedAccess.current, accessOf(stored)),
+            avatar: selectedAvatar === loadedAvatar ? stored.avatarEmoji || null : selectedAvatar,
+            pinEnabled: !pin && pinEnabled === loadedHasPin.current ? stored.hasPin : pinEnabled
+          };
+          loadedPicture = stored.avatarEmoji || null;
           rememberStored(stored);
+          setName(form.name);
+          setAccess(form.access);
+          if (selectedAvatar === loadedAvatar) setSelectedAvatarUrl(stored.avatarUrl);
+          setSelectedAvatar(form.avatar);
+          setPinEnabled(form.pinEnabled);
           staleProfile.current = false;
         }
         // A new PIN sets it; turning off a stored PIN clears it (PATCH null); otherwise omit.
-        const patch: Record<string, unknown> = { name, ...updateAccessFields(access, loadedAccess.current, assignable, requestsSupported, advisoryAgeSupport) };
-        if (selectedAvatar !== loadedAvatar) patch.avatar = selectedAvatar;
-        if (pinEnabled && pin) patch.pin = pin;
-        else if (!pinEnabled && loadedHasPin.current) patch.pin = null;
+        const patch: Record<string, unknown> = { name: form.name, ...updateAccessFields(form.access, loadedAccess.current, assignable, requestsSupported, advisoryAgeSupport) };
+        if (form.avatar !== loadedPicture) patch.avatar = form.avatar;
+        if (form.pinEnabled && pin) patch.pin = pin;
+        else if (!form.pinEnabled && loadedHasPin.current) patch.pin = null;
         await run(manager => updateProfile(session, manager, profileId, patch));
       } else {
         const body = { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported, advisoryAgeSupport) };
         await run(manager => createProfile(session, manager, body));
       }
-      onDone(access.isChild);
+      onDone(form.access.isChild);
     } catch (cause) {
       if (saveMayHaveHappened(cause)) staleProfile.current = true;
       setError(profileErrorMessage(cause, editing ? "Couldn't update the profile." : "Couldn't create the profile."));
       setSubmitting(false);
+      // The PIN question closes while Save is still disabled, which leaves focus nowhere.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(".profile-form-submit")?.focus());
     }
   }
 

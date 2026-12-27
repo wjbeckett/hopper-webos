@@ -45,8 +45,10 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
   // What the async work below reads: the lists as they are now.
-  const shown = useRef({ titles: [] as AllowedTitle[], through });
-  shown.current = { titles: titles ?? [], through };
+  const shown = useRef({ titles: [] as AllowedTitle[] });
+  shown.current = { titles: titles ?? [] };
+  /** Removed here, or maybe: each read asks what still lets the profile watch them (Android readRemoved). */
+  const removed = useRef(new Set<string>());
   const busy = useRef(true);
   const alive = useRef(true);
   const root = useRef<HTMLElement>(null);
@@ -56,14 +58,20 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
   const titlePage = (cursor?: string) => run(manager => getAllowedTitles(session, manager, profileId, cursor));
 
   /** Reads everything again, down to at least as many titles as are showing. */
-  async function refresh(throughCollection = shown.current.through) {
+  async function refresh() {
     try {
+      for (const id of [...removed.current]) {
+        // Only a title a collection still allows stays listed, and it is asked about again next time.
+        if (await run(manager => getTitleStanding(session, manager, profileId, id)) !== "allowedByCollection") removed.current.delete(id);
+      }
       const before = shown.current.titles;
       const page = await readTitles(titlePage, before.length);
       const personal = await run(manager => getAllowedCollections(session, manager, profileId, false));
       const server = serverCollections ? await run(manager => getAllowedCollections(session, manager, profileId, true)) : [];
       if (!alive.current) return;
-      setTitles(keepThroughCollection(page.titles, before, throughCollection));
+      const stillThrough = new Set(removed.current);
+      setThrough(stillThrough);
+      setTitles(keepThroughCollection(page.titles, before, stillThrough));
       setNextCursor(page.nextCursor);
       setCollections([...personal, ...server]);
       setLoadError("");
@@ -144,9 +152,11 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
       setNextCursor(page.nextCursor);
       // The button may be gone with the last page: go to the first new title.
       requestAnimationFrame(() => root.current?.querySelectorAll<HTMLElement>("[data-allowed-title]")[last]?.focus());
-    } catch {
+    } catch (cause) {
+      // Where the PIN question was closed, reading again would only ask it again.
+      if (cause instanceof ManagerPinCancelled) setLoadError(errorText(cause, "Couldn't load the allowed titles."));
       // A change since the first page makes the server refuse the cursor: read from the top.
-      await refresh();
+      else await refresh();
     }
     busy.current = false;
     if (alive.current) setLoading(false);
@@ -171,19 +181,13 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
       if (cause instanceof ManagerPinCancelled) cancelled = cause;
       if (alive.current) setSaveError(refusalText(cause, what));
     }
-    let throughNow = shown.current.through;
-    if (removedTitle && !cancelled) {
-      const standing = await run(manager => getTitleStanding(session, manager, profileId, removedTitle)).catch(cause => {
-        if (cause instanceof ManagerPinCancelled) cancelled = cause;
-        return null;
-      });
-      if (standing === "allowedByCollection") throughNow = new Set(throughNow).add(removedTitle);
-    }
     if (!alive.current) return;
-    setThrough(throughNow);
     // Try Again reads the lists once the PIN is given.
     if (cancelled) setLoadError(errorText(cancelled, "Couldn't load the allowed titles."));
-    else await refresh(throughNow);
+    else {
+      if (removedTitle) removed.current.add(removedTitle);
+      await refresh();
+    }
     busy.current = false;
     if (!alive.current) return;
     setSaving(false);
@@ -228,7 +232,8 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
           const allowed = isAllowed(title.id);
           return row(`match/${title.id}`, title.title, titleDetail(title, through.has(title.id)), allowed ? "Allowed" : "Allow", element => {
             if (!allowed) void change(element, "Couldn't allow this title.", () => run(manager => allowTitle(session, manager, profileId, title.id)).then(() => {
-              setThrough(current => { const next = new Set(current); next.delete(title.id); shown.current.through = next; return next; });
+              removed.current.delete(title.id);
+              setThrough(new Set(removed.current));
             }));
           });
         })}
