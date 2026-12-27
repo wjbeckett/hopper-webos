@@ -155,6 +155,11 @@ async function connect() {
     if (result.exceptionDetails) throw new Error(`In the page: ${result.exceptionDetails.exception?.description?.split("\n")[0] || result.exceptionDetails.text}`);
     return result.result?.value;
   };
+  // A page whose window doesn't have focus (another app or a TV overlay in front, the screen off)
+  // still moves document.activeElement, but fires no focus events: Home builds no rows and the
+  // hero never changes, so a held key drops no frames and reads as perfect (#582). Emulated focus
+  // makes the page act focused for as long as this connection is open.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => { /* older inspectors: measured as before */ });
   return { send, evaluate, close: () => { try { ws.close(); } catch { /* already closed */ } } };
 }
 
@@ -287,10 +292,13 @@ const PAGE_HELPERS = String.raw`(function () {
     } })(performance.now());
   }); };
   // Frames drawn while a key is held, counted from the start to 500 ms after the last focus move
-  // (a hold that reaches the end of Home or of a row would otherwise count idle frames).
-  sb.recordFrames = function (durationMs, interval) { return new Promise(function (resolve) {
+  // (a hold that reaches the end of Home or of a row would otherwise count idle frames). Only moves
+  // while the key is down count: letting go builds the row focus stopped on and moves focus from
+  // its stand-in to its card, and counting that move stretched the window over the idle wait
+  // before it, which halved the figure whenever the last row wasn't built yet (#582).
+  sb.recordFrames = function (durationMs, interval, holdMs) { return new Promise(function (resolve) {
     var times = []; var tasks = 0; var moves = 0; var lastMove = 0; var observer = null; var running = true; var t0 = performance.now();
-    function onFocus() { moves++; lastMove = performance.now(); }
+    function onFocus() { var now = performance.now(); if (holdMs && now - t0 > holdMs) return; moves++; lastMove = now; }
     document.addEventListener("focusin", onFocus, true);
     try { observer = new PerformanceObserver(function (list) { list.getEntries().forEach(function (e) { tasks += e.duration; }); }); observer.observe({ entryTypes: ["longtask"] }); } catch (e) { observer = null; }
     requestAnimationFrame(function tick(now) { times.push(now); if (running) requestAnimationFrame(tick); });
@@ -590,13 +598,15 @@ async function framesOnce(run) {
       await sleep(1200);
     }
     const from = await cardPosition();
-    const recording = watch(json(`window.__speedBudget.recordFrames(${options.hold + 400}, ${interval})`, options.hold + 5000));
+    const recording = watch(json(`window.__speedBudget.recordFrames(${options.hold + 400}, ${interval}, ${options.hold})`, options.hold + 5000));
     await hold(key, options.hold);
     const frames = await recording;
     const to = await cardPosition();
     frames.interval = interval;
     frames.from = from ? `${from.row}:${from.slot}` : null;
     frames.to = to ? `${to.row}:${to.slot}` : null;
+    // Focus moved but no focus event fired: the page wasn't focused, so nothing was drawn (#582).
+    if (!frames.moves && frames.from !== frames.to) throw new Error(`Holding ${name}: focus moved without a focus event, so the page wasn't focused and the run measured nothing. Is another app or a TV menu in front?`);
     results.frames[name].push({ run, ...round(frames) });
     log(`hold ${name} ${run}:`, JSON.stringify(round(frames)));
     await sleep(800);
