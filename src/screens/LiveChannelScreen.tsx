@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { connectionStatus, subscribeConnection } from "../api/connection";
 import { errorStatus } from "../api/errors";
 import { getTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/tv";
@@ -8,21 +8,34 @@ import { showAppNotice } from "../core/appNotice";
 import { ChannelTuner, heldState, livePosition, type OnAir, type TunerState } from "../core/channelTuner";
 import { rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
 import { guideTime } from "../core/tvGuide";
+import { cornerKey, waitingBack, type CornerControl } from "../core/liveCorner";
 import { SleepCarryContext } from "../core/sleepCarry";
 import { channelKeyStep } from "../navigation/channelKeys";
+import { focusTopNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
 const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 
+const isPlayKey = (event: KeyboardEvent) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179 || event.keyCode === 10252;
+
 /**
  * Watching a Live TV channel (#583). The schedule decides what plays: each program is an ordinary
  * play of its library file, started where the channel is, in a player of its own.
+ *
+ * In the corner (#662), as tvOS docks a channel: Back puts it there, and the guide or On Now goes on
+ * around it while it plays with its sound, through program changes. The picture, or Play anywhere on
+ * the page, brings it back full screen; its close button stops it.
  */
-export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
+export function LiveChannelScreen({ session, channel, corner, view, onChannel, onCorner, onExpand, onLeave }: {
   session: Session;
   channel: TvChannel;
+  corner: boolean;
+  /** The Live TV view around the corner, which sets its size and place. */
+  view: "guide" | "on_now";
   onChannel: (channel: TvChannel) => void;
+  onCorner: () => void;
+  onExpand: () => void;
   onLeave: () => void;
 }) {
   const [tuned, setTuned] = useState<{ channelId: string; state: TunerState }>();
@@ -34,6 +47,9 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
   const returnFocus = useRef<HTMLElement | null>(null);
   /** The play the viewer paused, which stays on screen until Play (#583, as Android TV). */
   const [paused, setPaused] = useState<{ channelId: string; playKey: string } | null>(null);
+  // A channel picked in the guide around the corner (#662) starts unpaused: coming back to one paused
+  // earlier, its new tuner may name a play by the same key.
+  useEffect(() => setPaused(null), [channel.id]);
   const shown = useRef<{ channelId: string; state: TunerState } | null>(null);
   // Never the channel before's answer: a new player for it would play the wrong channel.
   const latest: TunerState = tuned?.channelId === channel.id ? tuned.state : { status: "tuning" };
@@ -48,6 +64,38 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
   const leave = useRef(onLeave);
   leave.current = onLeave;
   const sleep = useContext(SleepCarryContext);
+  const toCorner = () => {
+    // Focus on a control that is no longer drawn would keep the guide from taking it.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(".player-shell")) active.blur();
+    onCorner();
+  };
+  const expand = useRef(onExpand);
+  expand.current = onExpand;
+
+  // In the corner, the remote's Play brings the channel back from anywhere on the page, as on tvOS,
+  // rather than watching what has focus. It acts on the release, as the guide's Play does.
+  useEffect(() => {
+    if (!corner) return;
+    let down = false;
+    const covered = () => Boolean(document.querySelector('[data-modal="true"]'));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isPlayKey(event) || covered()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) down = true;
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!isPlayKey(event) || !down) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      down = false;
+      expand.current();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => { window.removeEventListener("keydown", onKeyDown, true); window.removeEventListener("keyup", onKeyUp, true); };
+  }, [corner]);
 
   // The sleep timer can run out between programs, with no player to hear it.
   useEffect(() => {
@@ -146,7 +194,9 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
               const moved = held && (latest.status !== "on_air" || latest.playKey !== onAir.playKey);
               if (moved) setPaused(null);
               return moved;
-            }
+            },
+            corner: corner ? view : undefined,
+            onCorner: toCorner
           }}
           onBack={(_position, exit) => {
             onLeave();
@@ -154,9 +204,11 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
           }}
         />
       ) : (
-        <Waiting line={line} state={state} zone={zone} keys={!listOpen} onStep={step} onList={openList} onRetry={() => tuner.current?.retune()} onLeave={onLeave} />
+        <Waiting line={line} state={state} zone={zone} corner={corner ? view : undefined} keys={!listOpen && !corner} onStep={step} onList={openList} onRetry={() => tuner.current?.retune()}
+          onBack={() => { if (waitingBack(state) === "corner") toCorner(); else onLeave(); }} />
       )}
-      {listOpen ? <ChannelList channels={channels} current={channel.id} zone={zone} onPick={choose} onClose={closeList} /> : null}
+      {listOpen && !corner ? <ChannelList channels={channels} current={channel.id} zone={zone} onPick={choose} onClose={closeList} /> : null}
+      {corner ? <CornerDock view={view} line={line} title={title} paused={paused?.channelId === channel.id} onExpand={onExpand} onClose={onLeave} /> : null}
     </>
   );
 }
@@ -170,16 +222,64 @@ function waitingText(state: TunerState, zone?: string): string {
   }
 }
 
-/** What shows when there is no picture to show: tuning, between programs, or a failure. */
-function Waiting({ line, state, zone, keys, onStep, onList, onRetry, onLeave }: {
+/** Where focus goes from the corner back into the page: the guide's Now button, else On Now's card. */
+function focusPage(view: "guide" | "on_now", toGrid = false) {
+  const target = view === "guide"
+    ? document.querySelector<HTMLElement>(toGrid ? ".live-rows [data-nav-primary]" : "[data-live-now]")
+    : document.querySelector<HTMLElement>(".live-onnow-grid [data-nav-primary]");
+  target?.focus({ preventScroll: true });
+}
+
+/**
+ * The corner's controls over the picture (tvOS's LiveTVDock): the picture itself, which goes full
+ * screen, and a close button beside it at the screen's edge, which stops the channel. The program's
+ * title goes under it. The player's own text never shows in the corner.
+ */
+function CornerDock({ view, line, title, paused, onExpand, onClose }: {
+  view: "guide" | "on_now";
+  line: string;
+  title?: string;
+  paused: boolean;
+  onExpand: () => void;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  function onKeyDown(event: ReactKeyboardEvent, on: CornerControl) {
+    if (!event.key.startsWith("Arrow")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = cornerKey(event.key, on, view);
+    if (event.repeat && (next === "content" || next === "menu")) return;
+    if (next === "content") focusPage(view);
+    else if (next === "menu") focusTopNavigation();
+    else if (next) box.current?.querySelector<HTMLElement>(`[data-live-corner="${next}"]`)?.focus();
+  }
+  return (
+    <div ref={box} className={`live-corner live-corner-${view}`}>
+      <button type="button" className="live-corner-picture" data-tv-focusable="true" data-live-corner="expand" aria-label={`${line}${paused ? ", paused" : ""}. Watch full screen`}
+        onClick={onExpand} onKeyDown={event => onKeyDown(event, "expand")}>
+        <span className="live-corner-station">{paused ? `Paused · ${line}` : line}</span>
+        <span className="live-corner-hint">Full screen</span>
+      </button>
+      <button type="button" className="live-corner-close" data-tv-focusable="true" data-live-corner="close" aria-label="Stop watching"
+        onClick={() => { focusPage(view, true); onClose(); }} onKeyDown={event => onKeyDown(event, "close")}>✕</button>
+      {title ? <div className="live-corner-title">{title}</div> : null}
+    </div>
+  );
+}
+
+/** What shows when there is no picture to show: tuning, between programs, or a failure. In the corner, only what it says. */
+function Waiting({ line, state, zone, corner, keys, onStep, onList, onRetry, onBack }: {
   line: string;
   state: TunerState;
   zone?: string;
+  corner?: "guide" | "on_now";
   keys: boolean;
   onStep: (step: 1 | -1) => void;
   onList: () => void;
   onRetry: () => void;
-  onLeave: () => void;
+  /** Back, and Back to guide: the channel goes to the corner, unless it is gone. */
+  onBack: () => void;
 }) {
   const actions = useRef<HTMLDivElement>(null);
   const act = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -191,7 +291,7 @@ function Waiting({ line, state, zone, keys, onStep, onList, onRetry, onLeave }: 
     event.stopPropagation();
     if (event.repeat) return;
     if (channelStep) onStep(channelStep);
-    else if (BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) onLeave();
+    else if (BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) onBack();
     else if (event.key === "ArrowLeft") buttons[Math.max(0, at - 1)]?.focus();
     else if (event.key === "ArrowRight") buttons[Math.min(buttons.length - 1, at + 1)]?.focus();
     else if (event.key === "Enter" || event.key === "OK" || event.key === " ") (document.activeElement as HTMLElement | null)?.click();
@@ -203,14 +303,16 @@ function Waiting({ line, state, zone, keys, onStep, onList, onRetry, onLeave }: 
     return () => window.removeEventListener("keydown", onKey, true);
   }, [keys]);
   return (
-    <div className="player-shell live-waiting">
-      <h1>{line}</h1>
+    <div className={corner ? `player-shell player-corner player-corner-${corner} live-waiting` : "player-shell live-waiting"}>
+      {corner ? null : <h1>{line}</h1>}
       <p role="status">{waitingText(state, zone)}</p>
-      <div ref={actions} className="live-waiting-actions">
-        <TvButton autoFocus onClick={onList}>Channels</TvButton>
-        {state.status === "error" ? <TvButton className="secondary" onClick={onRetry}>Try Again</TvButton> : null}
-        <TvButton className="secondary" onClick={onLeave}>Back to guide</TvButton>
-      </div>
+      {corner ? null : (
+        <div ref={actions} className="live-waiting-actions">
+          <TvButton autoFocus onClick={onList}>Channels</TvButton>
+          {state.status === "error" ? <TvButton className="secondary" onClick={onRetry}>Try Again</TvButton> : null}
+          <TvButton className="secondary" onClick={onBack}>Back to guide</TvButton>
+        </div>
+      )}
     </div>
   );
 }

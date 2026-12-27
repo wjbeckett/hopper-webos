@@ -7,8 +7,9 @@ import type { TvOnNow } from "../api/tv";
 export const ON_NOW_COLUMNS = 4;
 
 /** Three across with the largest text, as Android TV does above a font scale of 1.2. */
-export function onNowColumns(textScale: string | undefined): number {
-  return textScale === "x-large" ? ON_NOW_COLUMNS - 1 : ON_NOW_COLUMNS;
+export function onNowColumns(textScale: string | undefined, docked = false): number {
+  // A channel in the corner takes a column's room, as on tvOS, where four go to three (#662).
+  return Math.max(2, (textScale === "x-large" ? ON_NOW_COLUMNS - 1 : ON_NOW_COLUMNS) - (docked ? 1 : 0));
 }
 
 /** The card an arrow goes to: another index, "menu" for the top menu, or null to stay. */

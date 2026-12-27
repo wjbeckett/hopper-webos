@@ -72,6 +72,7 @@ import { groupedLibraries, isPinned, librariesOfGroup, libraryKind, openingView,
 import { lazyScreen } from "./core/lazyScreen";
 import { useLiveTvAvailable } from "./core/liveTvAvailable";
 import { useLiveTvView } from "./core/liveTvView";
+import { cornerKept, pickWhileCornered } from "./core/liveCorner";
 import type { TvChannel } from "./api/tv";
 import { currentParty, followSelection, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
@@ -155,8 +156,11 @@ type DetailRoute =
   | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
-  /** A Live TV channel being watched (#583); Back returns to the guide. */
-  | { name: "channel"; channel: TvChannel; back?: DetailRoute }
+  /**
+   * A Live TV channel being watched (#583). Back puts it in the corner of the guide, which goes on
+   * around it while it plays (`corner`, #662), until the viewer leaves Live TV.
+   */
+  | { name: "channel"; channel: TvChannel; back?: DetailRoute; corner?: boolean }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
   | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute }; stoppedAt?: number; shuffleMoved?: PlayerRoute };
@@ -587,6 +591,11 @@ export default function App() {
     return () => { alive = false; window.clearTimeout(again); release?.(); };
   }, [session, connectionEpoch, librariesAttempt]);
 
+  // A channel in the corner plays only while the Live TV page is open, as on tvOS (#662).
+  useEffect(() => {
+    if (route.name === "channel" && route.corner && !cornerKept(section)) setRoute({ name: "main" });
+  }, [route, section]);
+
   // A saved page that the server no longer offers.
   useEffect(() => {
     if (liveTvAvailable !== false) return;
@@ -918,7 +927,8 @@ export default function App() {
         }
         return;
       }
-      if (document.querySelector(".player-shell")) return;
+      // A channel in the corner of the guide (#662) leaves Back to the guide.
+      if (document.querySelector(".player-shell:not(.player-corner)")) return;
       // The LG keyboard's Delete key arrives as Backspace on the text field. It edits the text and
       // must not leave the screen (Search, profile name, PIN).
       if (editingText) return;
@@ -952,7 +962,8 @@ export default function App() {
         }
       }
       // A page over the main screens: back to the page it was opened from, else to the main screen.
-      if (route.name !== "main") {
+      // A channel in the corner is not one: the guide around it takes Back as usual (#662).
+      if (route.name !== "main" && !(route.name === "channel" && route.corner)) {
         setRoute(pageBehind<DetailRoute>(route) ?? { name: "main" });
         event.preventDefault();
         return;
@@ -1868,14 +1879,28 @@ export default function App() {
     );
   }
 
-  if (route.name === "channel") {
+  // One sleep timer for the whole channel, over its program changes (#534). The same element, by its
+  // key, full screen and in the corner of the guide (#662), so its player plays on between the two.
+  const channelLayer = route.name === "channel" && (!route.corner || cornerKept(section)) ? (
+    <SleepCarryScope key={`channel ${[session.serverUrl, session.userId, session.profileId].join(" ")}`}>
+      <LiveChannelScreen session={session} channel={route.channel} corner={route.corner === true} view={liveTvView === "on_now" ? "on_now" : "guide"}
+        onChannel={channel => setRoute({ name: "channel", channel })}
+        onCorner={() => setRoute(current => current.name === "channel" ? { ...current, corner: true } : current)}
+        onExpand={() => setRoute(current => current.name === "channel" ? { ...current, corner: false } : current)}
+        onLeave={() => setRoute({ name: "main" })} />
+    </SleepCarryScope>
+  ) : null;
+  /** A channel picked in the guide: the one in the corner comes back full screen, another is tuned. */
+  const watchChannel = (channel: TvChannel) => setRoute(current =>
+    current.name === "channel" && current.corner && pickWhileCornered(current.channel.id, channel.id) === "expand"
+      ? { ...current, corner: false }
+      : { name: "channel", channel });
+
+  if (route.name === "channel" && !route.corner) {
     return (
       <>
-      {/* One sleep timer for the whole channel, over its program changes (#534). */}
-      <SleepCarryScope key={[session.serverUrl, session.userId, session.profileId].join(" ")}>
-        <LiveChannelScreen session={session} channel={route.channel} onChannel={channel => setRoute({ name: "channel", channel })} onLeave={() => setRoute({ name: "main" })} />
-      </SleepCarryScope>
-      <PhoneApproval />
+      {channelLayer}
+      <PhoneApproval key="phone" />
       </>
     );
   }
@@ -2022,8 +2047,8 @@ export default function App() {
     // A saved guide page waits for the server to say Live TV is there before it asks for anything.
     body = liveTvAvailable
       ? liveTvView === "on_now"
-        ? <LiveOnNowScreen key={`${session.serverUrl}|${session.profileId}|on-now`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />
-        : <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />
+        ? <LiveOnNowScreen key={`${session.serverUrl}|${session.profileId}|on-now`} session={session} docked={channelLayer != null} onWatch={watchChannel} />
+        : <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} docked={channelLayer != null} onWatch={watchChannel} />
       : <LoadingState label="Loading Live TV" />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
@@ -2119,7 +2144,9 @@ export default function App() {
   const libraryChoices = readLibraryChoices(session);
 
   return (
-    <div className={`app-shell ${section === "library" || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
+    <>
+    {channelLayer}
+    <div key="shell" className={`app-shell ${section === "library" || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
       {section !== "settings" && section !== "profiles" && <TopNav
         active={section}
         libraries={inMenu}
@@ -2144,7 +2171,8 @@ export default function App() {
           setPersonalCollection(null);
           setSectionBrowse(null);
           setSection(next);
-          setRoute({ name: "main" });
+          // On Now and Full Guide keep a channel playing in the corner (#662); anywhere else stops it.
+          setRoute(current => next === "liveTv" && current.name === "channel" && current.corner ? current : { name: "main" });
         }}
         onProfile={askThen("open Settings", () => setSection("settings"))}
         onRequests={() => { setSection("requests"); setRoute({ name: "main" }); }}
@@ -2159,5 +2187,6 @@ export default function App() {
       <Fragment key={connectionEpoch}>{body}</Fragment>
       {overlays}
     </div>
+    </>
   );
 }

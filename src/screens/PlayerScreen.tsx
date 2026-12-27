@@ -167,6 +167,13 @@ export type ChannelPlayback = {
   onPaused: (paused: boolean) => void;
   /** The viewer asks to go on: true when the channel starts what is on now instead of this play. */
   onResume: () => boolean;
+  /**
+   * In the corner of the guide (#662), as tvOS docks a channel: only the picture shows, and the
+   * player steps aside from the keys and the pointer while it plays on.
+   */
+  corner?: "guide" | "on_now";
+  /** Back with nothing left to close: the channel goes to the corner. */
+  onCorner: () => void;
 };
 
 /** A channel's play is labelled, and Silo may play another version than the one asked for. */
@@ -327,6 +334,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** A Live TV channel's play (#583): read through a ref, so the list opening doesn't restart it. */
   const channelRef = useRef(channel);
   channelRef.current = channel;
+  /** Which view's corner the channel is in, which sets its size and place; none full screen. */
+  const cornerView = channel?.corner;
+  const corner = cornerView != null;
+  const cornerRef = useRef(corner);
+  cornerRef.current = corner;
   /** The channel's files, and where the channel was when this player joined it. */
   const channelFiles = useRef<{ versions: WatchDetail["versions"]; tuned: FileVersion; requested: FileVersion; joined: number } | null>(null);
   /**
@@ -458,7 +470,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (event.repeat) return;
       pressBegan.current = event.key;
       if (!startedRef.current) setStartTouched(true);
-      if (partyLobbyRef.current) lobbyPress.current = event.key;
+      // So does one in the guide over a channel in the corner (#662), which may bring it back full screen.
+      if (partyLobbyRef.current || cornerRef.current) lobbyPress.current = event.key;
       pickerPress.current = remotePickerOpen() ? event.key : null;
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -3263,6 +3276,22 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     else focusTransport();
   }
 
+  // Into the corner of the guide (#662): a menu closes and the controls go, without taking focus from
+  // the guide. Back full screen, the controls come up with Play focused, as at a start.
+  const cornerSeen = useRef(corner);
+  useEffect(() => {
+    if (cornerSeen.current === corner) return;
+    cornerSeen.current = corner;
+    if (corner) {
+      setHudPicker(null);
+      setStyleView(null);
+      setPanel(null);
+      ui.current = { ...ui.current, panel: null };
+      menuOrigin.current = null;
+      hideHud();
+    } else revealHud("transport");
+  }, [corner, hideHud, revealHud]);
+
   // For callbacks that outlive a render.
   /** Whether the chapters have pictures, for the key handler. */
   const chapterPicturesRef = useRef(false);
@@ -3851,8 +3880,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      // The Watch Party lobby over the player takes every key while it shows.
-      if (partyLobbyRef.current) return;
+      // The Watch Party lobby over the player takes every key while it shows, as the guide does over a channel in the corner.
+      if (partyLobbyRef.current || cornerRef.current) return;
       // The Devices picker has the keys, the remote's media keys aside, which still work the video.
       // `pickerPress`: the press that closed it, which spatial navigation may have handled first.
       if ((remotePickerOpen() || pickerPress.current === event.key) && !lgMediaKey(event)) return;
@@ -3899,7 +3928,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         controls: ui.current.hud,
         paused: viewerPaused(),
         started: hasPlayed.current && !connectionLostRef.current,
-        party: partyRef.current != null
+        party: partyRef.current != null,
+        channel: channelRef.current != null
       }) : null;
       if (back === "bufferingPill") {
         event.preventDefault(); event.stopPropagation();
@@ -4144,6 +4174,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         else if (back === "controls") hideHud();
         // In a party, Back opens the lobby over the player, as on Android TV and tvOS (#329).
         else if (back === "lobby") openPartyLobby();
+        // A channel goes to the corner of the guide and plays on, as on tvOS (#662).
+        else if (back === "corner") channelRef.current?.onCorner();
         else leaveWhenHidden.current();
         return;
       }
@@ -4265,7 +4297,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         event.preventDefault(); event.stopPropagation();
         return;
       }
-      if (partyLobbyRef.current) return;
+      if (partyLobbyRef.current || cornerRef.current) return;
       // A press that began in the Devices picker ends there, even when it closed it.
       if (pickerPress.current === event.key) {
         pickerPress.current = null;
@@ -4727,7 +4759,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const infoOpen = panel != null && hudTab === "Info";
   const infoFacts = [episodeCode, item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ");
 
-  return <main className={subtitleRange === "sdr" ? "player-shell" : "player-shell player-hdr"} data-pause-screen={pauseShown || undefined} data-info={infoOpen || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
+  return <main className={["player-shell", subtitleRange === "sdr" ? "" : "player-hdr", corner ? `player-corner player-corner-${cornerView}` : ""].filter(Boolean).join(" ")} data-pause-screen={pauseShown || undefined} data-info={infoOpen || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
     {party && !partyLobby && (partyPlayback.lines.length || partyPlayback.notice) ? (
       <div className="party-player-status" aria-live="off">
@@ -4927,7 +4959,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     {connectionLost && !error ? <div className="player-outage" role="alert">Connection lost<small>Playback continues when the server answers. Press Back to leave.</small></div> : null}
     {(started || audioOnly) && (busy || outage || (buffering && !error)) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
     {passingError && failure == null ? <div className="player-error" role="alert">{passingError}</div> : null}
-    {failedShown ? <div className="player-failed" data-modal="true"><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
+    {failedShown ? <div className="player-failed" data-modal={corner ? undefined : "true"}><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
       <p id="player-failed-message">{failure}</p>
       <div className="player-failed-actions">
         <button data-tv-focusable="true" className="tv-button" onClick={tryAgain}>Try Again</button>

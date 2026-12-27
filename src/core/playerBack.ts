@@ -1,5 +1,5 @@
 /** What Back does in the player, in the order Android TV's BackHandler and tvOS's onExitCommand answer it. */
-export type PlayerBackStep = "upNext" | "menu" | "seek" | "bufferingPill" | "skipPill" | "qualityOffer" | "controls" | "lobby" | "leave";
+export type PlayerBackStep = "upNext" | "menu" | "seek" | "bufferingPill" | "skipPill" | "qualityOffer" | "controls" | "lobby" | "corner" | "leave";
 
 export type PlayerBackState = {
   upNext: boolean;
@@ -15,6 +15,8 @@ export type PlayerBackState = {
   /** Something has played, and the connection isn't lost. */
   started: boolean;
   party: boolean;
+  /** A Live TV channel: Back puts it in the corner of the guide, as tvOS docks it (#662). */
+  channel?: boolean;
 };
 
 export function playerBack(state: PlayerBackState): PlayerBackStep {
@@ -27,5 +29,6 @@ export function playerBack(state: PlayerBackState): PlayerBackStep {
   if (state.qualityOffer) return "qualityOffer";
   // Paused, hiding the controls would leave only a still picture; before the start, only the spinner.
   if (state.controls && !state.paused && state.started) return "controls";
-  return state.party ? "lobby" : "leave";
+  if (state.party) return "lobby";
+  return state.channel ? "corner" : "leave";
 }

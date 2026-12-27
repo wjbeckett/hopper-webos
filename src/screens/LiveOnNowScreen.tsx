@@ -80,11 +80,12 @@ function useOnNow(session: Session) {
  * and what comes next. OK watches the channel, holding OK shows the program's details, and Up from
  * the first row goes to the top menu. Only the rows on screen are drawn, and nothing scrolls.
  */
-export function LiveOnNowScreen({ session, onWatch }: { session: Session; onWatch: (channel: TvChannel) => void }) {
+export function LiveOnNowScreen({ session, docked = false, onWatch }: { session: Session; docked?: boolean; onWatch: (channel: TvChannel) => void }) {
   const { read, failure, retry } = useOnNow(session);
   const items = read?.items ?? [];
   const total = items.length;
-  const columns = onNowColumns(document.documentElement.dataset.textScale);
+  // A channel in the corner (#662) takes the right of the page, and a column's room, as on tvOS.
+  const columns = onNowColumns(document.documentElement.dataset.textScale, docked);
   const totalRows = Math.ceil(total / columns);
   const [index, setIndex] = useState(() => guideSpot(session).row);
   const at = total ? Math.max(0, Math.min(index, total - 1)) : 0;
@@ -166,7 +167,9 @@ export function LiveOnNowScreen({ session, onWatch }: { session: Session; onWatc
       if (!event.repeat) playPressed.current = true;
     } else if (event.key.startsWith("Arrow")) {
       const next = stepCard(at, event.key, columns, total);
+      const corner = next == null && event.key === "ArrowRight" ? document.querySelector<HTMLElement>("[data-live-corner='expand']") : null;
       if (next === "menu") { if (!event.repeat) focusTopNavigation(); }
+      else if (corner) { if (!event.repeat) corner.focus({ preventScroll: true }); }
       else if (next != null) goTo(next);
     } else if (isOk(event.key)) {
       // OK acts when it is let go, unless it was held, which opens the details.
@@ -214,7 +217,7 @@ export function LiveOnNowScreen({ session, onWatch }: { session: Session; onWatc
 
   const rows = Array.from({ length: Math.max(0, Math.min(visible, totalRows - top.current)) }, (_, offset) => top.current + offset);
   return (
-    <main className="content-screen live-screen live-onnow">
+    <main className={docked ? "content-screen live-screen live-onnow docked" : "content-screen live-screen live-onnow"}>
       <div ref={grid} className="live-onnow-grid" role="grid" aria-label="On Now" onKeyDown={onKeyDown} onKeyUp={onKeyUp} onWheel={onWheel}
         style={{ ["--onnow-columns" as string]: columns }}>
         {rows.map(row => (

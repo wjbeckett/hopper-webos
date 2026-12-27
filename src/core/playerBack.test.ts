@@ -20,6 +20,13 @@ describe("playerBack", () => {
     expect(playerBack({ ...playing, party: true, paused: true })).toBe("lobby");
   });
 
+  it("puts a channel in the corner where it would leave (#662)", () => {
+    expect(playerBack({ ...playing, channel: true })).toBe("controls");
+    expect(playerBack({ ...playing, channel: true, controls: false })).toBe("corner");
+    expect(playerBack({ ...playing, channel: true, paused: true })).toBe("corner");
+    expect(playerBack({ ...playing, channel: true, menu: true })).toBe("menu");
+  });
+
   it("answers what is on top first", () => {
     const all: PlayerBackState = { ...playing, upNext: true, menu: true, seeking: true, bufferingPill: true, skipPill: true, qualityOffer: true };
     expect(playerBack(all)).toBe("upNext");
