@@ -7,6 +7,15 @@ import { PlayerScreen } from "./PlayerScreen";
 const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 environment.IS_REACT_ACT_ENVIRONMENT = true;
 
+// A Watch Party, for the test that plays in one: leaving it tells its listeners at once.
+const party = vi.hoisted(() => ({ room: null as object | null, listeners: new Set<() => void>() }));
+vi.mock("../core/watchParty", async original => ({
+  ...await original<object>(),
+  currentParty: () => party.room && { room: party.room, connection: "open", proof: { roomId: "r1" } },
+  subscribeParty: (listener: () => void) => { party.listeners.add(listener); return () => { party.listeners.delete(listener); }; },
+  leaveParty: () => { party.room = null; party.listeners.forEach(listener => listener()); }
+}));
+
 // The real player and the real socket client, over a server that answers /watch and the start.
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
@@ -46,7 +55,8 @@ let socket: FakeSocket;
 const onBack = vi.fn();
 const pause = vi.fn();
 
-beforeEach(async () => {
+async function open(inParty = false) {
+  party.room = inParty ? { roomId: "r1", phase: "playing", playbackState: "playing", isPaused: false, selectionRevision: 2, selectedFileId: "7", selectedContentId: "m1", members: [] } : null;
   localStorage.clear();
   FakeSocket.all = [];
   onBack.mockClear();
@@ -61,7 +71,7 @@ beforeEach(async () => {
 
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => { root.render(createElement(PlayerScreen, { session, item: film, onBack })); });
+  await act(async () => { root.render(createElement(PlayerScreen, { session, item: film, onBack, ...(inParty ? { party: { roomId: "r1", revision: 2, fileId: 7 } } : {}) })); });
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1), { timeout: 5_000 });
   socket = FakeSocket.all[0];
   socket.readyState = 1;
@@ -71,7 +81,7 @@ beforeEach(async () => {
   Object.defineProperty(video, "paused", { configurable: true, get: () => false });
   await act(async () => { video.onloadedmetadata?.(new Event("loadedmetadata")); video.dispatchEvent(new Event("playing")); });
   pause.mockClear();
-});
+}
 
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -85,7 +95,19 @@ const receive = (name: string, payload: object = {}) => act(async () => {
 const notice = () => document.querySelector(".control-notice")?.textContent;
 const results = () => socket.sent.filter(frame => frame.type === "result").map(frame => frame.status);
 
+describe("an administrator's stop in a Watch Party (#515)", () => {
+  it("leaves the player once, with the reason", async () => {
+    await open(true);
+    await receive("stop");
+    expect(party.room).toBeNull();
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(onBack.mock.calls[0][1].notice).toBe("An administrator stopped this playback session.");
+  });
+});
+
 describe("an administrator's commands in the player (#515)", () => {
+  beforeEach(() => open());
+
   it("pauses and says so", async () => {
     await receive("pause");
     expect(results()).toEqual(["completed"]);

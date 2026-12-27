@@ -3204,7 +3204,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // The room left this selection (#329): back to the lobby, out of an ended party, or on to the
   // room's new title or file, which the route plays in a new player.
   partyExit.current = (exit: PartyExit) => {
-    if (unmounted.current) return;
+    // Also when a command's stop leaves the party (#515): that leaving is already under way.
+    if (unmounted.current || leftForServerEnd.current) return;
     if (exit.kind === "selection") {
       // Nothing starts the outgoing title again: a restart on its way is stopped when it answers.
       outageWait.current?.();
