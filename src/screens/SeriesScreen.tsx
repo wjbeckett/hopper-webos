@@ -911,6 +911,16 @@ function EpisodeCard({ session, episode, current, onFocus, onOpen, onSetWatched,
   const cardRef = useRef<HTMLButtonElement>(null);
   const menuFirstRef = useRef<HTMLButtonElement>(null);
 
+  // The remote's Play on the focused episode (#517) starts it, as OK does.
+  const playKey = useRef(onOpen);
+  playKey.current = onOpen;
+  useEffect(() => {
+    const card = cardRef.current;
+    const play = () => playKey.current();
+    card?.addEventListener("silo:play-card", play);
+    return () => card?.removeEventListener("silo:play-card", play);
+  }, []);
+
   useEffect(() => {
     const onOpenMenu = (event: Event) => {
       if (!(event.target instanceof HTMLElement) || !event.target.closest(".episode-tile") || event.target !== cardRef.current && !cardRef.current?.contains(event.target)) return;

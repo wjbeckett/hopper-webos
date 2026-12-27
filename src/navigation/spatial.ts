@@ -12,6 +12,9 @@ const directionKeys: Record<string, Direction> = {
 
 let consumeEnterKeyUp = false;
 
+/** The remote's Play, or a combined Play/Pause. Pause alone starts nothing. */
+const isPlayKey = (event: KeyboardEvent) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 10252;
+
 function center(rect: DOMRect) {
   return {
     x: rect.left + rect.width / 2,
@@ -847,6 +850,8 @@ export function installSpatialNavigation() {
     event.stopImmediatePropagation();
   };
   const pendingPress: { current: { element: HTMLElement; timer: number } | null } = { current: null };
+  // The card the remote's Play went down on (#517).
+  let playPressed: HTMLElement | null = null;
   const onKeyDown = (event: KeyboardEvent) => {
     waitingNavItem = null;
     // The player owns the remote end to end (its key map is the Android TV
@@ -856,6 +861,14 @@ export function installSpatialNavigation() {
     keyHeld = event.repeat;
     if (heldRailKeyTooSoon(event)) {
       event.preventDefault();
+      return;
+    }
+    // Play on a focused card starts it, as the card menu's Play does. It acts on the release, so
+    // none of this press reaches the player that opens.
+    if (isPlayKey(event)) {
+      const card = document.activeElement;
+      if (!event.repeat) playPressed = card instanceof HTMLElement && card.matches("[data-menu-context='true']") ? card : null;
+      if (playPressed) event.preventDefault();
       return;
     }
     const modal = document.querySelector<HTMLElement>('[data-modal="true"]');
@@ -1338,6 +1351,15 @@ export function installSpatialNavigation() {
   const onKeyUp = (event: KeyboardEvent) => {
     if (event.key === "Enter" || event.key === "OK") holdingForMenu = false;
     keyHeld = false;
+    if (isPlayKey(event)) {
+      const card = playPressed;
+      playPressed = null;
+      if (card && document.activeElement === card) {
+        event.preventDefault();
+        card.dispatchEvent(new CustomEvent("silo:play-card"));
+      }
+      return;
+    }
     if ((event.key === "Enter" || event.key === "OK") && pendingPress.current) {
       const pending = pendingPress.current;
       window.clearTimeout(pending.timer);
