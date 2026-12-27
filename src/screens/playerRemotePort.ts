@@ -290,6 +290,8 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
       settle(wrong ? { kind: "failed", reason: wrong } : { kind: "started", sessionId, attemptId, position: host().position(video), paused: video.paused });
     },
     failed: (reason: string) => settle({ kind: "failed", reason }),
+    /** A remote start is still waiting for its first frame, so its attempt must be kept (#575). */
+    unstarted: () => remote !== undefined && !settled,
     attach() { closed = false; },
     detach() { closed = true; },
     close() {

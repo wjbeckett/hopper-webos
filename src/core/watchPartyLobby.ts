@@ -103,6 +103,8 @@ export type PrimaryAction =
   | { kind: "ready"; isReady: boolean }
   /** The room is playing; this TV can go back to the player. */
   | { kind: "return-to-playback" }
+  /** Host whose player reached the end of the title: bring everyone back to pick again. */
+  | { kind: "return-to-lobby" }
   | { kind: "none" };
 
 /** Suggestions in vote order: most votes, then the earliest, then by id (Android's rankSuggestions). */
@@ -125,9 +127,14 @@ export function canStart(room: RoomSnapshot, caps: WatchPartyCapabilities | unde
   return room.selectionMode === "host_pick" && !!caps?.stagedSelection && !!room.selectedContentId;
 }
 
-export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = []): PrimaryAction {
+/** `playbackEnded` is this TV's player sitting at the end of the title. */
+export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = [], playbackEnded = false): PrimaryAction {
   const manages = managedBySelf(room);
-  if (room.phase === "playing") return { kind: "return-to-playback" };
+  if (room.phase === "playing") {
+    // A finished player has nothing to return to.
+    if (playbackEnded) return manages && caps?.stopPlayback ? { kind: "return-to-lobby" } : { kind: "none" };
+    return { kind: "return-to-playback" };
+  }
   if (!confirmedLobby(room)) return { kind: "none" };
   if (manages) {
     if (room.selectionMode === "vote") return canStart(room, caps, suggestions) ? { kind: "start" } : { kind: "waiting-for-votes" };
@@ -139,16 +146,22 @@ export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities |
   return { kind: "none" };
 }
 
-export type SecondaryAction = "change-title" | "suggest";
+export type SecondaryAction =
+  | "change-title"
+  /** The host replaces what the party is playing. */
+  | "choose-something-else"
+  | "suggest";
 
 /**
  * The button beside the primary one, as Android's watchPartySecondaryAction: Change title for a
  * host-pick host with a title staged and Start showing; Suggest in a vote room beside Start, and
- * for any guest. Hopper shows Change title; suggestions come with voting.
+ * for any guest. While the room plays, a host who picks the titles may choose something else.
  */
 export function secondaryAction(room: RoomSnapshot, primary: PrimaryAction): SecondaryAction | null {
-  if (!confirmedLobby(room)) return null;
   const manages = managedBySelf(room);
+  // A voting room refuses a direct pick.
+  if (room.phase === "playing") return manages && room.selectionMode === "host_pick" ? "choose-something-else" : null;
+  if (!confirmedLobby(room)) return null;
   if (manages && room.selectionMode === "host_pick" && room.selectedContentId && primary.kind === "start") return "change-title";
   if (room.selectionMode === "vote" && primary.kind === "start") return "suggest";
   if (!manages && room.selfRole !== "unknown" && (room.selectionMode === "vote" || room.selectionMode === "host_pick")) return "suggest";

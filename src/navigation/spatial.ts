@@ -42,6 +42,11 @@ const railAnimations = new WeakMap<HTMLElement, number>();
 const railInlineStyles = new WeakMap<HTMLElement, { snap: string; behavior: string }>();
 let railStepUntil = 0;
 
+/** A held Left or Right that comes before the row has finished its last step, and is let pass. */
+export function heldRailKeyTooSoon(event: { key: string; repeat: boolean }) {
+  return event.repeat && (event.key === "ArrowLeft" || event.key === "ArrowRight") && performance.now() < railStepUntil;
+}
+
 function easeOut(t: number) {
   return 1 - (1 - t) * (1 - t);
 }
@@ -260,6 +265,13 @@ function focusElement(element: HTMLElement) {
   element.focus({ preventScroll: true });
   const row = element.closest<HTMLElement>(RAIL_SELECTOR);
   if (row && !row.closest(".home-rails")) lastInRow.set(row, element);
+  // The Watch Party episode page (#592) lies over the picker and never scrolls: only its rows
+  // slide. Anything further would scroll the picker's shelves underneath.
+  if (element.closest(".party-episodes-page")) {
+    const slider = element.closest<HTMLElement>(".episode-rail, .season-tabs");
+    if (slider) slideRailItem(slider, element);
+    return;
+  }
   const libraryResults = element.closest<HTMLElement>(".library-results");
   if (libraryResults) {
     const elementRect = element.getBoundingClientRect();
@@ -457,10 +469,11 @@ export function focusNavigationTarget(element: HTMLElement) {
   focusElement(element);
 }
 
-/** On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
+/** A row marked data-nav-entry="false" (Shuffle beside a title) is not where its screen is entered.
+ *  On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
  *  selected control, or its first: Android TV enters such a screen there, not at a card below. */
 function firstNavRowEntry(): HTMLElement | undefined {
-  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']"))
+  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']:not([data-nav-entry='false'])"))
     .find(candidate => candidate.offsetParent !== null);
   return row ? navRowEntry(row) : undefined;
 }
@@ -841,7 +854,7 @@ export function installSpatialNavigation() {
     // transport focus. The Watch Party lobby over the player is an ordinary screen (#329).
     if (document.querySelector(".player-shell") && !document.querySelector(".party-over-player")) return;
     keyHeld = event.repeat;
-    if (event.repeat && (event.key === "ArrowLeft" || event.key === "ArrowRight") && performance.now() < railStepUntil) {
+    if (heldRailKeyTooSoon(event)) {
       event.preventDefault();
       return;
     }
@@ -896,9 +909,14 @@ export function installSpatialNavigation() {
           const point = center(active);
           const candidates = rows.filter(row => row !== active).map(element => ({ element, point: center(element) }));
           const horizontal = modalDirection === "left" || modalDirection === "right";
-          const next = candidates.filter(candidate => horizontal
+          // A list that scrolls under its tabs (Add Row, #595): a row scrolled out of view is still
+          // the one above, though the tabs are nearer on screen.
+          const list = horizontal ? null : active.closest("[data-nav-list]");
+          const within = list ? candidates.filter(candidate => list.contains(candidate.element)
+            && (modalDirection === "down" ? candidate.point.y > point.y + 2 : candidate.point.y < point.y - 2)) : [];
+          const next = (within.length ? within : candidates).filter(candidate => horizontal
             ? Math.abs(candidate.point.y - point.y) < Math.max(active.offsetHeight, candidate.element.offsetHeight) * 0.7 && (modalDirection === "right" ? candidate.point.x > point.x : candidate.point.x < point.x)
-            : (modalDirection === "down" ? candidate.point.y > point.y : candidate.point.y < point.y))
+            : (modalDirection === "down" ? candidate.point.y > point.y + 2 : candidate.point.y < point.y - 2))
             .sort((a, b) => horizontal
               ? Math.abs(a.point.x - point.x) - Math.abs(b.point.x - point.x)
               : Math.abs(a.point.y - point.y) * 1000 + Math.abs(a.point.x - point.x) - (Math.abs(b.point.y - point.y) * 1000 + Math.abs(b.point.x - point.x)))[0]?.element;
@@ -1239,6 +1257,23 @@ export function installSpatialNavigation() {
           event.preventDefault();
           return;
         }
+      }
+    }
+
+    // Try Again under a grid (#604): Up goes to the grid's last row, to the card nearest sideways.
+    // Scored by distance, a top-menu item beat a short last row's cards, which are far to the side
+    // while the full row above has scrolled off the top.
+    const grid = direction === "up" ? current.closest(".browse-load-more")?.previousElementSibling : null;
+    if (grid) {
+      const cards = allFocusables.filter(item => grid.contains(item)).map(item => ({ item, rect: item.getBoundingClientRect() }));
+      const lastTop = Math.max(...cards.map(card => card.rect.top));
+      const x = center(current.getBoundingClientRect()).x;
+      const nearest = cards.filter(card => card.rect.top > lastTop - 1)
+        .sort((a, b) => Math.abs(center(a.rect).x - x) - Math.abs(center(b.rect).x - x))[0];
+      if (nearest) {
+        focusElement(nearest.item);
+        event.preventDefault();
+        return;
       }
     }
 
