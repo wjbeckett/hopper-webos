@@ -216,4 +216,21 @@ describe("a stream that stops before the title does (#586)", () => {
     expect(card()).not.toBeNull();
     vi.useRealTimers();
   });
+
+  it("tells another device its seek from the card landed, after the server lost the session", async () => {
+    answerReplans();
+    vi.mocked(replanPlaybackV3).mockRejectedValueOnce(lost("/playback/S1/replan"));
+    await open("original_http");
+    await end(600);
+    let result: unknown;
+    await act(async () => { void remotePlayerPort()!.seek(300).then(value => { result = value; }); });
+    await reopened();
+    await vi.waitFor(() => expect(starts).toBe(2));
+    Object.defineProperty(video(), "readyState", { configurable: true, value: 4 });
+    await load();
+    video().currentTime = 300;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    video().currentTime = 301;
+    await vi.waitFor(() => expect(result).toEqual(expect.objectContaining({ kind: "landed" })));
+  });
 });

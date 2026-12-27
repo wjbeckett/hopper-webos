@@ -10,6 +10,7 @@ const api = {
   joinRoom: vi.fn(),
   stageSelection: vi.fn(),
   closeRoom: vi.fn(),
+  selectNow: vi.fn(),
   getRoom: vi.fn(),
   getWatchPartyCapabilities: vi.fn(),
   listSuggestions: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("../api/watchPartySocket", () => ({
 }));
 
 const party = await import("./watchParty");
+const { currentAppNotice } = await import("./appNotice");
 
 const session = { serverUrl: "https://silo.example.com", accessToken: "a", userId: "u", username: "", profileId: "p" } as Session;
 const snapshot = (extra: Record<string, unknown> = {}) => ({ roomId: "r1", phase: "lobby", members: [], ...extra });
@@ -236,5 +238,110 @@ describe("the party store", () => {
     await party.partyCapabilities(session, true);
     api.getWatchPartyCapabilities.mockRejectedValueOnce(new Error("offline"));
     await expect(party.partyCapabilities(session, true)).resolves.toEqual({ state: "available" });
+  });
+});
+
+describe("changing the title while the party plays", () => {
+  const playing = (extra: Record<string, unknown> = {}) => snapshot({ phase: "playing", selectionRevision: 4, selectedContentId: "a", ...extra });
+  const open = async () => {
+    await party.joinParty(session, "ABCD2345");
+    onEvent?.({ type: "opened" });
+    onEvent?.({ type: "snapshot", room: playing() as never });
+  };
+
+  it("sends the pick over the title it was chosen over, and shows the answer", async () => {
+    await open();
+    api.selectNow.mockResolvedValue(playing({ selectionRevision: 5, selectedContentId: "b" }));
+    await party.replaceTitle({ contentId: "b" }, 4);
+    expect(api.selectNow).toHaveBeenCalledTimes(1);
+    expect(party.currentParty()?.room.selectedContentId).toBe("b");
+  });
+
+  it("sends nothing once the party has moved on, is in the lobby or is reconnecting", async () => {
+    await open();
+    await expect(party.replaceTitle({ contentId: "b" }, 3)).rejects.toThrow();
+    onEvent?.({ type: "disconnected" } as RoomEvent);
+    await expect(party.replaceTitle({ contentId: "b" }, 4)).rejects.toThrow();
+    onEvent?.({ type: "opened" });
+    onEvent?.({ type: "snapshot", room: playing({ phase: "lobby" }) as never });
+    await expect(party.replaceTitle({ contentId: "b" }, 4)).rejects.toThrow();
+    expect(api.selectNow).not.toHaveBeenCalled();
+  });
+
+  it("reads the room back after a refusal, without sending again", async () => {
+    await open();
+    api.getRoom.mockResolvedValue(playing());
+    api.selectNow.mockRejectedValue({ status: 409 });
+    await expect(party.replaceTitle({ contentId: "b" }, 4)).rejects.toEqual({ status: 409 });
+    expect(api.selectNow).toHaveBeenCalledTimes(1);
+    expect(api.getRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a refusal in a notice, which needs no lobby on screen", async () => {
+    await open();
+    api.getRoom.mockResolvedValue(playing());
+    api.selectNow.mockRejectedValue({ status: 500 });
+    await party.changeTitle({ contentId: "b" }, 4, "Heat");
+    expect(currentAppNotice()?.text).toBe("Couldn't switch the party to Heat.");
+    api.selectNow.mockRejectedValue({ status: 403 });
+    await party.changeTitle({ contentId: "b" }, 4, "Heat");
+    expect(currentAppNotice()?.text).toBe("Only the host can do that.");
+  });
+
+  it("never takes the room back to an older answer", async () => {
+    await open();
+    onEvent?.({ type: "snapshot", room: playing({ generation: 7 }) as never });
+    let answer: (room: unknown) => void = () => undefined;
+    api.getRoom.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    api.selectNow.mockRejectedValue({ status: 409 });
+    await expect(party.replaceTitle({ contentId: "b" }, 4)).rejects.toBeDefined();
+    onEvent?.({ type: "snapshot", room: playing({ generation: 9, selectionRevision: 6, selectedContentId: "c" }) as never });
+    answer(playing({ generation: 8, selectionRevision: 5, selectedContentId: "b" }));
+    await tick();
+    expect(party.currentParty()?.room.selectedContentId).toBe("c");
+    // Nor does an older socket snapshot.
+    onEvent?.({ type: "snapshot", room: playing({ generation: 8, selectedContentId: "b" }) as never });
+    expect(party.currentParty()?.room.selectedContentId).toBe("c");
+  });
+
+  it("keeps a socket snapshot that arrived during a request over an answer of the same age", async () => {
+    await open();
+    onEvent?.({ type: "snapshot", room: playing({ generation: 7 }) as never });
+    api.selectNow.mockImplementation(async () => {
+      onEvent?.({ type: "snapshot", room: playing({ generation: 7, memberCount: 3 }) as never });
+      return playing({ generation: 7, memberCount: 2 });
+    });
+    await party.replaceTitle({ contentId: "b" }, 4);
+    expect(party.currentParty()?.room.memberCount).toBe(3);
+  });
+
+  it("follows only the newest title, and none once the viewer has left", async () => {
+    await open();
+    const moved = party.currentParty()!.room;
+    const read = vi.fn(async (contentId: string) => {
+      if (contentId === "a") onEvent?.({ type: "snapshot", room: playing({ selectionRevision: 5, selectedContentId: "b" }) as never });
+      return contentId;
+    });
+    await expect(party.followSelection(moved, read, () => true)).resolves.toMatchObject({ item: "b", room: { selectionRevision: 5 } });
+    await expect(party.followSelection(moved, read, () => false)).resolves.toBeNull();
+  });
+
+  it("tries the newer title when the one before it can't be read", async () => {
+    await open();
+    const moved = party.currentParty()!.room;
+    const read = async (contentId: string) => {
+      if (contentId !== "a") return contentId;
+      onEvent?.({ type: "snapshot", room: playing({ selectionRevision: 5, selectedContentId: "b" }) as never });
+      throw new Error("gone");
+    };
+    await expect(party.followSelection(moved, read, () => true)).resolves.toMatchObject({ item: "b" });
+  });
+
+  it("goes back to the lobby when there is nothing left to play", async () => {
+    await open();
+    const moved = party.currentParty()!.room;
+    await expect(party.followSelection(moved, () => Promise.reject(new Error("gone")), () => true)).resolves.toBe("lobby");
+    onEvent?.({ type: "snapshot", room: playing({ phase: "lobby" }) as never });
+    await expect(party.followSelection(moved, async id => id, () => true)).resolves.toBe("lobby");
   });
 });

@@ -16,3 +16,10 @@ describe("a suggestion's draft", () => {
       .toMatchObject({ contentType: "movie", title: "Film", subtitle: "2020", posterUrl: "/p.jpg" });
   });
 });
+
+describe("a video that plays several episodes", () => {
+  it("is suggested under its range", () => {
+    const item = { Id: "e", Name: "Pilot", Type: "Episode", SeriesName: "Show", ParentIndexNumber: 1, IndexNumber: 4, IndexNumberEnd: 5 } as SiloItem;
+    expect(suggestionDraft(item, null).subtitle).toBe("Show · S1·E4–E5");
+  });
+});

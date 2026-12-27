@@ -66,7 +66,7 @@ import { ServerSetupScreen } from "./screens/ServerSetupScreen";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { lazyScreen } from "./core/lazyScreen";
-import { currentParty, leavePartyUnlessOwnedBy } from "./core/watchParty";
+import { currentParty, followSelection, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
 import { childsApp, hiddenFromChild } from "./core/childProfile";
 import { askHouseholdPin, onPinForgotten, withdrawPinRequest } from "./core/pinPrompt";
@@ -1583,10 +1583,11 @@ export default function App() {
           onPartySelection={room => {
             // The room moved to another title or file: play it, or back to the lobby if it can't be read.
             const back = route.back ?? { name: "main" as const };
-            if (!room.selectedContentId) { setRoute(back); return; }
-            getCatalogItem(session, room.selectedContentId, room.selectedLibraryId)
-              .then(item => openPartyPlayer({ item, room }, back))
-              .catch(() => setRoute(back));
+            void followSelection(room, (id, libraryId) => getCatalogItem(session, id, libraryId), () => routeRef.current === route)
+              .then(next => {
+                if (next === "lobby") setRoute(back);
+                else if (next) openPartyPlayer(next, back);
+              });
           }}
           resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
           autoAdvanceCount={route.autoAdvanceCount ?? 0}
