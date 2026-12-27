@@ -1,5 +1,6 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice } from "../platform/captions";
 import { interruptThemeMusic } from "../core/themeMusic";
+import { behindLive } from "../core/channelTuner";
 import { useCallback, useEffect, useRef, useContext, useMemo, useState, useSyncExternalStore, useLayoutEffect } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
@@ -178,8 +179,6 @@ export type ChannelPlayback = {
 
 /** A channel's play is labelled, and Silo may play another version than the one asked for. */
 const CHANNEL_START = { origin: "tv" as const };
-/** Further behind the channel than this offers Go to live, as on tvOS. */
-const BEHIND_LIVE_SECONDS = 20;
 
 function elapsedSeekSeconds(rate: number, elapsedMs: number) {
   return rate * SECONDS_PER_TICK_AT_1X * Math.max(0, elapsedMs) / TICK_MS;
@@ -618,6 +617,20 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [started, setStarted] = useState(false);
   const startedRef = useRef(started);
   startedRef.current = started;
+  // Go to live is offered once the picture is far enough behind the channel, and the live point moves
+  // on with the clock while a paused picture stands still (#674). tvOS asks again every second; here
+  // that runs only while a channel is paused, and draws the player only when the answer changes.
+  const [, setBehindLiveShown] = useState(false);
+  const channelOn = Boolean(channel);
+  useEffect(() => {
+    if (!channelOn || playing) return;
+    const check = () => setBehindLiveShown(behindLive(channelLive(), position));
+    check();
+    const timer = window.setInterval(check, 1000);
+    return () => window.clearInterval(timer);
+    // channelLive reads refs, so it needs no part in when this runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelOn, playing, position]);
   const [startTouched, setStartTouched] = useState(false);
   useEffect(() => {
     if (sleepDeadline == null) { setSleepRemaining(null); return; }
@@ -4912,7 +4925,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             <button className="transport-button" onClick={() => performRelativeSeek(skipRef.current.forward, true)} aria-label={`Skip forward ${skipSeconds.forward} seconds`}><TransportGlyph name="forward30" seconds={skipSeconds.forward} /></button>
           </div>
           <div className="transport-group">
-            {channel && channelLive() - position > BEHIND_LIVE_SECONDS ? <button className="transport-button labeled" onClick={() => {
+            {channel && behindLive(channelLive(), position) ? <button className="transport-button labeled" onClick={() => {
               // The button goes once the channel is caught up, and focus must not go with it.
               transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
               if (channel.onResume()) return;

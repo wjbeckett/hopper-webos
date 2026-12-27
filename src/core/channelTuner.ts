@@ -23,6 +23,21 @@ export function livePosition(tune: OnAir, now = Date.now()): number {
   return tune.startPosition + Math.max(0, now - tune.receivedAt) / 1000;
 }
 
+/**
+ * Further behind the channel than this offers Go to live: paused or rewound, not the second or two
+ * a stream needs to start. tvOS's LiveChannelSeek.behindLiveSeconds.
+ */
+export const BEHIND_LIVE_SECONDS = 20;
+
+/**
+ * Whether a player at `position` is far enough behind the channel's live point `live` to offer Go to
+ * live. The live point moves on with the clock while a paused picture stands still, so this is asked
+ * again as time passes (#674), as tvOS asks it every second.
+ */
+export function behindLive(live: number, position: number): boolean {
+  return live - position > BEHIND_LIVE_SECONDS;
+}
+
 /** When the slot is over, on this device's clock. */
 export const slotEnd = (tune: OnAir) => tune.slotEndAt - (tune.serverTime - tune.receivedAt);
 

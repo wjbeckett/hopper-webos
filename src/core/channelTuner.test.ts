@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TvTune } from "../api/tv";
-import { ChannelTuner, heldState, livePosition, type TunerState } from "./channelTuner";
+import { BEHIND_LIVE_SECONDS, behindLive, ChannelTuner, heldState, livePosition, type TunerState } from "./channelTuner";
 
 const start = Date.parse("2026-12-27T18:00:00Z");
 const MIN = 60_000;
@@ -120,5 +120,21 @@ describe("a paused channel", () => {
     const next = air("b:2");
     expect(heldState(next, paused, false)).toBe(next);
     expect(heldState(next, { status: "tuning" }, true)).toBe(next);
+  });
+});
+
+describe("behindLive (#674)", () => {
+  it("offers Go to live once a picture paused at the live point falls far enough behind", () => {
+    const tune = { ...(onAir("a", MIN) as Extract<TvTune, { status: "on_air" }>), receivedAt: start };
+    const paused = livePosition(tune, start);
+    expect(behindLive(livePosition(tune, start), paused)).toBe(false);
+    expect(behindLive(livePosition(tune, start + BEHIND_LIVE_SECONDS * 1000), paused)).toBe(false);
+    expect(behindLive(livePosition(tune, start + (BEHIND_LIVE_SECONDS + 1) * 1000), paused)).toBe(true);
+    expect(behindLive(livePosition(tune, start + 60_000), paused)).toBe(true);
+  });
+
+  it("does not offer it for the second or two a stream needs to start", () => {
+    expect(behindLive(130, 128)).toBe(false);
+    expect(behindLive(130, 130)).toBe(false);
   });
 });
