@@ -33,13 +33,16 @@ let hidden = false;
 let sleep: SleepCarry;
 const onLeave = vi.fn();
 const onChannel = vi.fn();
+const onCorner = vi.fn();
+const onExpand = vi.fn();
 const channel = { id: "c1", number: "1", name: "Films" };
 const video = () => host.querySelector("video");
 
 const hide = () => act(async () => { hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
-const show = () => act(async () => {
-  root.render(createElement(SleepCarryContext.Provider, { value: sleep }, createElement(LiveChannelScreen, { session, channel, onChannel, onLeave })));
+const show = (corner = false) => act(async () => {
+  root.render(createElement(SleepCarryContext.Provider, { value: sleep }, createElement(LiveChannelScreen, { session, channel, corner, view: "guide", onChannel, onCorner, onExpand, onLeave })));
 });
+const press = (key: string, type: "keydown" | "keyup" = "keydown") => act(async () => { window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true })); });
 const playing = async () => {
   await vi.waitFor(() => expect(video()?.getAttribute("src")).toContain("/s/S1.mp4"), { timeout: 3000 });
   await act(async () => {
@@ -58,6 +61,8 @@ beforeEach(() => {
   versions = [file(1, 1800, "1080p")];
   onLeave.mockClear();
   onChannel.mockClear();
+  onCorner.mockClear();
+  onExpand.mockClear();
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => /\/watch\/m1(\?|$)/.test(String(url))
     ? Promise.resolve(new Response(JSON.stringify({ content_id: "m1", title: "Pilot", versions }), { headers: { "content-type": "application/json" } }))
@@ -145,5 +150,82 @@ describe("Go to live (#583)", () => {
     live.focus();
     await act(async () => live.click());
     expect(document.activeElement).toBe(host.querySelector("button.primary"));
+  });
+});
+
+describe("a channel in the corner of the guide (#662)", () => {
+  // The order of Back before it (a menu, the controls) is playerBack.test.ts.
+  it("goes to the corner on Back, rather than back to the guide", async () => {
+    await show();
+    await playing();
+    await press("Escape");
+    expect(onCorner).toHaveBeenCalledTimes(1);
+    expect(onLeave).not.toHaveBeenCalled();
+  });
+
+  it("keeps the same player and stream between full screen and the corner", async () => {
+    await show();
+    await playing();
+    const before = video();
+    await show(true);
+    expect(video()).toBe(before);
+    expect(host.querySelector(".player-shell")?.classList.contains("player-corner")).toBe(true);
+    expect(host.querySelector(".player-corner-guide")).not.toBeNull();
+    await show(false);
+    expect(video()).toBe(before);
+    expect(host.querySelector(".player-corner")).toBeNull();
+    expect(startPlaybackV3).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the keys to the guide, and Play anywhere brings it back full screen", async () => {
+    await show();
+    await playing();
+    await show(true);
+    await press("Escape");
+    await press("ArrowLeft");
+    expect(onCorner).not.toHaveBeenCalled();
+    expect(onLeave).not.toHaveBeenCalled();
+    expect(host.querySelector(".channel-list")).toBeNull();
+    await press("MediaPlayPause");
+    expect(onExpand).not.toHaveBeenCalled();
+    await press("MediaPlayPause", "keyup");
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes full screen from its picture and stops from its close button", async () => {
+    await show(true);
+    await playing();
+    await act(async () => host.querySelector<HTMLElement>("[data-live-corner='expand']")!.click());
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    await act(async () => host.querySelector<HTMLElement>("[data-live-corner='close']")!.click());
+    expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
+  it("still leaves when the app is hidden", async () => {
+    await show(true);
+    await playing();
+    await hide();
+    expect(onLeave).toHaveBeenCalled();
+  });
+
+  it("docks from the card between programs, but leaves a channel that is gone", async () => {
+    vi.mocked(tuneTvChannel).mockResolvedValueOnce({ status: "unavailable", retryAfter: 300 });
+    await show();
+    await press("Escape");
+    expect(onCorner).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(null));
+    vi.mocked(tuneTvChannel).mockRejectedValueOnce(apiError("/tv/tune", 404));
+    await show();
+    await vi.waitFor(() => expect(host.textContent).toContain("no longer available"));
+    await press("Escape");
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(onCorner).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows only what the card says in the corner, with no buttons to take focus", async () => {
+    vi.mocked(tuneTvChannel).mockResolvedValueOnce({ status: "unavailable", retryAfter: 300 });
+    await show(true);
+    expect(host.querySelector(".live-waiting.player-corner")).not.toBeNull();
+    expect(host.querySelector(".live-waiting-actions")).toBeNull();
   });
 });

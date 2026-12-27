@@ -127,7 +127,11 @@ function useSettled<T>(value: T, delay: number) {
 
 const isPlayKey = (event: { key: string; keyCode: number }) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179;
 
-export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: (channel: TvChannel) => void }) {
+/**
+ * The guide. With a channel in the corner (`docked`, #662), the picture takes the place of the
+ * hero's art, as tvOS's dock does at the hero's trailing edge, and Up from the time buttons goes to it.
+ */
+export function LiveTvScreen({ session, docked = false, onWatch }: { session: Session; docked?: boolean; onWatch: (channel: TvChannel) => void }) {
   const [spot, setSpot] = useState<GuideSpot>(() => guideSpot(session));
   const [visible, setVisible] = useState(5);
   const [details, setDetails] = useState<{ channel: TvChannel; cell: TvCell } | null>(null);
@@ -309,10 +313,12 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
   }
 
   function onToolsKeyDown(event: ReactKeyboardEvent) {
-    if (event.key !== "ArrowDown") return;
+    const corner = event.key === "ArrowUp" ? document.querySelector<HTMLElement>("[data-live-corner='expand']") : null;
+    if (event.key !== "ArrowDown" && !corner) return;
     event.preventDefault();
     event.stopPropagation();
-    focusTarget();
+    if (corner) { if (!event.repeat) corner.focus({ preventScroll: true }); }
+    else focusTarget();
   }
 
   function closeDetails() {
@@ -353,7 +359,7 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
               <div className="live-hero-facts">{programFacts(hero.cell, child)}</div>
               {hero.cell.summary?.overview ? <p>{hero.cell.summary.overview}</p> : null}
             </div>
-            {art ? <img className="live-hero-art" src={art} alt="" /> : null}
+            {docked ? <div className="live-corner-slot" aria-hidden="true" /> : art ? <img className="live-hero-art" src={art} alt="" /> : null}
           </>
         ) : null}
       </section>

@@ -12,6 +12,11 @@ describe("On Now's cards", () => {
     expect(onNowColumns("x-large")).toBe(3);
   });
 
+  it("give up a column to a channel in the corner (#662)", () => {
+    expect(onNowColumns(undefined, true)).toBe(3);
+    expect(onNowColumns("x-large", true)).toBe(2);
+  });
+
   it("move by the arrows, stop at the edges and go up to the menu from the first row", () => {
     // Ten cards, four across: rows 0-3, 4-7, 8-9.
     expect(stepCard(1, "ArrowUp", 4, 10)).toBe("menu");

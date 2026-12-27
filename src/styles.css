@@ -6670,6 +6670,31 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-waiting p { margin: 0; font-size: 1.5rem; color: var(--text-soft); }
 .live-waiting-actions { display: flex; }
 .live-waiting-actions .tv-button { margin: 32px 10px 0; }
+
+/* A channel in the corner of the guide (#662), as tvOS's LiveTVDock: in Full Guide where the hero's
+   art goes, in On Now a column at the right. The player keeps playing in its own shell, made the
+   corner's size; the video is a hardware layer on webOS, so it is sized, never transformed, and
+   nothing moves or animates. Only the picture shows: the player's text, controls and dialogs don't.
+   The shell takes no pointer, so the pointer goes to the corner's own controls drawn over it. */
+.player-shell.player-corner { top: 104px; right: calc(var(--edge) + 72px); bottom: auto; left: auto; width: 384px; height: 216px; z-index: 30; pointer-events: none; }
+.player-shell.player-corner-on_now { top: 116px; width: 516px; height: 290px; }
+.player-corner > :not(video) { display: none !important; }
+.player-corner.live-waiting > p { display: block !important; padding: 0 16px; font-size: 1.25rem; }
+.live-corner { position: fixed; top: 104px; right: var(--edge); z-index: 31; display: flex; align-items: center; width: 456px; height: 216px; }
+.live-corner-on_now { top: 116px; width: 588px; height: 290px; }
+.live-corner-picture { position: relative; flex-shrink: 0; width: 384px; height: 100%; margin-right: 16px; padding: 10px; border: 1px solid rgba(255,255,255,.18); border-radius: var(--radius-16, 16px); background: transparent; color: var(--white); text-align: left; cursor: pointer; }
+.live-corner-on_now .live-corner-picture { width: 516px; }
+.live-corner-picture:focus { outline: none; border: 6px solid var(--white); padding: 5px; }
+.live-corner-station, .live-corner-hint { position: absolute; top: 10px; max-width: calc(100% - 180px); padding: 4px 12px; border-radius: 999px; background: rgba(0,0,0,.72); font-size: 1.25rem; font-weight: var(--font-weight-bold-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-corner-station { left: 10px; }
+.live-corner-hint { right: 10px; max-width: none; }
+.live-corner-picture:focus .live-corner-hint { background: var(--white); color: var(--primary-foreground); }
+.live-corner-close { flex-shrink: 0; width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--surface); color: var(--foreground); font-size: 1.5rem; cursor: pointer; }
+.live-corner-close:focus { outline: none; background: var(--primary); color: var(--primary-foreground); }
+.live-corner-title { position: absolute; top: 100%; left: 0; width: 384px; margin-top: 6px; font-size: 1.25rem; font-weight: calc(600 + var(--font-weight-boost)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-corner-on_now .live-corner-title { width: 516px; margin-top: 12px; font-size: 1.5rem; }
+.live-corner-slot { flex-shrink: 0; width: 456px; margin-left: 40px; }
+.live-onnow.docked .live-onnow-grid { margin-right: 620px; }
 .channel-list-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 120; display: flex; }
 .channel-list { width: 36rem; max-width: 50vw; height: 100%; padding: 48px 32px; background: rgba(12,13,15,.94); color: var(--foreground); overflow: hidden; }
 .channel-list h2 { margin: 0 0 20px; font-size: 2rem; }

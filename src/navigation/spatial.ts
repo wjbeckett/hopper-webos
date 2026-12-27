@@ -894,8 +894,8 @@ export function installSpatialNavigation() {
     // The player owns the remote end to end (its key map is the Android TV
     // player's); spatial navigation would double-drive its scrubber and
     // transport focus. The Watch Party lobby over the player is an ordinary screen (#329).
-    // So is the Devices picker over the player (#526).
-    if (document.querySelector(".player-shell") && !document.querySelector(".party-over-player, .remote-picker")) return;
+    // So is the Devices picker over the player (#526), and the guide around a channel in its corner (#662).
+    if (document.querySelector(".player-shell:not(.player-corner)") && !document.querySelector(".party-over-player, .remote-picker")) return;
     keyHeld = event.repeat;
     if (heldRailKeyTooSoon(event)) {
       event.preventDefault();
