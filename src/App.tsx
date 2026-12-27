@@ -70,6 +70,7 @@ import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { groupedLibraries, isPinned, librariesOfGroup, libraryKind, openingView, readLibraryChoices, sectionForLibrary } from "./core/libraryMenu";
 import { lazyScreen } from "./core/lazyScreen";
+import { useLiveTvAvailable } from "./core/liveTvAvailable";
 import { currentParty, followSelection, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
 import { childsApp, hiddenFromChild } from "./core/childProfile";
@@ -82,6 +83,7 @@ import { checkPicksOffered } from "./core/picksOffered";
 // sign-in and server setup.
 const DetailsScreen = lazyScreen(() => import("./screens/DetailsScreen"), "DetailsScreen");
 const CalendarScreen = lazyScreen(() => import("./screens/CalendarScreen"), "CalendarScreen");
+const LiveTvScreen = lazyScreen(() => import("./screens/LiveTvScreen"), "LiveTvScreen");
 const CollectionsScreen = lazyScreen(() => import("./screens/CollectionsScreen"), "CollectionsScreen");
 const HistoryScreen = lazyScreen(() => import("./screens/HistoryScreen"), "HistoryScreen");
 const LibraryCollectionsScreen = lazyScreen(() => import("./screens/LibraryCollectionsScreen"), "LibraryCollectionsScreen");
@@ -273,6 +275,7 @@ export default function App() {
   const [signedOutOf, setSignedOutOf] = useState("");
   // Goes up when the server answers again after a screen failed to load; screens are keyed on it.
   const [connectionEpoch, setConnectionEpoch] = useState(0);
+  const liveTvAvailable = useLiveTvAvailable(session, connectionEpoch);
   const sessionRef = useRef(session);
   /** The sign-in Change Account was opened from (#181); Back from it returns there. */
   const accountsReturn = useRef<Session | null>(null);
@@ -556,7 +559,7 @@ export default function App() {
         if (!alive) return;
         setLibraries(next);
         setLibrariesLoaded(true);
-        if (!["home", "forYou", "calendar", "requests", "search", "settings", "favorites", "watchlist", "history", "collections", "profiles"].includes(section)) {
+        if (!["home", "liveTv", "forYou", "calendar", "requests", "search", "settings", "favorites", "watchlist", "history", "collections", "profiles"].includes(section)) {
           const shown = menuLibraries(next);
           const open = section === "pinned" ? shown.filter(library => library.id === selectedLibraryId) : librariesOfGroup(shown, section);
           if (open.length === 0) setSection("home");
@@ -573,6 +576,11 @@ export default function App() {
       });
     return () => { alive = false; window.clearTimeout(again); release?.(); };
   }, [session, connectionEpoch, librariesAttempt]);
+
+  // A saved page that the server no longer offers.
+  useEffect(() => {
+    if (liveTvAvailable === false && section === "liveTv") setSection("home");
+  }, [liveTvAvailable, section]);
 
   // Poster badges (#175): read once per server and profile; cards share the result.
   useEffect(() => {
@@ -611,7 +619,7 @@ export default function App() {
       const savedLibrary = saved.section === "pinned"
         ? shown.find(library => library.id === saved.libraryId && isPinned(choices, library))
         : undefined;
-      const allowedSection = ["home", "forYou", "calendar", "requests", "library", "search", "settings", "favorites", "watchlist"].includes(saved.section)
+      const allowedSection = ["home", "liveTv", "forYou", "calendar", "requests", "library", "search", "settings", "favorites", "watchlist"].includes(saved.section)
         || (saved.section === "pinned" ? Boolean(savedLibrary) : groupedLibraries(shown, saved.section, choices).length > 0);
       if (!allowedSection) return;
       if (savedLibrary) {
@@ -1973,6 +1981,8 @@ export default function App() {
     body = <SettingsScreen session={session} onSignOut={signOut} onSignOutAccount={signOutSavedAccount} onChangeAccount={changeAccount} onChangeServer={changeServer} onSwitchProfile={() => { setAddingProfile(false); setSection("profiles"); }} />;
   } else if (section === "library") {
     body = <LibraryScreen key="all" session={session} libraries={libraries} selectableLibraries onOpen={openItem} onShuffle={startShuffle} />;
+  } else if (section === "liveTv") {
+    body = <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
     const sectionLibraries = section === "pinned" ? libraries.filter(library => library.id === selectedLibraryId) : librariesOfGroup(libraries, section);
@@ -2074,6 +2084,7 @@ export default function App() {
         libraryChoices={libraryChoices}
         activeLibraryId={selectedLibraryId}
         requestsAvailable={childsApp(session) ? false : requestsAvailable}
+        liveTvAvailable={liveTvAvailable === true}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
