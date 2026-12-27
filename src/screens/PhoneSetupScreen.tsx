@@ -11,7 +11,8 @@ import type { Session } from "../types";
  * advertises this TV so the Silo phone app can sign it in, to one account or several (#181).
  * core/phoneSetup.ts runs the session with the phone; this shows where it is.
  * The button is the manual route: the server's address when none is saved, then QR sign-in.
- * While a phone is connected it is Cancel, and Back does the same.
+ * While a phone is connected it is Cancel, and Back does the same. The first server a phone
+ * sends waits for Allow (#430); Don't allow and Back refuse it.
  * It is also the first screen after a sign-out, with the server still saved.
  */
 export function PhoneSetupScreen({
@@ -86,6 +87,14 @@ export function PhoneSetupScreen({
 
   const copy = view.kind === "waiting" ? null : phoneSetupCopy(view);
   const button = copy ? copy.button : manualLabel;
+  // Each question has its own buttons. Allow has focus, as on Android TV and Apple TV, but not
+  // on a question that took another's place: an OK on its way must not allow a server unread.
+  const question = view.kind === "consent" ? view.id : 0;
+  const startOnAllow = view.kind === "consent" && !view.replaced;
+  useEffect(() => {
+    if (!question) return;
+    copyRef.current?.querySelector<HTMLButtonElement>(startOnAllow ? "[data-answer='allow']" : "[data-answer='refuse']")?.focus();
+  }, [question]);
   // The button goes away while a saved sign-in finishes on the phone; focus comes back with it.
   useEffect(() => {
     if (button && (!document.activeElement || document.activeElement === document.body)) copyRef.current?.querySelector("button")?.focus();
@@ -101,13 +110,20 @@ export function PhoneSetupScreen({
           <p>{copy ? copy.detail : "It's the easiest way. There's nothing to type with the remote."}</p>
           {!copy ? <p className="pair-status">{available ? "Looking for your phone…" : "Phone pairing is only available on the TV."}</p> : null}
           {copy?.chip ? <p className="pair-status">{copy.chip}</p> : null}
+          {copy?.warning ? <p className="phone-setup-warning" role="alert">{copy.warning}</p> : null}
+          {copy?.note ? <p className="phone-setup-note">{copy.note}</p> : null}
           {view.kind === "approval" ? <div className="pair-code">{view.code}</div> : null}
           {copy?.account ? <p className="pair-account">{copy.account}</p> : null}
           {error ? <div className="error">{error}</div> : null}
           {!copy ? <p className="phone-setup-alt">No phone nearby?</p> : null}
-          {button ? <TvButton className={copy ? "phone-setup-action" : ""} onClick={() => { if (copy) setupRef.current?.dismiss(); else onManual(); }}>{button}</TvButton> : null}
+          {copy?.allow ? (
+            <div className="phone-setup-answers" key={question}>
+              <TvButton data-answer="allow" onClick={() => setupRef.current?.allow()}>{copy.allow}</TvButton>
+              <TvButton data-answer="refuse" className="secondary" onClick={() => setupRef.current?.dismiss()}>{button}</TvButton>
+            </div>
+          ) : button ? <TvButton key="action" className={copy ? "phone-setup-action" : ""} onClick={() => { if (copy) setupRef.current?.dismiss(); else onManual(); }}>{button}</TvButton> : null}
         </div>
-        <SetupSteps finishing={!waiting && view.kind !== "failed"} />
+        <SetupSteps finishing={!waiting && view.kind !== "failed" && view.kind !== "consent"} />
       </section>
     </main>
   );

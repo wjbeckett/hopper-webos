@@ -18,8 +18,10 @@ import { serverRegistry } from "./serverRegistry";
  * The TV's side of a phone setup session (#181), as Android TV's PairingReceiver runs it.
  *
  * A session lasts as long as the phone's connection. The phone sends one `pushServer` per
- * account, for one server or several, and waits for its `serverResult` before the next. Each
- * sign-in is saved as its own account, matched by the user the server names, before the phone
+ * account, for one server or several, and waits for its `serverResult` before the next. Anyone
+ * on the network can connect, so before the first one the viewer is asked on the TV (#430), as
+ * on Android TV and Apple TV; an address over plain HTTP is asked about again, once each, with
+ * a warning. Each sign-in is saved as its own account, matched by the user the server names, before the phone
  * hears `signedIn`. One that fails doesn't end the session. `done`, `cancel`, the phone going
  * away or Cancel on the TV end it; what signed in by then stays signed in.
  *
@@ -35,6 +37,11 @@ export type PhoneSetupView =
   | { kind: "waiting" }
   /** A phone connected and is choosing accounts on its end. */
   | { kind: "connected" }
+  /**
+   * A phone sent a server and nothing is asked of it until the viewer allows it. `address` is
+   * where the TV would sign in. `replaced`: it took the place of a question already up.
+   */
+  | { kind: "consent"; id: number; address: string; account?: string; unencrypted: boolean; replaced: boolean }
   | { kind: "working"; server: string; account?: string }
   /** `automatic`: the phone checks this code itself, because it trusts the session's binding. */
   | { kind: "approval"; server: string; account?: string; code: string; automatic: boolean }
@@ -46,7 +53,12 @@ export type PhoneSetupView =
 
 export type PhoneSetup = {
   handle(event: PairingEvent): void;
-  /** The screen's button and Back: end the session, close a failure, or go on from the summary. */
+  /** The viewer allowed the server being asked about. */
+  allow(): void;
+  /**
+   * The screen's button and Back: refuse the server being asked about, end the session, close a
+   * failure, or go on from the summary.
+   */
   dismiss(): void;
   /** The screen closed. */
   dispose(): void;
@@ -56,10 +68,14 @@ export type PhoneSetup = {
 export const PHONE_IDLE_MS = 180_000;
 /** How long the summary of several accounts shows (Android TvServerSetupScreen). */
 export const SUMMARY_MS = 1_800;
+/** An OK this soon after the question appears was meant for what was there before it. */
+export const ALLOW_GUARD_MS = 500;
 /** How long the end of a session waits for the TV's service to close the connection. */
 export const CLOSE_WAIT_MS = 2_000;
 /** The account and server names are the phone's unchecked claims: for display only, and bounded. */
 const MAX_LABEL = 64;
+/** A host name runs to 253 characters; an address is never cut short of showing its host. */
+const MAX_ADDRESS = 300;
 
 class AttemptFailure extends Error {
   constructor(readonly failure: PhoneSetupFailure) {
@@ -75,7 +91,28 @@ type PhoneSession = {
   binding: Promise<DeviceLoginBinding | null>;
   /** A bound sign-in was saved, so the phone trusts the binding and won't ask about later codes. */
   bound: boolean;
+  /** The viewer allowed this phone to set the TV up. */
+  allowed: boolean;
+  /** Plain-HTTP origins the viewer allowed, each after its own warning. */
+  unencrypted: Set<string>;
+  /** The push the viewer is being asked about. */
+  asking?: { push: Push; since: number };
 };
+
+/**
+ * Where a push would sign in, as the viewer is shown it: the origin and path, without any name
+ * or password before the host. An address that can't be read is shown as sent.
+ */
+function addressOf(serverURL: string): { address: string; origin: string; unencrypted: boolean } {
+  try {
+    const url = new URL(serverURL.trim());
+    const path = url.pathname.replace(/\/+$/, "");
+    return { address: `${url.protocol}//${url.host}${path}`.slice(0, MAX_ADDRESS), origin: url.origin, unencrypted: url.protocol === "http:" };
+  } catch {
+    const sent = serverURL.trim().slice(0, MAX_ADDRESS);
+    return { address: sent, origin: sent, unencrypted: false };
+  }
+}
 
 const wait = (ms: number) => new Promise<void>(resolve => { window.setTimeout(resolve, ms); });
 
@@ -106,6 +143,7 @@ export function createPhoneSetup({ onView, onFinished }: {
   let over = false;
   let idleTimer: number | undefined;
   let finish: (() => void) | null = null;
+  let asked = 0;
   const accounts = new Map<string, Session>();
 
   function show(next: PhoneSetupView) {
@@ -164,6 +202,20 @@ export function createPhoneSetup({ onView, onFinished }: {
     }
     show({ kind: "completed", count: sessions.length });
     idleTimer = window.setTimeout(finish, SUMMARY_MS);
+  }
+
+  /** One push at a time: signed in at once where the viewer has allowed it, else asked about. */
+  function receive(push: Push, session: PhoneSession) {
+    const { address, origin, unencrypted } = addressOf(push.serverURL);
+    const replaced = Boolean(session.asking);
+    session.asking = undefined;
+    if (session.allowed && (!unencrypted || session.unencrypted.has(origin))) {
+      void signIn(push, session);
+      return;
+    }
+    session.asking = { push, since: Date.now() };
+    show({ kind: "consent", id: ++asked, address, account: accountLabel(push), unencrypted, replaced });
+    armIdle();
   }
 
   async function signIn(push: Push, session: PhoneSession) {
@@ -255,7 +307,7 @@ export function createPhoneSetup({ onView, onFinished }: {
       if (over || finish) return;
       if (event.type === "connected") {
         abandonAttempt();
-        phone = { binding: newDeviceLoginBinding(), bound: false };
+        phone = { binding: newDeviceLoginBinding(), bound: false, allowed: false, unencrypted: new Set() };
         show({ kind: "connected" });
         armIdle();
         return;
@@ -274,14 +326,26 @@ export function createPhoneSetup({ onView, onFinished }: {
         // One at a time: a push during another means the phone gave up on that one.
         window.clearTimeout(idleTimer);
         abandonAttempt();
-        void signIn(message as Push, phone);
+        receive(message as Push, phone);
       } else if (!attempt) {
         armIdle();
       }
     },
+    allow() {
+      const asking = phone?.asking;
+      if (!phone || !asking || finish || Date.now() - asking.since < ALLOW_GUARD_MS) return;
+      phone.asking = undefined;
+      phone.allowed = true;
+      const { origin, unencrypted } = addressOf(asking.push.serverURL);
+      if (unencrypted) phone.unencrypted.add(origin);
+      window.clearTimeout(idleTimer);
+      void signIn(asking.push, phone);
+    },
     dismiss() {
       if (finish) finish();
       else if (phone) {
+        // Refused: the phone is told why before the connection closes.
+        if (phone.asking) report({ type: "cancel", reason: "consent_denied" });
         // Cancelled, so a failure doesn't stay up either.
         view = { kind: "connected" };
         endSession();
@@ -297,11 +361,20 @@ export function createPhoneSetup({ onView, onFinished }: {
 }
 
 /** What the screen says for each step: Android TV's words (`tvPairing_*`), in Hopper's layout. */
-export function phoneSetupCopy(view: Exclude<PhoneSetupView, { kind: "waiting" }>): { chip?: string; title: string; detail: string; account?: string; button?: string } {
+export function phoneSetupCopy(view: Exclude<PhoneSetupView, { kind: "waiting" }>): { chip?: string; title: string; detail: string; warning?: string; note?: string; account?: string; allow?: string; button?: string } {
   const who = (step: { server: string; account?: string }) => step.account ? `${step.account} on ${step.server}` : step.server;
   switch (view.kind) {
     case "connected":
       return { chip: "Phone or tablet connected", title: "Choose accounts on your phone", detail: "On your phone or tablet, choose which accounts this TV should sign in to.", button: "Cancel" };
+    case "consent":
+      return {
+        title: "Allow this setup?",
+        detail: `A nearby phone or tablet wants to sign this TV in to ${view.address}${view.account ? ` as ${view.account}` : ""}.`,
+        warning: view.unencrypted ? "This address isn't encrypted (plain HTTP). Others on your network could read what the TV sends, including the sign-in." : undefined,
+        note: "Only allow it if you started setup on your own phone or tablet.",
+        allow: "Allow",
+        button: "Don't allow"
+      };
     case "working":
       return { chip: "Getting a code", title: view.account ? `Signing in ${who(view)}` : `Signing in to ${view.server}`, detail: "Getting this TV's sign-in code.", button: "Cancel" };
     case "approval":

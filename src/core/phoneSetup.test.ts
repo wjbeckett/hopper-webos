@@ -32,7 +32,7 @@ vi.mock("../api/deviceLogin", async importOriginal => ({
 
 const { NetworkError } = await import("../api/connection");
 const { serverRegistry } = await import("./serverRegistry");
-const { createPhoneSetup, phoneSetupCopy, CLOSE_WAIT_MS, PHONE_IDLE_MS, SUMMARY_MS } = await import("./phoneSetup");
+const { createPhoneSetup, phoneSetupCopy, ALLOW_GUARD_MS, CLOSE_WAIT_MS, PHONE_IDLE_MS, SUMMARY_MS } = await import("./phoneSetup");
 type View = import("./phoneSetup").PhoneSetupView;
 
 const HOME = "https://home.test";
@@ -58,10 +58,21 @@ const view = () => views[views.length - 1];
 const results = () => mocks.sent.filter(message => message.type === "serverResult");
 const accountsOn = (url: string) => serverRegistry.all().find(server => server.url === url)?.accounts ?? [];
 
-/** Pushes one account; its code is `code-<n>`, n counting from 1. Not answered yet. */
+/** The viewer's OK on the question, a moment after it appeared. */
+async function allow() {
+  await settle(ALLOW_GUARD_MS);
+  setup.allow();
+  await settle();
+}
+
+/**
+ * Pushes one account, allowing it where the TV asks; its code is `code-<n>`, n counting from 1.
+ * Not answered yet.
+ */
 async function push(serverURL: string, accountName?: string, serverName = "Home") {
   phoneSends({ type: "pushServer", serverURL, serverName, accountName });
   await settle();
+  if (view()?.kind === "consent") await allow();
   return `code-${codes}`;
 }
 async function pushApproved(serverURL: string, id: string) {
@@ -138,6 +149,119 @@ describe("one account", () => {
     expect(accountsOn(HOME)).toHaveLength(1);
     expect(finished[0].map(session => session.refreshToken)).toEqual(["newer"]);
     expect(serverRegistry.sessionFor(HOME, "u1")?.refreshToken).toBe("newer");
+  });
+});
+
+describe("before a phone's server is used", () => {
+  const sends = (serverURL: string, accountName?: string) => phoneSends({ type: "pushServer", serverURL, serverName: "Home", accountName });
+
+  it("asks first, naming the address, and contacts nothing until Allow", async () => {
+    event("connected");
+    sends("https://Silo.example:8443/silo/", "sam");
+    await settle();
+    expect(view()).toMatchObject({ kind: "consent", address: "https://silo.example:8443/silo", account: "sam", unencrypted: false, replaced: false });
+    expect(mocks.bindingFor).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.sent).toEqual([]);
+    await allow();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+    expect(view().kind).toBe("approval");
+  });
+
+  it("asks once for a phone's connection, and again for the next one", async () => {
+    event("connected");
+    await pushApproved(HOME, "u1");
+    sends(AWAY);
+    await settle();
+    expect(view().kind).toBe("approval");
+    event("disconnected");
+    await settle(SUMMARY_MS);
+    setup.dispose();
+    setup = createPhoneSetup({ onView: next => views.push(next), onFinished: sessions => finished.push(sessions) });
+    event("connected");
+    sends(HOME);
+    await settle();
+    expect(view().kind).toBe("consent");
+  });
+
+  it("warns about plain HTTP, once for each such address", async () => {
+    event("connected");
+    await pushApproved(HOME, "u1");
+    sends("http://lan.test:8080");
+    await settle();
+    expect(view()).toMatchObject({ kind: "consent", unencrypted: true });
+    await allow();
+    expect(view().kind).toBe("approval");
+    sends("http://lan.test:8080");
+    await settle();
+    expect(view().kind).toBe("approval");
+    sends("http://other.test");
+    await settle();
+    expect(view()).toMatchObject({ kind: "consent", address: "http://other.test" });
+  });
+
+  it("shows the host a signed-in address really goes to", async () => {
+    event("connected");
+    sends("https://home.test@evil.test");
+    await settle();
+    expect(view()).toMatchObject({ address: "https://evil.test" });
+  });
+
+  it("ignores an Allow that was on its way when the question appeared", async () => {
+    event("connected");
+    sends(HOME);
+    await settle(ALLOW_GUARD_MS - 1);
+    setup.allow();
+    await settle();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(view().kind).toBe("consent");
+  });
+
+  it("asks about the newer server when the phone sends another, without starting on Allow", async () => {
+    event("connected");
+    sends(HOME);
+    await settle(ALLOW_GUARD_MS);
+    sends(AWAY);
+    await settle();
+    expect(view()).toMatchObject({ kind: "consent", address: AWAY, replaced: true });
+    setup.allow();
+    await settle();
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it("tells the phone when it is refused, closes, and waits again", async () => {
+    event("connected");
+    sends(HOME);
+    await settle();
+    setup.dismiss();
+    await settle();
+    expect(mocks.sent).toEqual([{ type: "cancel", reason: "consent_denied" }]);
+    expect(mocks.close).toHaveBeenCalledTimes(1);
+    expect(view()).toEqual({ kind: "waiting" });
+    sends(HOME);
+    setup.allow();
+    await settle(ALLOW_GUARD_MS);
+    expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it("refused after a sign-in, goes on with what signed in", async () => {
+    event("connected");
+    await pushApproved(HOME, "u1");
+    sends("http://lan.test");
+    await settle();
+    setup.dismiss();
+    await settle();
+    expect(finished.map(sessions => sessions.map(session => session.userId))).toEqual([["u1"]]);
+  });
+
+  it("gives up on a question nobody answers", async () => {
+    event("connected");
+    sends(HOME);
+    await settle(PHONE_IDLE_MS);
+    expect(view()).toEqual({ kind: "waiting" });
+    setup.allow();
+    await settle();
+    expect(mocks.start).not.toHaveBeenCalled();
   });
 });
 

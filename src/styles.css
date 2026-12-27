@@ -1840,6 +1840,10 @@ textarea:hover:not(:focus) {
 .phone-setup-copy h1, .phone-setup-copy .pair-account { overflow-wrap: anywhere; }
 .phone-setup-copy .pair-account { margin: 0; font-size: var(--text-24); font-weight: calc(700 + var(--font-weight-boost)); }
 .phone-setup-copy .phone-setup-action { margin-top: 40px; }
+.phone-setup-warning { color: #ffd98a; }
+.phone-setup-note { font-size: var(--text-20); }
+.phone-setup-answers { display: flex; gap: var(--space-16); margin-top: 40px; }
+.phone-setup-answers .tv-button { margin-top: 0; }
 .setup-steps {
   list-style: none;
   margin: 0;
