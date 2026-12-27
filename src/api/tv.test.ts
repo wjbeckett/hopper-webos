@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
 import { startPlaybackV3, type FileVersion, type WatchDetail } from "./playback";
-import { getTvAvailable, getTvGuide, getTvOnNow, tuneTvChannel } from "./tv";
+import { getTvAvailable, getTvGuide, getTvOnNow, readTvOnNow, tuneTvChannel } from "./tv";
 
 const session = { serverUrl: "https://silo.example.com", userId: "1", username: "a", accessToken: "t", refreshToken: "r", profileId: "p" } as Session;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": status < 300 ? "application/json" : "application/problem+json" } });
@@ -90,6 +90,35 @@ describe("tune and on now", () => {
       : json({ items: [{ channel: { id: "a", name: "A" }, now: { program: { title: "Episode", end_at: "2026-12-27T19:00:00Z" }, summary: { series_title: "Show" } } }], page: { has_more: true, next_cursor: "n" } }));
     const channels = await getTvOnNow(session);
     expect(channels.map(item => [item.channel.id, item.title])).toEqual([["a", "Show"], ["b", undefined]]);
+  });
+
+  it("reads what is on now and next for On Now's cards, at the first page's instant", async () => {
+    const urls: URL[] = [];
+    stub(url => {
+      urls.push(url);
+      return url.searchParams.get("cursor")
+        ? json({ items: [{ channel: { id: "b", name: "B" }, reason: "no_program" }], server_time: "2026-12-27T18:05:00Z" })
+        : json({
+          server_time: "2026-12-27T18:00:00Z", timezone: "Europe/London", page: { has_more: true, next_cursor: "n" },
+          items: [{
+            channel: { id: "a", number: "1", name: "A" },
+            now: { program: { id: "p1", start_at: "2026-12-27T17:30:00Z", end_at: "2026-12-27T18:30:00Z", title: "Landfall", media_item_id: "e1" },
+              summary: { type: "episode", title: "Landfall", series_title: "The Long Voyage", season_number: 2, episode_number: 5, backdrop_url: "/api/v2/artwork/x.webp" } },
+            next: { program: { id: "p2", start_at: "2026-12-27T18:30:00Z", end_at: "2026-12-27T20:00:00Z", title: "The Glass Horizon" } }
+          }]
+        });
+    });
+    const page = await readTvOnNow(session, true);
+    expect(urls[0].searchParams.get("backdrop_width")).toBe("640");
+    expect(urls[0].searchParams.get("mode")).toBe("scheduled");
+    expect(page.serverTime).toBe(Date.parse("2026-12-27T18:00:00Z"));
+    expect(page.timezone).toBe("Europe/London");
+    const [a, b] = page.items;
+    expect(a.now).toMatchObject({ kind: "program", season: 2, episode: 5, start: Date.parse("2026-12-27T17:30:00Z"), summary: { seriesTitle: "The Long Voyage" } });
+    expect(a.now?.summary?.backdropUrl).toContain("/api/v2/artwork/x.webp");
+    expect(a.next).toMatchObject({ title: "The Glass Horizon", start: Date.parse("2026-12-27T18:30:00Z") });
+    expect(b.now).toBeUndefined();
+    expect(b.next).toBeUndefined();
   });
 });
 

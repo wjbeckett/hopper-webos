@@ -56,7 +56,7 @@ export type TvGuidePage = {
 
 type NativeChannel = { id: string; number?: string; name: string; logo_url?: string };
 type NativeProgram = { id: string; start_at: string; end_at: string; title: string; subtitle?: string; season_number?: number; episode_number?: number; rating?: string; is_new?: boolean; media_item_id?: string };
-type NativeSummary = { type?: string; title?: string; series_title?: string; year?: number; runtime?: number; content_rating?: string; genres?: string[]; overview?: string; backdrop_url?: string; poster_url?: string };
+type NativeSummary = { type?: string; title?: string; series_title?: string; season_number?: number; episode_number?: number; year?: number; runtime?: number; content_rating?: string; genres?: string[]; overview?: string; backdrop_url?: string; poster_url?: string };
 type NativeCell = { start_at: string; end_at: string; status: string; program?: NativeProgram; block?: { start_at: string; end_at: string; program_count: number } };
 type NativeGuide = {
   items: Array<{ channel: NativeChannel; cells: NativeCell[] }>;
@@ -87,21 +87,22 @@ function toChannel(session: Session, channel: NativeChannel): TvChannel {
   return { id: channel.id, number: channel.number, name: channel.name, logoUrl: serverImageUrl(session, channel.logo_url) };
 }
 
+function programCell(session: Session, program: NativeProgram, summary?: NativeSummary): TvCell {
+  return {
+    kind: "program", key: program.id, start: Date.parse(program.start_at), end: Date.parse(program.end_at), title: program.title,
+    subtitle: program.subtitle, season: program.season_number ?? summary?.season_number, episode: program.episode_number ?? summary?.episode_number,
+    rating: program.rating || summary?.content_rating, isNew: program.is_new, itemId: program.media_item_id,
+    summary: summary ? {
+      type: summary.type, title: summary.title, seriesTitle: summary.series_title, year: summary.year,
+      runtime: summary.runtime, contentRating: summary.content_rating, genres: summary.genres ?? [], overview: summary.overview,
+      backdropUrl: serverImageUrl(session, summary.backdrop_url), posterUrl: serverImageUrl(session, summary.poster_url)
+    } : undefined
+  };
+}
+
 function toCell(session: Session, cell: NativeCell, summaries: Record<string, NativeSummary>): TvCell {
   const program = cell.status === "program" ? cell.program : undefined;
-  if (program) {
-    const summary = program.media_item_id ? summaries[program.media_item_id] : undefined;
-    return {
-      kind: "program", key: program.id, start: Date.parse(program.start_at), end: Date.parse(program.end_at), title: program.title,
-      subtitle: program.subtitle, season: program.season_number, episode: program.episode_number,
-      rating: program.rating || summary?.content_rating, isNew: program.is_new, itemId: program.media_item_id,
-      summary: summary ? {
-        type: summary.type, title: summary.title, seriesTitle: summary.series_title, year: summary.year,
-        runtime: summary.runtime, contentRating: summary.content_rating, genres: summary.genres ?? [], overview: summary.overview,
-        backdropUrl: serverImageUrl(session, summary.backdrop_url), posterUrl: serverImageUrl(session, summary.poster_url)
-      } : undefined
-    };
-  }
+  if (program) return programCell(session, program, program.media_item_id ? summaries[program.media_item_id] : undefined);
   const block = cell.status === "block" ? cell.block : undefined;
   if (block) {
     const start = Date.parse(block.start_at);
@@ -151,31 +152,51 @@ export async function getTvGuide(session: Session, start: number, end: number, o
   return { rows, total, revision, timezone, serverTime };
 }
 
-/** A channel and what is on it now, for the player's list. */
-export type TvOnNow = { channel: TvChannel; title?: string; end?: number };
+/**
+ * A channel with what is on it now and what comes next (#660). `title` and `end` are the program on
+ * now, for the player's list; `now` and `next` are whole programs, for On Now's cards.
+ */
+export type TvOnNow = { channel: TvChannel; title?: string; end?: number; now?: TvCell; next?: TvCell };
 
+type NativeOnNowProgram = { program: NativeProgram; summary?: NativeSummary };
 type NativeOnNow = {
-  items: Array<{ channel: NativeChannel; now?: { program: NativeProgram; summary?: NativeSummary } }>;
+  items: Array<{ channel: NativeChannel; now?: NativeOnNowProgram; next?: NativeOnNowProgram }>;
   page?: { has_more: boolean; next_cursor?: string };
+  server_time?: string;
+  timezone?: string;
 };
 
-/** Every channel in guide order, with its program now. */
-export async function getTvOnNow(session: Session): Promise<TvOnNow[]> {
-  const channels: TvOnNow[] = [];
+export type TvOnNowPage = { items: TvOnNow[]; serverTime: number; timezone?: string };
+
+/** Every channel in guide order, with its program now and next. `art` asks for the cards' pictures. */
+export async function readTvOnNow(session: Session, art = false): Promise<TvOnNowPage> {
+  const items: TvOnNow[] = [];
   let cursor = "";
+  let serverTime = 0;
+  let timezone: string | undefined;
   do {
-    const page = await requestV2<NativeOnNow>(session, `/tv/on-now?mode=scheduled&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    const page = await requestV2<NativeOnNow>(session, `/tv/on-now?mode=scheduled&limit=100${art ? "&backdrop_width=640" : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    // Every page of one read is for the first page's instant.
+    if (!serverTime && page.server_time) serverTime = Date.parse(page.server_time);
+    timezone ??= page.timezone;
     for (const item of page.items) {
-      const now = item.now;
-      channels.push({
+      const now = item.now ? programCell(session, item.now.program, item.now.summary) : undefined;
+      items.push({
         channel: toChannel(session, item.channel),
-        title: now ? now.summary?.series_title || now.summary?.title || now.program.title : undefined,
-        end: now ? Date.parse(now.program.end_at) : undefined
+        title: now ? now.summary?.seriesTitle || now.summary?.title || now.title : undefined,
+        end: now?.end,
+        now,
+        next: item.next ? programCell(session, item.next.program, item.next.summary) : undefined
       });
     }
     cursor = page.page?.has_more ? page.page.next_cursor ?? "" : "";
   } while (cursor);
-  return channels;
+  return { items, serverTime, timezone };
+}
+
+/** Every channel in guide order, with its program now. */
+export async function getTvOnNow(session: Session): Promise<TvOnNow[]> {
+  return (await readTvOnNow(session)).items;
 }
 
 export type TvTune =

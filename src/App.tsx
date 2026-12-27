@@ -71,6 +71,7 @@ import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { groupedLibraries, isPinned, librariesOfGroup, libraryKind, openingView, readLibraryChoices, sectionForLibrary } from "./core/libraryMenu";
 import { lazyScreen } from "./core/lazyScreen";
 import { useLiveTvAvailable } from "./core/liveTvAvailable";
+import { useLiveTvView } from "./core/liveTvView";
 import type { TvChannel } from "./api/tv";
 import { currentParty, followSelection, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
@@ -85,6 +86,7 @@ import { checkPicksOffered } from "./core/picksOffered";
 const DetailsScreen = lazyScreen(() => import("./screens/DetailsScreen"), "DetailsScreen");
 const CalendarScreen = lazyScreen(() => import("./screens/CalendarScreen"), "CalendarScreen");
 const LiveTvScreen = lazyScreen(() => import("./screens/LiveTvScreen"), "LiveTvScreen");
+const LiveOnNowScreen = lazyScreen(() => import("./screens/LiveOnNowScreen"), "LiveOnNowScreen");
 const LiveChannelScreen = lazyScreen(() => import("./screens/LiveChannelScreen"), "LiveChannelScreen");
 const CollectionsScreen = lazyScreen(() => import("./screens/CollectionsScreen"), "CollectionsScreen");
 const HistoryScreen = lazyScreen(() => import("./screens/HistoryScreen"), "HistoryScreen");
@@ -282,6 +284,8 @@ export default function App() {
   // Goes up when the server answers again after a screen failed to load; screens are keyed on it.
   const [connectionEpoch, setConnectionEpoch] = useState(0);
   const liveTvAvailable = useLiveTvAvailable(session, connectionEpoch);
+  // On Now or the guide (#660): the view last chosen on this TV, as on Android TV.
+  const liveTvView = useLiveTvView();
   const sessionRef = useRef(session);
   /** The sign-in Change Account was opened from (#181); Back from it returns there. */
   const accountsReturn = useRef<Session | null>(null);
@@ -987,6 +991,8 @@ export default function App() {
         }
         if (section === "liveTv" && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
           focusTopNavigation(activeNav);
+          // The tab's menu (On Now, Full Guide) waits for a move into it, so the next Back goes Home.
+          window.dispatchEvent(new Event("silo:close-nav-callout"));
           event.preventDefault();
           return;
         }
@@ -2015,7 +2021,9 @@ export default function App() {
   } else if (section === "liveTv") {
     // A saved guide page waits for the server to say Live TV is there before it asks for anything.
     body = liveTvAvailable
-      ? <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />
+      ? liveTvView === "on_now"
+        ? <LiveOnNowScreen key={`${session.serverUrl}|${session.profileId}|on-now`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />
+        : <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />
       : <LoadingState label="Loading Live TV" />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {

@@ -8,7 +8,7 @@ import { SignOutDialog } from "./ConfirmDialog";
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "liveTv" | "forYou" | "calendar" | "search";
 /** A pinned library's own item, and the menu of those that don't fit (#621). */
 type NavId = PrimaryNavId | `library-${number}` | "more";
-type CalloutIconName = "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
+type CalloutIconName = "sparkles" | "grid" | "guide" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
 
 /** Libraries to a page of More: with its page row and a view menu, inside 1080px at the largest text. */
 const MORE_PAGE_SIZE = 8;
@@ -111,7 +111,7 @@ export function TopNav({
     { id: "forYou", label: "For You" },
     ...(childsApp(session) ? [] : [{ id: "calendar" as const, label: "Calendar" }])
   ];
-  const hasMenu = (id: NavId) => isLibraryMenu(id) || id === "forYou" || id === "more" || id.startsWith("library-");
+  const hasMenu = (id: NavId) => isLibraryMenu(id) || id === "forYou" || id === "liveTv" || id === "more" || id.startsWith("library-");
 
   // What the row holds apart from the choice of pins shown, which the measuring itself makes.
   const rowKey = [...navItems.filter(item => !item.library && item.id !== "more").map(item => item.id), ...pins.map(library => library.name)].join("|");
@@ -221,6 +221,12 @@ export function TopNav({
   function showMenu(id: NavId) {
     setOpenMenu(hasMenu(id) ? id : null);
     setOpenLibrary(null);
+  }
+
+  const liveView = useLiveTvView();
+  function chooseLiveView(view: LiveTvView) {
+    chooseLiveTvView(view);
+    selectSection("liveTv");
   }
 
   function selectSection(section: AppSection, libraryId?: number, landing: LibraryLanding = "recommended") {
@@ -384,6 +390,15 @@ export function TopNav({
                 // Several: pick a library first (#249). Focus or Right shows its sections; OK opens it.
                 return cascade(item.id, menu.libraries, menu.header);
               })() : null}
+              {openMenu === item.id && item.id === "liveTv" ? (
+                // Android TV's Live TV menu (#660): the two views, the one the tab opens marked.
+                <div className="nav-callout" role="menu" aria-label="Live TV">
+                  <div data-nav-callout-group>
+                    <CalloutButton icon="grid" selected={liveView === "on_now"} onClick={() => chooseLiveView("on_now")}>On Now</CalloutButton>
+                    <CalloutButton icon="guide" selected={liveView === "full_guide"} onClick={() => chooseLiveView("full_guide")}>Full Guide</CalloutButton>
+                  </div>
+                </div>
+              ) : null}
               {openMenu === item.id && item.id === "forYou" ? (
                 <div className="nav-callout" role="menu" aria-label="For You">
                   <div data-nav-callout-group>
@@ -469,16 +484,20 @@ function ProfileMenuIcon({ name }: { name: "switch-profile" | "add-profile" | "r
 function CalloutButton({
   children,
   icon,
+  selected,
   onClick
 }: {
   children: string;
   icon: CalloutIconName;
+  /** One of a choice, and this is the one in use. */
+  selected?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      role="menuitem"
+      role={selected == null ? "menuitem" : "menuitemradio"}
+      aria-checked={selected}
       data-tv-focusable="true"
       data-nav-callout-item="true"
       onClick={onClick}
@@ -493,6 +512,7 @@ function CalloutIcon({ name }: { name: CalloutIconName }) {
   const paths: Record<typeof name, React.ReactNode> = {
     sparkles: <><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3Z" /><path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z" /></>,
     grid: <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>,
+    guide: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9.5h18M3 14.5h18M8 4v16" /></>,
     collections: <><rect x="7" y="4" width="13" height="15" rx="2" /><path d="M4 8v12a2 2 0 0 0 2 2h11" /></>,
     heart: <path d="M20.8 8.8c0 5.1-8.8 10.1-8.8 10.1S3.2 13.9 3.2 8.8A4.3 4.3 0 0 1 11 6.1l1 1 1-1a4.3 4.3 0 0 1 7.8 2.7Z" />,
     bookmark: <path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.8L6 21V4.5Z" />,
@@ -593,5 +613,6 @@ import { askAvatarLink, avatarLink, keepShownAvatar, needsAvatarLink, profileAva
 import { childsApp } from "../core/childProfile";
 import { fitPins, groupedLibraries, libraryKind, libraryViews, openingView, pinnedLibraries, type LibraryChoices, type LibraryGroup, type LibraryKind } from "../core/libraryMenu";
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
+import { chooseLiveTvView, useLiveTvView, type LiveTvView } from "../core/liveTvView";
 import { serverRegistry } from "../core/serverRegistry";
 import type { Session, SiloLibrary } from "../types";

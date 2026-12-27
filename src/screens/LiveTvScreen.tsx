@@ -3,11 +3,11 @@ import { errorStatus } from "../api/errors";
 import { getTvGuide, type TvCell, type TvChannel, type TvGuidePage } from "../api/tv";
 import { LoadError } from "../components/LoadError";
 import { LoadingState } from "../components/LoadingState";
-import { TvButton } from "../components/TvButton";
+import { ChannelMark, ProgramDetails, channelName, episodeLine, programFacts, programTitle } from "../components/LiveProgram";
 import { childsApp } from "../core/childProfile";
 import { guideSpot, rememberGuideSpot, useGuideZone, type GuideSpot } from "../core/guidePlaces";
 import {
-  CHUNK_MS, HALF_HOUR, NOW_PLACE, PAGE_SIZE, VIEW_MS, cellAt, cellSpan, channelMonogram, chunksFor, fillGaps, guideDay, guideTime,
+  CHUNK_MS, HALF_HOUR, NOW_PLACE, PAGE_SIZE, VIEW_MS, cellAt, cellSpan, chunksFor, fillGaps, guideDay, guideTime,
   mergeCells, shiftView, stepAlong, timeOf, topRowFor, viewStartOf
 } from "../core/tvGuide";
 import { contentMayTakeFocus } from "../navigation/spatial";
@@ -20,7 +20,6 @@ const RETRY_MS = 30_000;
 const KEPT = 24;
 /** The picture above the grid waits for focus to rest on a program. */
 const ART_DELAY_MS = 250;
-const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 
 type Entry = { page?: TvGuidePage; readAt: number; asked: boolean; failedAt?: number };
 type Kept = { entries: Map<string, Entry>; total: number; revision: string; offset: number };
@@ -127,35 +126,6 @@ function useSettled<T>(value: T, delay: number) {
 }
 
 const isPlayKey = (event: { key: string; keyCode: number }) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179;
-
-const programTitle = (cell: TvCell) => cell.summary?.seriesTitle || cell.summary?.title || cell.title;
-const episodeCode = (cell: TvCell) => cell.season != null && cell.episode != null ? `S${cell.season}:E${cell.episode}` : "";
-
-function episodeLine(cell: TvCell) {
-  const name = cell.summary?.type === "episode" ? cell.summary.title : cell.subtitle;
-  return [episodeCode(cell), name].filter(Boolean).join(" · ");
-}
-
-/** A child's profile has the certificate and the length, and no year or genres. */
-function facts(cell: TvCell, child: boolean) {
-  const summary = cell.summary;
-  return [
-    episodeLine(cell),
-    child ? "" : summary?.year ? String(summary.year) : "",
-    cell.rating ?? "",
-    summary?.runtime ? `${summary.runtime} min` : "",
-    child ? "" : (summary?.genres ?? []).slice(0, 2).join(", ")
-  ].filter(Boolean).join("  ·  ");
-}
-
-const channelName = (channel: TvChannel) => [channel.number, channel.name].filter(Boolean).join(" ");
-
-function ChannelMark({ channel }: { channel: TvChannel }) {
-  return <span className="live-mark">
-    <b>{channelMonogram(channel)}</b>
-    {channel.logoUrl ? <img src={channel.logoUrl} alt="" onError={event => { event.currentTarget.hidden = true; }} onLoad={event => { event.currentTarget.hidden = false; }} /> : null}
-  </span>;
-}
 
 export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: (channel: TvChannel) => void }) {
   const [spot, setSpot] = useState<GuideSpot>(() => guideSpot(session));
@@ -380,7 +350,7 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
                 {hero.cell.kind !== "empty" ? <span>{`${guideDay(Math.max(hero.cell.start, now), now, zone)}, ${guideTime(hero.cell.start, zone)} – ${guideTime(hero.cell.end, zone)}`}</span> : null}
               </div>
               <h1>{programTitle(hero.cell)}</h1>
-              <div className="live-hero-facts">{facts(hero.cell, child)}</div>
+              <div className="live-hero-facts">{programFacts(hero.cell, child)}</div>
               {hero.cell.summary?.overview ? <p>{hero.cell.summary.overview}</p> : null}
             </div>
             {art ? <img className="live-hero-art" src={art} alt="" /> : null}
@@ -431,37 +401,5 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
       </div>
       {details ? <ProgramDetails channel={details.channel} cell={details.cell} child={child} now={now} zone={zone} onClose={closeDetails} onWatch={() => onWatch(details.channel)} /> : null}
     </main>
-  );
-}
-
-function ProgramDetails({ channel, cell, child, now, zone, onClose, onWatch }: { channel: TvChannel; cell: TvCell; child: boolean; now: number; zone?: string; onClose: () => void; onWatch: () => void }) {
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!BACK_KEYS.includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      close.current();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
-  return (
-    <div className="details-more-scrim" data-modal="true" onClick={onClose}>
-      <div className="details-more live-details" role="dialog" aria-label={programTitle(cell)} onClick={event => event.stopPropagation()}>
-        <h2>{programTitle(cell)}</h2>
-        <div className="live-hero-line">
-          <span>{channelName(channel)}</span>
-          <span>{`${guideDay(Math.max(cell.start, now), now, zone)}, ${guideTime(cell.start, zone)} – ${guideTime(cell.end, zone)}`}</span>
-        </div>
-        <div className="live-hero-facts">{facts(cell, child)}</div>
-        {cell.summary?.overview ? <p>{cell.summary.overview}</p> : null}
-        <div className="settings-confirm-actions">
-          <TvButton autoFocus onClick={onWatch}>Watch channel</TvButton>
-          <TvButton className="secondary" onClick={onClose}>Close</TvButton>
-        </div>
-      </div>
-    </div>
   );
 }
