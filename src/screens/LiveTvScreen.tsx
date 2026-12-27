@@ -164,7 +164,8 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
   const child = childsApp(session);
   const zone = useGuideZone(session);
   const clock = useNow();
-  const viewStart = viewStartOf(spot.place, clock);
+  // By the server's clock where it has answered, as what is drawn is.
+  const viewStart = viewStartOf(spot.place, clock + keptGuide(session).offset);
   // The next view's piece too, so moving on doesn't wait.
   const chunks = useMemo(() => Array.from(new Set([...chunksFor(viewStart), ...chunksFor(viewStart + VIEW_MS)])), [viewStart]);
   const firstPage = Math.floor(spot.top / PAGE_SIZE);
@@ -197,7 +198,11 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
   useLayoutEffect(() => {
     const list = rows.current;
     const row = list?.querySelector<HTMLElement>(".live-row");
-    if (!list || !row?.offsetHeight) return;
+    if (!list || !row?.offsetHeight) {
+      // The lineup shrank below the rows that were on screen.
+      if (total && spot.top >= total) setSpot(state => ({ ...state, row: total - 1, top: 0 }));
+      return;
+    }
     const fit = Math.max(1, Math.floor((window.innerHeight - list.getBoundingClientRect().top - 24) / row.offsetHeight));
     setVisible(fit);
     setSpot(state => {

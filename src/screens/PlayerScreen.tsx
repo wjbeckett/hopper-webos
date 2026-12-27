@@ -902,7 +902,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     clientDiagnostic("direct play seek landed", { from: step.from, target: step.target, landed: video.currentTime, attempt: step.attempt, next });
     if (next != null) {
       seekStep.current = { ...step, attempt: step.attempt + 1, reported: undefined };
-      video.currentTime = next;
+      // A channel is never stepped past where it has got (#583).
+      const station = channelRef.current;
+      video.currentTime = station ? Math.min(next, station.livePosition() - (stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0)) : next;
       return;
     }
     seekStep.current = null;
@@ -3349,6 +3351,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     // The room decides what follows.
     if (partyRef.current) return true;
+    // A channel has no Up Next: say what happened, with Try Again, and the schedule moves on by itself.
+    if (channelRef.current) {
+      failPlayback("Lost connection to the server before the program finished.", "channel: early end", { position, length });
+      return true;
+    }
     cancelScrub();
     stopCleanSeek();
     filmEndingRef.current.close();

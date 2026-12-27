@@ -141,7 +141,10 @@ export function guideTime(time: number, zone?: string): string {
 export function guideDay(time: number, now: number, zone?: string): string {
   const day = (at: number) => formatted(at, { weekday: "long", month: "long", day: "numeric" }, zone);
   if (day(time) === day(now)) return "Today";
-  if (day(time) === day(now + 24 * 60 * 60_000)) return "Tomorrow";
+  // The first hour on another date is tomorrow: a day isn't always 24 hours.
+  let next = now;
+  while (day(next) === day(now)) next += 60 * 60_000;
+  if (day(time) === day(next)) return "Tomorrow";
   return day(time);
 }
 

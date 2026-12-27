@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TvCell } from "../api/tv";
-import { CHUNK_MS, HALF_HOUR, NOW_PLACE, VIEW_MS, cellSpan, chunksFor, fillGaps, mergeCells, shiftView, stepAlong, timeOf, topRowFor, viewStartOf } from "./tvGuide";
+import { CHUNK_MS, HALF_HOUR, NOW_PLACE, VIEW_MS, cellSpan, chunksFor, fillGaps, guideDay, mergeCells, shiftView, stepAlong, timeOf, topRowFor, viewStartOf } from "./tvGuide";
 
 const start = Date.parse("2026-12-27T18:00:00Z");
 const now = start + 10 * 60_000;
@@ -68,5 +68,14 @@ describe("guide moves", () => {
     expect(topRowFor(6, 0, 6, 20)).toBe(1);
     expect(topRowFor(2, 5, 6, 20)).toBe(2);
     expect(topRowFor(19, 0, 6, 20)).toBe(14);
+  });
+});
+
+describe("guide days", () => {
+  it("names tomorrow by date, across a clock change", () => {
+    // 23:30 on 7 March in New York; the clocks go forward during the night.
+    const late = Date.parse("2026-03-08T04:30:00Z");
+    expect(guideDay(Date.parse("2026-03-08T17:00:00Z"), late, "America/New_York")).toBe("Tomorrow");
+    expect(guideDay(late, late, "America/New_York")).toBe("Today");
   });
 });

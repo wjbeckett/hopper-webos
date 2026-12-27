@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { connectionStatus, subscribeConnection } from "../api/connection";
 import { errorStatus } from "../api/errors";
 import { getTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/tv";
 import { ChannelList } from "../components/ChannelList";
@@ -44,7 +45,14 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
     next.start();
     const onVisible = () => { if (!document.hidden) next.retune(); };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { document.removeEventListener("visibilitychange", onVisible); next.stop(); };
+    // A slot may have ended while the server was away.
+    let was = connectionStatus();
+    const unsubscribe = subscribeConnection(() => {
+      const status = connectionStatus();
+      if (status === "reachable" && was !== status) next.retune();
+      was = status;
+    });
+    return () => { unsubscribe(); document.removeEventListener("visibilitychange", onVisible); next.stop(); };
   }, [session, channel.id]);
 
   const loadChannels = () => {

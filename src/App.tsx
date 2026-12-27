@@ -585,8 +585,10 @@ export default function App() {
 
   // A saved page that the server no longer offers.
   useEffect(() => {
-    if (liveTvAvailable === false && section === "liveTv") setSection("home");
-  }, [liveTvAvailable, section]);
+    if (liveTvAvailable !== false) return;
+    if (section === "liveTv") setSection("home");
+    if (route.name === "channel") setRoute({ name: "main" });
+  }, [liveTvAvailable, section, route.name]);
 
   // Poster badges (#175): read once per server and profile; cards share the result.
   useEffect(() => {
@@ -2000,7 +2002,10 @@ export default function App() {
   } else if (section === "library") {
     body = <LibraryScreen key="all" session={session} libraries={libraries} selectableLibraries onOpen={openItem} onShuffle={startShuffle} />;
   } else if (section === "liveTv") {
-    body = <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />;
+    // A saved guide page waits for the server to say Live TV is there before it asks for anything.
+    body = liveTvAvailable
+      ? <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />
+      : <LoadingState label="Loading Live TV" />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
     const sectionLibraries = section === "pinned" ? libraries.filter(library => library.id === selectedLibraryId) : librariesOfGroup(libraries, section);
