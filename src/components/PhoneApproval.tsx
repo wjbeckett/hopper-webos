@@ -15,6 +15,11 @@ let chosen: { id: string; answer: string } | null = null;
 /** The question last put up, while any phone is still waiting. */
 let shown: string | null = null;
 
+/** How long after a question appears OK and clicks answer nothing (#637). */
+export const ANSWER_GRACE_MS = 500;
+/** When the question on screen came up. Outside the component, as `chosen` is: being mounted again is no new question. */
+let appeared: { id: string; at: number } | null = null;
+
 /**
  * "Allow <phone> to control this TV?" (#162): shown over any screen, the player included, when a
  * phone the TV doesn't know connects. It takes every key while it is up, so neither the screen
@@ -34,6 +39,10 @@ export function PhoneApproval() {
   useEffect(() => {
     if (!waiting) shown = null;
   }, [waiting]);
+  // Hidden, by an answer or by the PIN's question, it appears anew when it is next up.
+  useEffect(() => {
+    if (!id) appeared = null;
+  }, [id]);
 
   useEffect(() => {
     if (!id) return;
@@ -51,8 +60,13 @@ export function PhoneApproval() {
     const refocus = () => (buttons().find(button => chosen?.id === id && button.dataset.answer === chosen.answer) ?? buttons()[0])?.focus({ preventScroll: true });
     refocus();
     let answered = false;
+    if (appeared?.id !== id) appeared = { id, at: performance.now() };
+    const appearedAt = appeared.at;
     const answer = (value: "allow" | "refuse" | "dismiss", byKey: boolean) => {
       if (answered) return;
+      // A press or click already on its way when the question came up, such as one meant for the
+      // phone before, answers nothing (#637). Back only dismisses, so it works at once.
+      if (value !== "dismiss" && performance.now() - appearedAt < ANSWER_GRACE_MS) return;
       answered = true;
       // The key-up of the press that answered must not reach the screen underneath.
       if (byKey) {
