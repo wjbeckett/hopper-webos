@@ -5425,6 +5425,8 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 /* Maximum advisory age (#597): No limit, then 1 to 21 in three rows. */
 .profile-age-dialog { width: min(640px, 80vw); }
 .profile-age-dialog .profile-form-segment { border-radius: var(--radius-12); }
+/* Maximum rating (#553): one limit a row. Ten rows with a stored limit of another client's fit a 1080p screen. */
+.profile-rating-dialog .profile-form-segment { flex: none; border-radius: var(--radius-12); }
 .profile-age-dialog > .profile-form-segment { flex: none; }
 .profile-age-grid { display: grid; grid-template-columns: repeat(7, 1fr); grid-gap: var(--space-8); }
 .profile-age-grid .profile-form-segment:first-child, .profile-age-grid .profile-form-segment:last-child { border-radius: var(--radius-12); }

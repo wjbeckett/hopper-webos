@@ -4,7 +4,34 @@
 // left behind are kept, so switching Child back restores them: an accidental on
 // and off must not loosen a profile.
 
-export const TV_CONTENT_RATINGS = ["G", "PG", "PG-13", "R", "NC-17"];
+/**
+ * The rating limits offered, as on the other Silo clients: the US tiers with the national age steps
+ * between them. A label names everything its tier admits, because the server lets a US limit
+ * through as a whole tier: R also admits TV-MA and NC-17, so NC-17 isn't offered beside it.
+ */
+const CONTENT_RATING_OPTIONS: { value: string | null; label: string }[] = [
+  { value: null, label: "Any" },
+  { value: "G", label: "G / TV-G" },
+  { value: "6", label: "6 / FSK 6" },
+  { value: "PG", label: "PG / TV-PG / TV-Y7" },
+  { value: "12", label: "12 / 12A / FSK 12" },
+  { value: "PG-13", label: "PG-13 / TV-14" },
+  { value: "15", label: "15 / MA 15+" },
+  { value: "16", label: "16" },
+  { value: "R", label: "R / TV-MA / NC-17" }
+];
+
+/** The options, with a stored limit that isn't one of them listed too, so it shows. */
+export function contentRatingOptions(current: string | null) {
+  return current === null || CONTENT_RATING_OPTIONS.some(option => option.value === current)
+    ? CONTENT_RATING_OPTIONS
+    : [...CONTENT_RATING_OPTIONS, { value: current, label: current }];
+}
+
+export function contentRatingLabel(rating: string | null): string {
+  return contentRatingOptions(rating).find(option => option.value === rating)!.label;
+}
+
 export const DEFAULT_CHILD_CONTENT_RATING = "PG";
 export const CHOOSE_A_LIBRARY_MESSAGE = "Select at least one library for this profile.";
 
@@ -181,7 +208,7 @@ export function updateAccessFields(limits: AccessLimits, loaded: AccessLimits, a
 }
 
 export function ratingCeilingCaption(ceiling: string | null): string {
-  return ceiling === null ? "Can watch titles of any rating." : `Can watch titles rated ${ceiling} and below.`;
+  return ceiling === null ? "Can watch titles of any rating." : `Can watch titles rated ${contentRatingLabel(ceiling)} and below.`;
 }
 
 export function hasProfileNamed(names: { id: string; name: string }[], name: string, excludeId?: string): boolean {
