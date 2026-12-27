@@ -113,15 +113,46 @@ describe("saving a profile (#597)", () => {
   };
   const list = (stored: EditableProfile) => ({ profiles: [stored], requestsAllowedSupported: true, farmAvatarsSupported: false, advisoryAgeSupport: "limitAndRequire" as const });
 
-  it("after no answer, keeps what was set elsewhere and what was changed here", async () => {
-    vi.mocked(getEditableProfileList).mockResolvedValueOnce(list(profile()))
-      .mockResolvedValue(list(profile({ name: "Samuel", maxContentRating: "PG", maxAdvisoryAge: 9, maxPlaybackQuality: "1080p", hasPin: true })));
+  const patch = (call: number) => vi.mocked(updateProfile).mock.calls[call][3];
+  const save = () => press("✓ Save Changes");
+
+  it("sends a value changed back after a save the server applied without answering", async () => {
+    vi.mocked(getEditableProfileList).mockResolvedValueOnce(list(profile({ maxPlaybackQuality: "1080p" })))
+      .mockResolvedValue(list(profile({ maxPlaybackQuality: "2160p" })));
     vi.mocked(updateProfile).mockRejectedValueOnce(new NetworkError()).mockResolvedValue();
     await showEditor();
     await press("4K");
-    await press("✓ Save Changes");
-    await press("✓ Save Changes");
-    expect(vi.mocked(updateProfile).mock.calls[1][3]).toEqual({ name: "Samuel", is_child: false, max_playback_quality: "2160p" });
+    await save();
+    expect(find("4K").getAttribute("aria-pressed")).toBe("true");
+    await press("1080p");
+    await save();
+    expect(patch(1)).toEqual({ name: "Sam", is_child: false, max_playback_quality: "1080p" });
+  });
+
+  it("after no answer, shows and leaves alone what was set elsewhere", async () => {
+    vi.mocked(getEditableProfileList).mockResolvedValueOnce(list(profile()))
+      .mockResolvedValue(list(profile({ name: "Samuel", maxAdvisoryAge: 9, maxPlaybackQuality: "1080p", hasPin: true })));
+    vi.mocked(updateProfile).mockRejectedValueOnce(new NetworkError()).mockResolvedValue();
+    await showEditor();
+    await save();
+    expect(find("1080p").getAttribute("aria-pressed")).toBe("true");
+    await save();
+    expect(patch(1)).toEqual({ name: "Samuel", is_child: false });
+  });
+
+  it("saves nothing until the profile has been read again", async () => {
+    vi.mocked(getEditableProfileList).mockResolvedValueOnce(list(profile()))
+      .mockRejectedValueOnce(new NetworkError()).mockResolvedValue(list(profile({ maxPlaybackQuality: "2160p" })));
+    vi.mocked(updateProfile).mockRejectedValueOnce(new NetworkError()).mockResolvedValue();
+    await showEditor();
+    await press("4K");
+    await save();
+    expect(host.textContent).toContain("couldn't be read again");
+    await save();
+    expect(updateProfile).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("what is saved now");
+    await save();
+    expect(updateProfile).toHaveBeenCalledTimes(2);
   });
 
   it("puts focus back on Save when the save fails", async () => {

@@ -21,7 +21,6 @@ import {
   createAccessFields,
   hasProfileNamed,
   needsLibrary,
-  rebaseAccess,
   updateAccessFields,
   withRequests,
   withChild,
@@ -30,7 +29,7 @@ import {
   type AdvisoryAgeSupport
 } from "../core/profileAccess";
 import type { Session } from "../types";
-import { PlainError } from "../api/errors";
+import { errorText, PlainError } from "../api/errors";
 import { LoadError } from "../components/LoadError";
 
 function accessOf(profile: EditableProfile): AccessLimits {
@@ -77,7 +76,7 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   const allowanceSupport = useRef<TitleAllowanceSupport | null>(null);
   const [allowancesOpen, setAllowancesOpen] = useState(false);
   const [leftAllowances, setLeftAllowances] = useState(false);
-  /** A save ended without a clear answer: read the profile again before working out the next one. */
+  /** A save ended without a clear answer and the profile hasn't been read since: nothing is saved until it is. */
   const staleProfile = useRef(false);
   const [pinEnabled, setPinEnabled] = useState(false);
   const [pin, setPin] = useState("");
@@ -89,7 +88,6 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   // Loaded state an edit compares against (Android loadedHasPin / loadedAccess).
   const existing = useRef<EditableProfile[]>([]);
   const loadedHasPin = useRef(false);
-  const loadedName = useRef("");
   const loadedAccess = useRef<AccessLimits>(EMPTY_ACCESS);
 
   const loadLibraries = useCallback(() => {
@@ -116,11 +114,21 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   /** What an edit is compared with (Android loadedHasPin / loadedAccess). */
   const rememberStored = useCallback((profile: EditableProfile) => {
     loadedHasPin.current = profile.hasPin;
-    loadedName.current = profile.name;
     loadedAccess.current = accessOf(profile);
     setLoadedAvatar(profile.avatarEmoji || null);
     setAllowable(canHaveAllowances(profile));
   }, []);
+
+  /** The form as the profile is stored. */
+  const showStored = useCallback((profile: EditableProfile) => {
+    rememberStored(profile);
+    setName(profile.name);
+    setSelectedAvatar(profile.avatarEmoji || null);
+    setSelectedAvatarUrl(profile.avatarUrl);
+    setAccess(accessOf(profile));
+    setPinEnabled(profile.hasPin);
+    setPin("");
+  }, [rememberStored]);
 
   useEffect(() => {
     let alive = true;
@@ -143,22 +151,47 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
           setLoadError(new PlainError("Profile not found"));
           return;
         }
-        rememberStored(profile);
-        setName(profile.name);
-        setSelectedAvatar(profile.avatarEmoji || null);
-        setSelectedAvatarUrl(profile.avatarUrl);
-        setAccess(accessOf(profile));
-        setPinEnabled(profile.hasPin);
+        showStored(profile);
         setLoadError(null);
       })
       // Create: the list is only a best-effort duplicate pre-check; the server still enforces it.
       .catch(cause => { if (alive && editing) setLoadError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [editing, loadLibraries, profileId, rememberStored, session, attempt]);
+  }, [editing, loadLibraries, profileId, showStored, session, attempt]);
+
+  /**
+   * After a save with no clear answer, as Android reloads: the form takes what is stored, before
+   * anything more is changed against values that may no longer be there.
+   */
+  async function readAgain() {
+    try {
+      const { profiles } = await getEditableProfileList(session);
+      const stored = profiles.find(candidate => candidate.id === profileId);
+      if (!stored) throw new PlainError("Profile not found");
+      existing.current = profiles;
+      showStored(stored);
+      staleProfile.current = false;
+      setError("Silo didn't confirm the change. This is what is saved now: check it before saving again.");
+    } catch (cause) {
+      setError(errorText(cause, "Silo didn't confirm the change, and the profile couldn't be read again. Press Save Changes to read it."));
+    }
+  }
+
+  /** The button is disabled while busy, and a PIN question may have closed over it: focus would be nowhere. */
+  function releaseSave() {
+    setSubmitting(false);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".profile-form-submit")?.focus());
+  }
 
   async function submit() {
     if (submitting) return;
+    if (staleProfile.current) {
+      setSubmitting(true);
+      await readAgain();
+      releaseSave();
+      return;
+    }
     if (!name.trim()) return setError("Profile name is required");
     if (hasProfileNamed(existing.current, name, profileId)) return setError("A profile with this name already exists");
     // Create needs 4 digits once a PIN is on; edit allows blank to keep the stored PIN.
@@ -170,45 +203,26 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
     setSubmitting(true);
     setError(null);
     try {
-      // What is saved: the form, with anything it didn't change brought up to date below.
-      let form = { name, access, avatar: selectedAvatar, pinEnabled };
-      let loadedPicture = loadedAvatar;
       if (editing && profileId) {
-        if (staleProfile.current) {
-          const stored = (await getEditableProfileList(session)).profiles.find(candidate => candidate.id === profileId);
-          if (!stored) throw new PlainError("Profile not found");
-          form = {
-            name: name === loadedName.current ? stored.name : name,
-            access: rebaseAccess(access, loadedAccess.current, accessOf(stored)),
-            avatar: selectedAvatar === loadedAvatar ? stored.avatarEmoji || null : selectedAvatar,
-            pinEnabled: !pin && pinEnabled === loadedHasPin.current ? stored.hasPin : pinEnabled
-          };
-          loadedPicture = stored.avatarEmoji || null;
-          rememberStored(stored);
-          setName(form.name);
-          setAccess(form.access);
-          if (selectedAvatar === loadedAvatar) setSelectedAvatarUrl(stored.avatarUrl);
-          setSelectedAvatar(form.avatar);
-          setPinEnabled(form.pinEnabled);
-          staleProfile.current = false;
-        }
         // A new PIN sets it; turning off a stored PIN clears it (PATCH null); otherwise omit.
-        const patch: Record<string, unknown> = { name: form.name, ...updateAccessFields(form.access, loadedAccess.current, assignable, requestsSupported, advisoryAgeSupport) };
-        if (form.avatar !== loadedPicture) patch.avatar = form.avatar;
-        if (form.pinEnabled && pin) patch.pin = pin;
-        else if (!form.pinEnabled && loadedHasPin.current) patch.pin = null;
+        const patch: Record<string, unknown> = { name, ...updateAccessFields(access, loadedAccess.current, assignable, requestsSupported, advisoryAgeSupport) };
+        if (selectedAvatar !== loadedAvatar) patch.avatar = selectedAvatar;
+        if (pinEnabled && pin) patch.pin = pin;
+        else if (!pinEnabled && loadedHasPin.current) patch.pin = null;
         await run(manager => updateProfile(session, manager, profileId, patch));
       } else {
         const body = { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported, advisoryAgeSupport) };
         await run(manager => createProfile(session, manager, body));
       }
-      onDone(form.access.isChild);
+      onDone(access.isChild);
     } catch (cause) {
-      if (saveMayHaveHappened(cause)) staleProfile.current = true;
-      setError(profileErrorMessage(cause, editing ? "Couldn't update the profile." : "Couldn't create the profile."));
-      setSubmitting(false);
-      // The PIN question closes while Save is still disabled, which leaves focus nowhere.
-      requestAnimationFrame(() => document.querySelector<HTMLElement>(".profile-form-submit")?.focus());
+      if (editing && saveMayHaveHappened(cause)) {
+        staleProfile.current = true;
+        await readAgain();
+      } else {
+        setError(profileErrorMessage(cause, editing ? "Couldn't update the profile." : "Couldn't create the profile."));
+      }
+      releaseSave();
     }
   }
 
