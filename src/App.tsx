@@ -604,14 +604,8 @@ export default function App() {
         || (saved.section === "pinned" ? Boolean(savedLibrary) : groupedLibraries(shown, saved.section, choices).length > 0);
       if (!allowedSection) return;
       if (savedLibrary) {
-        let landing = openingView(choices, savedLibrary);
-        if (landing === "collections") {
-          const collections = await getLibraryCollectionSections(session, savedLibrary.id).catch(() => undefined);
-          if (collections && !collections.length) landing = "recommended";
-        }
-        if (!alive) return;
         setSelectedLibraryId(savedLibrary.id);
-        setLibraryLanding(landing);
+        setLibraryLanding(openingView(choices, savedLibrary));
       }
 
       const savedRoute = safeBrowsingRoute(saved.route);
@@ -639,6 +633,17 @@ export default function App() {
     void restore().finally(() => { if (alive) setNavigationRestored(true); });
     return () => { alive = false; };
   }, [libraries, librariesLoaded, navigationRestored, profileHydrated, session]);
+
+  // A pinned library set to open on Collections (#621) can be opened before anything has said
+  // whether it has any: one with none shows Recommended.
+  useEffect(() => {
+    if (!session || section !== "pinned" || libraryLanding !== "collections" || browseDetail || selectedLibraryId == null) return;
+    let alive = true;
+    getLibraryCollectionSections(session, selectedLibraryId)
+      .then(sections => { if (alive && !sections.length) setLibraryLanding("recommended"); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [session, section, libraryLanding, browseDetail, selectedLibraryId]);
 
   useEffect(() => {
     if (!session?.profileId || !navigationRestored) return;
@@ -2056,8 +2061,6 @@ export default function App() {
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
           forgetPlaces();
-          // A choice made while the saved page is still on its way wins.
-          setNavigationRestored(true);
           const nextLibraries = groupedLibraries(inMenu, next, libraryChoices);
           if (next === "pinned") setSelectedLibraryId(libraryId ?? null);
           else if (nextLibraries.length) {

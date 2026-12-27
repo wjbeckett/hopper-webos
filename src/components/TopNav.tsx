@@ -93,6 +93,7 @@ export function TopNav({
   const [fit, setFit] = useState({ shown: Number.POSITIVE_INFINITY, crowded: false });
   const [resized, setResized] = useState(0);
   const headerRef = useRef<HTMLElement>(null);
+  const focusedEntry = useRef<string | undefined>(undefined);
   const overflow = pins.slice(Math.min(fit.shown, pins.length));
   const navItems: { id: NavId; label: string; library?: SiloLibrary }[] = [
     { id: "search", label: "Search" },
@@ -129,8 +130,21 @@ export function TopNav({
     const total = used + names.slice(0, shown).reduce((sum, width) => sum + width + gap, 0) + (shown < names.length ? more + gap : 0);
     // Too wide to stay centred without running under the clock: start beside the logo.
     const crowded = total > 2 * (end - (box.left + box.width / 2));
+    // A focused item may be about to move under More, or back out of it.
+    focusedEntry.current = document.activeElement?.closest<HTMLElement>("[data-nav-entry]")?.dataset.navEntry;
     setFit(current => current.shown === shown && current.crowded === crowded ? current : { shown, crowded });
   }, [rowKey, resized]);
+
+  // Its button has gone: focus goes to More, or from More to the last library back on the row.
+  useLayoutEffect(() => {
+    const had = focusedEntry.current;
+    const nav = headerRef.current?.querySelector("nav");
+    if (!had || !nav || document.activeElement !== document.body) return;
+    const libraries = nav.querySelectorAll<HTMLElement>(".nav-entry-pinned > [data-nav-primary]");
+    const target = nav.querySelector<HTMLElement>(`[data-nav-primary="${had}"]`)
+      ?? nav.querySelector<HTMLElement>("[data-nav-primary='more']") ?? libraries[libraries.length - 1];
+    target?.focus();
+  }, [fit.shown]);
 
   // Fonts arriving, the profile's text size, the clock and the window change those widths without a render here.
   const hasPins = pins.length > 0;

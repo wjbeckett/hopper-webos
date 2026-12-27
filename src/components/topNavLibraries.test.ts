@@ -133,6 +133,27 @@ describe("libraries in the top menu (#621)", () => {
     measured.mockRestore();
   });
 
+  it("keeps focus on the menu when a measure moves the focused library under More and back", async () => {
+    let resized = () => {};
+    vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized = run; } observe() {} disconnect() {} });
+    let room = 2000;
+    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const width = this.tagName === "NAV" ? room : 100;
+      const left = this.classList.contains("tv-nav-clock") ? room + 16 : 0;
+      return { left, right: width, width, top: 0, bottom: 40, height: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    await render({ "2": { pinned: true }, "3": { pinned: true } });
+    await focus(tab("library-3"));
+    room = 650;
+    await act(async () => resized());
+    expect(document.activeElement).toBe(tab("more"));
+    room = 2000;
+    await act(async () => resized());
+    expect(document.activeElement).toBe(tab("library-3"));
+    measured.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it("lists under More the pinned libraries that don't fit", async () => {
     // A row 700 wide with 100-wide items: room for no pin beside the five of the menu and More.
     const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
