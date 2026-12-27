@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { getHomeRails, getLibraries } from "../api/silo";
 import { loadHomeLayout, newRowId, resetHomeLayout, saveHomeLayout, type HomeLayout } from "../api/homeLayout";
+import { loadHomeSwitches, saveHomeSwitch, type HomeSwitch, type HomeSwitchKey } from "../api/homeSwitches";
 import { menuLibraries } from "../core/audiobooksShown";
-import { cachedHomeRails } from "../core/homeRailsCache";
+import { cachedHomeRails, storeHomeRails } from "../core/homeRailsCache";
 import { customRow, hiddenTwin, onPage, type NewRow } from "../core/newRow";
 import { arrangeHomeRails, followedBy, isEmptyEdit, readHomeSectionLayout, retainedOrder, withEdit, writeHomeSectionLayout, type HomeRow, type HomeRowEdit } from "../core/homeSections";
 import type { HomeRail, Session, SiloLibrary } from "../types";
@@ -17,6 +18,7 @@ function isBackKey(event: KeyboardEvent) {
 const NO_EDIT: HomeRowEdit = { hidden: {} };
 const LOAD_FAILED = "Silo couldn't load these rows. Try again when the server is reachable.";
 const SAVE_FAILED = "Couldn't save the rows. They are shown as the server has them.";
+const SWITCH_FAILED = "Couldn't save that setting. It is shown as the server has it.";
 const CHANGED_ELSEWHERE = "These rows were changed on another device. Check them and make your change again.";
 
 type EditorRow = { id: string; title: string; visible: boolean; detail: string; custom?: boolean };
@@ -80,7 +82,40 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
     return () => { current = false; };
   }, [session]);
 
+  const [switches, setSwitches] = useState<HomeSwitch[]>([]);
+  /** The switches as the server last had them, how often each was changed, and the saves in turn. */
+  const confirmedSwitches = useRef(new Map<HomeSwitchKey, boolean>());
+  const switchEdits = useRef(new Map<HomeSwitchKey, number>());
+  const switchSaves = useRef(Promise.resolve());
+  useEffect(() => {
+    let current = true;
+    loadHomeSwitches(session).then(next => {
+      if (!current) return;
+      next.forEach(entry => confirmedSwitches.current.set(entry.key, entry.on));
+      setSwitches(next);
+    });
+    return () => { current = false; };
+  }, [session]);
+
   if (layout === null) return <LocalEditor session={session} onClose={onClose} />;
+
+  function setSwitch(key: HomeSwitchKey, on: boolean) {
+    const edit = (switchEdits.current.get(key) ?? 0) + 1;
+    switchEdits.current.set(key, edit);
+    const show = (value: boolean) => setSwitches(now => now.map(entry => entry.key === key ? { ...entry, on: value } : entry));
+    setNotice("");
+    show(on);
+    switchSaves.current = switchSaves.current.then(async () => {
+      const result = await saveHomeSwitch(session, key, on);
+      if (result.on != null) confirmedSwitches.current.set(key, result.on);
+      // The server builds the rows with the choice applied, so Home's copy is read again.
+      if (result.saved && cachedHomeRails(session)) await getHomeRails(session).then(rails => { storeHomeRails(session, rails); }).catch(() => undefined);
+      // A later press on this switch has the last word.
+      if (result.saved || !alive.current || switchEdits.current.get(key) !== edit) return;
+      show(confirmedSwitches.current.get(key)!);
+      setNotice(SWITCH_FAILED);
+    });
+  }
 
   async function saveAll(from: HomeLayout) {
     if (saving.current) return;
@@ -188,6 +223,8 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
         onDelete: id => { const row = shown.current.find(entry => entry.id === id && entry.custom); if (row) commit({ hidden: {}, removed: [row] }); },
         onReset: reset
       }}
+      switches={page.libraryId == null ? switches : []}
+      onSwitch={setSwitch}
       message={failed ? LOAD_FAILED : layout ? "There are no rows to arrange here." : undefined}
       footer={waiting ? "Saving..." : notice || undefined}
       note="Saved to this profile, on all its devices."
@@ -232,7 +269,7 @@ function LocalEditor({ session, onClose }: EditorProps) {
 }
 
 /** `rows` is null until they are read. `message` stands in for the rows when there are none. */
-function EditorView({ pages, heading, rows, actions, busy, message, footer, note, onMove, onToggle, onClose }: {
+function EditorView({ pages, heading, rows, actions, busy, switches = [], onSwitch, message, footer, note, onMove, onToggle, onClose }: {
   pages?: Pages;
   /** The library whose Recommended page this is; none for Home. */
   heading?: string;
@@ -240,6 +277,9 @@ function EditorView({ pages, heading, rows, actions, busy, message, footer, note
   actions?: ProfileActions;
   /** A reset is on its way: no edits and no other page until it is answered. */
   busy?: boolean;
+  /** Home's own on/off choices (#518), under its rows. */
+  switches?: HomeSwitch[];
+  onSwitch?: (key: HomeSwitchKey, on: boolean) => void;
   message?: string;
   footer?: string;
   note?: string;
@@ -316,6 +356,16 @@ function EditorView({ pages, heading, rows, actions, busy, message, footer, note
     </div>
   ) : null;
 
+  const switchCards = switches.map(entry => (
+    <div className="home-sections-card home-sections-row" key={entry.key}>
+      <span className="home-sections-text">
+        <strong>{entry.label}</strong>
+        <small>{entry.description}</small>
+      </span>
+      <button data-tv-focusable="true" aria-label={`${entry.label}, ${entry.on ? "On" : "Off"}`} aria-pressed={entry.on} className="home-sections-button" onClick={() => onSwitch?.(entry.key, !entry.on)}>{entry.on ? "On" : "Off"}</button>
+    </div>
+  ));
+
   function move(id: string, offset: number) {
     const ids = arranged.map(row => row.id);
     const index = ids.indexOf(id);
@@ -353,7 +403,7 @@ function EditorView({ pages, heading, rows, actions, busy, message, footer, note
           <button data-tv-focusable="true" data-home-done className="home-sections-button" onClick={onClose}>Done</button>
         </div>
         {arranged.length === 0 ? <p className="home-sections-message">{message ?? "Loading Home sections..."}</p> : null}
-        {arranged.length === 0 && rows ? resetCard : null}
+        {arranged.length === 0 && rows ? <>{switchCards}{resetCard}</> : null}
         {arranged.length === 0 && footer ? <p className="home-sections-footer">{footer}</p> : null}
         {arranged.length > 0 ? (
           <>
@@ -376,6 +426,7 @@ function EditorView({ pages, heading, rows, actions, busy, message, footer, note
                   </div>
                 );
               })}
+              {switchCards}
               {resetCard}
             </div>
             <p className="home-sections-footer">{footer ?? `${editing ? "Use the arrow buttons to move rows." : "Open eye: visible. Closed eye: hidden."} ${note ?? ""}`}</p>

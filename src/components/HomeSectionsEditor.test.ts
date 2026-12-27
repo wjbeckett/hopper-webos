@@ -3,11 +3,13 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadHomeLayout, resetHomeLayout, saveHomeLayout } from "../api/homeLayout";
+import { loadHomeSwitches, saveHomeSwitch } from "../api/homeSwitches";
 import { installSpatialNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
 import { HomeSectionsEditor } from "./HomeSectionsEditor";
 
 vi.mock("../api/homeLayout", () => ({ loadHomeLayout: vi.fn(), saveHomeLayout: vi.fn(), resetHomeLayout: vi.fn(), newRowId: () => "new" }));
+vi.mock("../api/homeSwitches", () => ({ loadHomeSwitches: vi.fn(async () => []), saveHomeSwitch: vi.fn() }));
 vi.mock("../api/silo", () => ({
   getHomeRails: async () => [], getLibraries: async () => [{ id: 1, name: "Movies", type: "movies" }],
   serverImageUrl: () => "", requestV2: async () => ({ categories: [{ recipes: [{ type: "random", presets: [{ key: "a", display_name: "A" }] }] }] }),
@@ -84,5 +86,45 @@ describe("Home Sections rows (#595)", () => {
     await up();
     expect(document.activeElement).toBe(button("Rows"));
     uninstall();
+  });
+});
+
+describe("Home's switches (#518)", () => {
+  const hide = { key: "home.hide_watched_items", label: "Hide Watched Items", description: "d", on: false } as const;
+  const state = () => host.querySelector("[aria-label^='Hide Watched Items']")!.textContent;
+  beforeEach(() => { vi.mocked(loadHomeSwitches).mockResolvedValue([{ ...hide }]); vi.mocked(saveHomeSwitch).mockReset(); });
+
+  it("shows a change at once and saves it", async () => {
+    vi.mocked(saveHomeSwitch).mockResolvedValue({ saved: true, on: true });
+    await show([row("a")]);
+    await press("Hide Watched Items, Off");
+    expect(state()).toBe("On");
+    expect(saveHomeSwitch).toHaveBeenCalledWith(session, "home.hide_watched_items", true);
+  });
+
+  it("goes back and says so when the server refuses", async () => {
+    vi.mocked(saveHomeSwitch).mockResolvedValue({ saved: false });
+    await show([row("a")]);
+    await press("Hide Watched Items, Off");
+    expect(state()).toBe("Off");
+    expect(host.textContent).toContain("Couldn't save that setting.");
+  });
+
+  it("keeps the last of two quick presses", async () => {
+    let refuse: (result: { saved: boolean }) => void = () => undefined;
+    vi.mocked(saveHomeSwitch).mockReturnValueOnce(new Promise(resolve => { refuse = resolve; })).mockResolvedValue({ saved: true, on: false });
+    await show([row("a")]);
+    await press("Hide Watched Items, Off");
+    await press("Hide Watched Items, On");
+    await act(async () => refuse({ saved: false }));
+    await frames();
+    expect(state()).toBe("Off");
+    expect(host.textContent).not.toContain("Couldn't save that setting.");
+  });
+
+  it("offers none on a library's page", async () => {
+    await show([row("a")]);
+    await press("Movies");
+    expect(host.querySelector("[aria-label^='Hide Watched Items']")).toBeNull();
   });
 });
