@@ -223,6 +223,25 @@ describe("voting", () => {
   });
 });
 
+describe("a title that has ended under a playing room", () => {
+  const playing = { phase: "playing" as const };
+  const stops = { stopPlayback: true } as WatchPartyCapabilities;
+
+  it("offers the host the lobby instead of the finished video", () => {
+    expect(primaryAction(room(playing), stops, [], false).kind).toBe("return-to-playback");
+    expect(primaryAction(room(playing), stops, [], true).kind).toBe("return-to-lobby");
+  });
+
+  it("offers nothing to a guest, or to a host whose server can't stop playback", () => {
+    expect(primaryAction(room({ ...playing, selfRole: "guest", selfCanManageRoom: false }), stops, [], true).kind).toBe("none");
+    expect(primaryAction(room(playing), caps, [], true).kind).toBe("none");
+  });
+
+  it("changes nothing in the lobby", () => {
+    expect(primaryAction(room(), caps, [], true)).toEqual(primaryAction(room(), caps, []));
+  });
+});
+
 describe("choosing something else while the party plays", () => {
   const playing = { phase: "playing" as const };
   const secondaryOf = (snapshot: RoomSnapshot) => secondaryAction(snapshot, primaryAction(snapshot, caps));

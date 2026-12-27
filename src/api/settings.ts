@@ -29,7 +29,8 @@ export type SettingsContract = {
   definitions: SettingDefinition[];
   option_sets: Record<string, { options: Array<{ value: string }> }>;
 };
-export type SettingValue = { key: string; value: unknown; source?: string; suggested_values?: string[] };
+/** `constrained`: an administrator's policy changed or fixed the value. */
+export type SettingValue = { key: string; value: unknown; source?: string; suggested_values?: string[]; constrained?: boolean };
 
 const deviceHeaders = () => ({ "X-Silo-Device-Id": getDeviceId(), "X-Silo-Client-Family": "tv" });
 

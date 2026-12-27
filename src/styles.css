@@ -1577,6 +1577,13 @@ textarea:hover:not(:focus) {
 .player-next-up-scope svg { width: 32px; height: 32px; fill: currentColor; }
 .player-next-up-pick { align-self: flex-start; min-width: 520px; }
 .player-next-up-error { margin: 0; color: #ffb4ab; font-size: var(--player-text-31); }
+/* A card that says what went wrong (#586, #587) closes its rows up, so a shuffle's fits, and keeps
+   the failed start's line clear of the description above it. */
+.player-next-up-panel.has-note { gap: var(--space-16); }
+.player-next-up-panel.has-note .player-next-up-error { margin-top: 16px; }
+/* Why the stream stopped before the title did (#586). */
+.player-next-up-early { color: #ffb4ab; font-size: var(--player-text-31); }
+.player-next-up-early strong, .player-next-up-early span { display: block; }
 /* The page a film ends on (#446): the Up Next card, with the rating under its picture and three similar
    titles under its panel, on the same grid of five cards. */
 .player-ending { justify-content: center; }
@@ -2189,6 +2196,11 @@ textarea:hover:not(:focus) {
   font-size: var(--text-20);
   font-weight: calc(550 + var(--font-weight-boost));
 }
+
+/* An episode's line stays on one: its name gives up width, so the length and time left fit (#522). */
+.home-featured-metadata.episode { align-self: stretch; flex-wrap: nowrap; white-space: nowrap; }
+.home-featured-metadata.episode > * { flex-shrink: 0; }
+.home-featured-metadata.episode > .home-featured-episode-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .home-featured-metadata span + span::before {
   content: "·";
@@ -2868,6 +2880,50 @@ textarea:hover:not(:focus) {
   line-height: 1;
   white-space: nowrap;
   transition: color .15s ease, background-color .15s ease, border-color .15s ease;
+}
+
+/* A pinned library's name (#621): cut short past this, never off the screen. */
+.nav-item-name {
+  display: block;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+
+.tv-nav nav.is-crowded {
+  justify-content: flex-start;
+}
+
+/* More lists several long names (#621): wider than a type's menu, so they wrap less. */
+.nav-entry-more > .nav-callout {
+  min-width: 360px;
+}
+
+/* A hidden copy of the pinned names, to measure how many fit. Clipped to nothing, or a long row
+   of them would widen the page. */
+.nav-measure-clip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.nav-measure {
+  width: max-content;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.nav-measure > span {
+  padding: 0 16px;
+  border: 1px solid transparent;
+  font-size: var(--text-20);
+  font-weight: calc(600 + var(--font-weight-boost));
 }
 
 .nav-item.active {
@@ -3916,7 +3972,8 @@ textarea:hover:not(:focus) {
     gap: var(--space-4);
   }
 
-  .nav-item {
+  .nav-item,
+  .nav-measure > span {
     padding-left: 14px;
     padding-right: 14px;
   }
