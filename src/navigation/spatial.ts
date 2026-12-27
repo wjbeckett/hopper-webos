@@ -415,7 +415,10 @@ function focusElement(element: HTMLElement) {
     keepInViewVertically(element, Boolean(element.closest(".person-screen")));
     return;
   }
-  element.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "nearest" });
+  // In Home Sections' list the whole card comes into view: bringing only the button left the card's
+  // own padding cut off at the edge.
+  const shown = element.closest<HTMLElement>(".home-sections-list > .home-sections-card") ?? element;
+  shown.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "nearest" });
 }
 
 function focusables(selector: string) {
@@ -1248,6 +1251,22 @@ export function installSpatialNavigation() {
         ?? document.querySelector<HTMLElement>(".series-body .season-tab");
       if (tab) {
         focusElement(tab);
+        event.preventDefault();
+        return;
+      }
+    }
+
+    // The profile form from the Child switch down is one row under another, as on Android TV (#597):
+    // Up and Down take the next row, onto a ladder's selected choice, where geometry would skip a
+    // full-width row for a nearer segment or button. Past the first and last rows, and on the
+    // fields and avatars above, geometry below takes over.
+    const form = current.closest<HTMLElement>(".profile-form-body .profile-form");
+    if (form && (direction === "up" || direction === "down")) {
+      const rows = Array.from(form.querySelectorAll<HTMLElement>(".profile-form > .profile-form-switch, .profile-form-panel > .profile-form-ladder, .profile-form-panel > button, .profile-form-libraries > button, .profile-form-retry > button, .profile-form-submit:not([disabled])"));
+      const at = rows.findIndex(row => row.contains(current));
+      const next = at < 0 ? undefined : rows[at + (direction === "down" ? 1 : -1)];
+      if (next) {
+        focusElement(next.matches(".profile-form-ladder") ? next.querySelector<HTMLElement>("[aria-pressed='true']") ?? next.querySelector<HTMLElement>("button")! : next);
         event.preventDefault();
         return;
       }
