@@ -101,6 +101,8 @@ const PLAY_THROUGH_RESUME_SECONDS = 10;
 const PLAY_THROUGH_SEEK_SECONDS = 3;
 /** Restarts after network loss without the picture playing in between, before the error is shown instead. */
 const MAX_OUTAGE_RESTARTS = 3;
+/** How long a failed stream waits to hear whether its session is still there (#514). */
+const SESSION_CHECK_MS = 3000;
 /** Stream failures closer together than this count as the same problem (see recoverStream). */
 const STREAM_FAILURE_WINDOW_MS = 60000;
 /** A media element's time ranges, to a tenth of a second, for the log. */
@@ -326,6 +328,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   partyRef.current = party;
   /** Counts the streams installed, so the room binding can tell new media from a seek within it. */
   const partyMount = useRef(0);
+  /** The room has moved to another selection: a start still on its way for this one is dropped. */
+  const leftSelection = useRef(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const sidecarTrack = useRef<TextTrack | null>(null);
@@ -497,6 +501,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // as it was, then once with Dolby audio converted to AAC by the server.
   const streamFailures = useRef({ count: 0, at: 0 });
   const restartSkipRef = useRef<(target: number, reason: string) => void>(() => undefined);
+  /** Runs `blame` for a failed stream, unless its session turns out to be gone (#514). */
+  const unlessSessionLost = useRef<(blame: () => void) => void>(blame => blame());
   const recoverStream = useRef<(failure: PlaybackFailure) => boolean>(() => false);
   /**
    * Whether the viewer picked the audio track (#229): on Details (`choices.audioIndex`) or in the
@@ -510,6 +516,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const lostSessions = useRef(new Set<string>());
   /** A lost session has been replaced and nothing has played since. */
   const sessionRenewed = useRef(false);
+  /** The restart that is replacing a lost session, as restartId has it. */
+  const renewalId = useRef(0);
+  /** The session being asked about because its stream failed. */
+  const checkingSession = useRef<string | null>(null);
   /** True when `reason` says `sessionId` is gone and a new session is being started for it (#514). */
   const renewLostSession = useRef<(reason: unknown, sessionId: string, byViewer?: boolean) => boolean>(() => false);
   const playBookPart = useRef<(index: number) => void>(() => undefined);
@@ -942,6 +952,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     state: () => remoteStateRef.current(),
     position: video => video.currentTime + (stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0),
     moving: () => awaitingStart.current || hlsLoading.current || reanchoring.current !== 0 || replacementSeeks.current.held != null || seekStep.current != null && !videoRef.current?.paused,
+    renewing: () => restartId.current !== 0 && restartId.current === renewalId.current,
     usable: () => !partyRef.current && failedAt.current == null && stateRef.current != null && !closedSessions.current.has(stateRef.current.plan.session_id)
       && !filmEndingRef.current.hasEnded() && !endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, videoRef.current?.ended === true),
     party: () => partyRef.current != null,
@@ -1252,9 +1263,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           const noAnswer = data.type === HlsPlayer.ErrorTypes.NETWORK_ERROR && (!code || code === 502 || code === 503 || code === 504);
           if (noAnswer) reportNetworkFailure(session.serverUrl);
           if (!data.fatal) return;
-          if (noAnswer && beginOutage.current()) return;
-          if (!noAnswer && recoverStream.current(classifyPlaybackFailure({ hlsDetails: data.details, httpStatus: code }))) return;
-          failPlayback(playerErrorText("play"), `hls ${data.details}${code ? ` (HTTP ${code})` : ""}`);
+          unlessSessionLost.current(() => {
+            if (noAnswer && beginOutage.current()) return;
+            if (!noAnswer && recoverStream.current(classifyPlaybackFailure({ hlsDetails: data.details, httpStatus: code }))) return;
+            failPlayback(playerErrorText("play"), `hls ${data.details}${code ? ` (HTTP ${code})` : ""}`);
+          });
         });
         hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
           const rendition = next.plan.subtitle.hls_rendition;
@@ -1702,6 +1715,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     allowDolbyAudio(true);
     allowDirectPlay(true);
     directGivenUp.current = false;
+    leftSelection.current = false;
     allowNativeHls(true);
     // Before the plan, the button and a phone show what a press will change (#574): playing, unless a
     // pause is remembered or a remote start was asked for paused. A party's start is the room's.
@@ -1721,7 +1735,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Beside /watch, so a start waits for the settings only where they weren't read at launch (#422).
     const subtitlesReady = subtitlePreferencesReady(session);
     getWatchDetail(session, item).then(async (watch) => {
-      if (!alive) return;
+      if (!alive || leftSelection.current) return;
       // The same rule Details used to show this file (#197).
       // A remote start plays the file it names or nothing (#526).
       const fixedFileId = party?.fileId ?? remote?.fileId;
@@ -1750,7 +1764,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const automaticSubtitle = subtitleIndex == null;
       if (automaticSubtitle && startVersion.subtitle_tracks?.length) {
         await subtitlesReady;
-        if (!alive) return;
+        if (!alive || leftSelection.current) return;
         subtitleIndex = autoSubtitleIndex(session, watch, startVersion, choices?.audioIndex);
       }
       lateSubtitle.current = undefined;
@@ -1768,7 +1782,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
         // without it. Any other refusal is the answer, at once: a party acts on it.
         // Not under another device's attempt id (#526): the server has taken it, and takes no other.
-        if (!alive || attempt !== undefined || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
+        if (!alive || leftSelection.current || attempt !== undefined || !automaticSubtitle || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) {
           // Unanswered, the request may have opened a session nobody can name.
           landed(!(reason instanceof NetworkError));
           throw reason;
@@ -1776,14 +1790,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         clientDiagnostic("start refused with Auto's subtitle; starting without it", { reason: reason.reason });
         return start(-1).catch(again => { landed(!(again instanceof NetworkError)); throw again; });
       });
-      if (!alive || leftForRemoteStop.current) { void stopLate(started.plan.session_id).then(landed); return; }
+      if (!alive || leftForRemoteStop.current || leftSelection.current) { void stopLate(started.plan.session_id).then(landed); return; }
       landed(true);
       qualityRef.current = started.quality;
       qualityFromSettings.current = true;
       // A remote start is a position other screens share: don't begin far ahead of it.
       installPlan({ ...started, attemptedKeys: [] }, remote ? PLAY_THROUGH_SEEK_SECONDS : PLAY_THROUGH_RESUME_SECONDS);
     }).catch((reason) => {
-      if (!alive) return;
+      if (!alive || leftSelection.current) return;
       if (reason instanceof NetworkError && beginOutage.current()) return;
       const fail = () => failPlayback(playerErrorText("play", reason), `start: ${playerErrorCode(reason)}`, { reason: String(reason) });
       // A party's file this TV can't play goes to the room first (#329): it may move everyone to
@@ -2528,6 +2542,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // one back with its new stream, so the pick still waits for it, and is made again.
     if (!quiet && change.audio && switchInPlayer(change.audio) && !changeInFlight()) return true;
     let waited = false;
+    /** The pick found the session gone and is being sent to the new one. */
+    let renewed = false;
     for (;;) {
       if (!quiet && changeInFlight()) {
         waited = true;
@@ -2607,6 +2623,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (pick) bufferQuality.controller.onViewerQualityChange();
         // In a party the room's stall count and reload pacing start over with the new quality.
         if (pick) partyPlayback.binding.current?.onQualityChanged();
+        // The new session stands paused if the viewer had paused, and so does the pick made on it.
+        if (renewed && viewerPaused()) pausedBeforeStart.current = true;
         installReplacement(replacement, next, quiet);
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
@@ -2630,6 +2648,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (renewLostSession.current(reason, active.plan.session_id, !quiet)) {
           deferAgain();
           if (quiet) return false;
+          renewed = true;
           continue;
         }
         // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
@@ -3103,6 +3122,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   partyExit.current = (exit: PartyExit) => {
     if (unmounted.current) return;
     if (exit.kind === "selection") {
+      // Nothing starts the outgoing title again: a restart on its way is stopped when it answers.
+      outageWait.current?.();
+      outageWait.current = null;
+      restartId.current = 0;
+      leftSelection.current = true;
       void closePlayback(false);
       onPartySelection?.(exit.room);
       return;
@@ -3195,6 +3219,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     clearError();
     void resumeAfterOutage(sourcePosition());
+    renewalId.current = restartId.current;
     return true;
   };
 
@@ -3295,6 +3320,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (outageWait.current) return true;
     if (outageRestarts.current >= MAX_OUTAGE_RESTARTS) return false;
     const at = sourcePosition();
+    // A viewer who had paused stays paused when the stream comes back.
+    if (viewerPaused()) pausedBeforeStart.current = true;
     // No answer before the first frame: another device is not kept waiting (#526).
     remotePort.failed("network");
     setOutage(true);
@@ -3458,16 +3485,43 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     pendingSeekTarget.current = target;
-    if (recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` })) return;
-    // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
-    // server is away: that wait starts the stream again when it answers.
-    if (!outageWait.current) failPlayback(playerErrorText("play"), `skip: ${reason}`, { target }, target);
+    unlessSessionLost.current(() => {
+      if (recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` })) return;
+      // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
+      // server is away: that wait starts the stream again when it answers.
+      if (!outageWait.current) failPlayback(playerErrorText("play"), `skip: ${reason}`, { target }, target);
+    });
   }
   restartSkipRef.current = restartSkip;
 
+  // A stream fails too when its session is gone, often before a progress report says so. So before the
+  // network, the file or the player is blamed, the server is asked, with a progress report.
+  unlessSessionLost.current = (blame: () => void) => {
+    const active = stateRef.current;
+    // A party that is still preparing writes no progress.
+    if (!active || preparingParty.current || failedAt.current != null) { blame(); return; }
+    const id = active.plan.session_id;
+    // The errors of a stream that is closed or being replaced say nothing.
+    if (closedSessions.current.has(id) || restartId.current || checkingSession.current === id) return;
+    checkingSession.current = id;
+    const report = reportProgress(session, id, sourcePosition(), viewerPaused()).then(() => null, (reason: unknown) => reason);
+    const late = new Promise<null>(resolve => window.setTimeout(() => resolve(null), SESSION_CHECK_MS));
+    void Promise.race([report, late]).then(reason => {
+      checkingSession.current = null;
+      // A seek or a pick that found out first has its new session on the way.
+      if (unmounted.current || stateRef.current?.plan.session_id !== id || closedSessions.current.has(id) || restartId.current) return;
+      if (reason && (serverEnded.current(reason) || renewLostSession.current(reason, id))) return;
+      blame();
+    });
+  };
+
   function handleMediaError() {
+    const mediaError = videoRef.current?.error;
+    unlessSessionLost.current(() => mediaFailed(mediaError));
+  }
+
+  function mediaFailed(mediaError: MediaError | null | undefined) {
     const video = videoRef.current;
-    const mediaError = video?.error;
     // A stream the TV loads itself (not through hls.js) reports network loss here.
     if (mediaError?.code === 2 && beginOutage.current()) return;
     // The TV's own HLS player kept failing that way with the server answering: try hls.js before

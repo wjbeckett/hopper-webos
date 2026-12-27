@@ -6,6 +6,7 @@ import { apiError } from "../api/errors";
 import { replanPlaybackV3, reportProgress, startPlaybackV3, stopPlayback } from "../api/playback";
 import type { RemotePlayer } from "../control/hub";
 import { registerRemotePlayer } from "../control/hub";
+import { remotePlayerPort } from "../core/remotePlayerPort";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
@@ -129,5 +130,79 @@ describe("a session the server no longer has (#514)", () => {
     expect(starts).toBe(2);
     expect(vi.mocked(replanPlaybackV3).mock.calls.map(call => [call[1].plan.session_id, call[4]])).toEqual([["S1", "720p"], ["S2", "720p"]]);
     expect(host.textContent).not.toContain("Couldn't change playback");
+  });
+
+  /** The TV's player fails the stream, as it does when the server breaks off a session's media. */
+  const mediaError = async (code: number) => {
+    Object.defineProperty(video(), "error", { configurable: true, value: { code } });
+    await act(async () => { video().dispatchEvent(new Event("error")); });
+    await wait(100);
+    Object.defineProperty(video(), "error", { configurable: true, value: null });
+  };
+
+  it.each([["the network", 2], ["the file", 4]])("is replaced before %s is blamed for a failed stream", async (_name, code) => {
+    vi.mocked(reportProgress).mockRejectedValue(notFound("/playback/S1/progress"));
+    await mediaError(code);
+    expect(starts).toBe(2);
+    expect(replanPlaybackV3).not.toHaveBeenCalled();
+    expect(stopped()).not.toContain("S1");
+    expect(host.textContent).not.toContain("Connection lost");
+  });
+
+  it("stays paused when the failed stream is what finds out", async () => {
+    await press("MediaPause", 19);
+    vi.mocked(reportProgress).mockRejectedValueOnce(notFound("/playback/S1/progress"));
+    await mediaError(2);
+    play.mockClear();
+    await load();
+    expect(starts).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("leaves a failed stream to the usual recovery while the session is there", async () => {
+    vi.mocked(replanPlaybackV3).mockReturnValue(new Promise(() => undefined) as never);
+    await mediaError(4);
+    expect(vi.mocked(replanPlaybackV3).mock.calls[0]?.[2]).toBe("failure_recovery");
+    expect(starts).toBe(1);
+  });
+
+  it("stays paused through a quality pick that finds out", async () => {
+    await press("MediaPause", 19);
+    vi.mocked(replanPlaybackV3)
+      .mockRejectedValueOnce(notFound("/playback/S1/replan"))
+      .mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor("S2"), plan_id: "picked", stream: { url: "/s/picked.mp4", protocol: "http" } } }) as never);
+    const phone = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer;
+    await act(async () => { phone.command({ name: "set_quality", value: "720p" } as never); });
+    await wait(100);
+    play.mockClear();
+    await load();
+    await wait(1000);
+    expect(video().getAttribute("src")).toContain("/s/picked.mp4");
+    expect(starts).toBe(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("tells another device that its seek landed, not that it failed", async () => {
+    let answer!: () => void;
+    vi.mocked(replanPlaybackV3).mockRejectedValueOnce(notFound("/playback/S1/replan"));
+    vi.mocked(startPlaybackV3).mockImplementationOnce(() => new Promise(resolve => {
+      answer = () => resolve({ plan: planFor(`S${++starts}`), playbackAttemptId: "a2", planAttemptId: "pa2", capKbps: null, quality: "auto" } as never);
+    }));
+    let result: unknown;
+    await act(async () => { void remotePlayerPort()!.seek(130).then(value => { result = value; }); });
+    await wait(500);
+    expect(result).toBeUndefined();
+    // The old stream failing while the new session is on its way starts nothing more.
+    await mediaError(2);
+    expect(host.textContent).not.toContain("Connection lost");
+    await act(async () => answer());
+    Object.defineProperty(video(), "readyState", { configurable: true, value: 4 });
+    await load();
+    await playing();
+    video().currentTime = 130;
+    await wait(100);
+    video().currentTime = 131;
+    await wait(100);
+    expect(result).toEqual(expect.objectContaining({ kind: "landed" }));
   });
 });
