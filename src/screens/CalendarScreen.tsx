@@ -6,8 +6,7 @@ import { useGridEntryFocus } from "../navigation/entryFocus";
 import type { OpenItem, Session, SiloCalendarItem, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
-
-type CalendarFilter = "all" | "following" | "trending";
+import { readCalendarFilter, writeCalendarFilter, type CalendarFilter } from "../core/calendarFilter";
 
 /** Where Back returns to: the release, on the day and filter it was found under. */
 type CalendarPlace = CardPlace & { date: string; filter: CalendarFilter };
@@ -60,7 +59,7 @@ export function CalendarScreen({ session, onOpen }: {
   const [returned] = useState(() => rememberedPlace<CalendarPlace>(session, "calendar"));
   const [week, setWeek] = useState(() => mondayOf(returned ? new Date(`${returned.date}T12:00:00`) : new Date()));
   const [selectedDate, setSelectedDate] = useState(() => returned?.date ?? dateKey(new Date()));
-  const [filter, setFilter] = useState<CalendarFilter>(returned?.filter ?? "all");
+  const [filter, setFilter] = useState<CalendarFilter>(() => returned?.filter ?? readCalendarFilter());
   const [days, setDays] = useState<Awaited<ReturnType<typeof getCalendar>>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -120,7 +119,7 @@ export function CalendarScreen({ session, onOpen }: {
             data-tv-focusable="true"
             className={`library-view-tab ${filter === option.value ? "active" : ""}`}
             aria-pressed={filter === option.value}
-            onClick={() => setFilter(option.value)}
+            onClick={() => { writeCalendarFilter(option.value); setFilter(option.value); }}
           >
             {option.label}
           </button>
