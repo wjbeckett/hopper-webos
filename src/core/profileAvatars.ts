@@ -87,6 +87,21 @@ export function askAvatarLink(serverUrl: string, ref: string, read: () => Promis
   return entry.read;
 }
 
+/**
+ * The signed-in profile's picture as it was last drawn, so it stays up while a new link is read,
+ * on the next screen's top bar too. One is kept; a blob address is released when it is replaced.
+ */
+let shown = { key: "", src: "" };
+
+export function shownAvatar(serverUrl: string, ref: string): string {
+  return shown.key === linkKey(serverUrl, ref) ? shown.src : "";
+}
+
+export function keepShownAvatar(serverUrl: string, ref: string, src: string) {
+  if (shown.src !== src && shown.src.startsWith("blob:")) URL.revokeObjectURL(shown.src);
+  shown = { key: linkKey(serverUrl, ref), src };
+}
+
 export function presetRef(id: string): string {
   return `preset:${id}`;
 }
