@@ -308,3 +308,48 @@ describe("what the next failure goes by", () => {
     expect(await starts()).toBe(false);
   });
 });
+
+describe("a pause pressed after a skip in place that then fails to play (#632)", () => {
+  /** Buffered far past the target, so the skip is made in place; the position then never moves. */
+  async function skipInPlace() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    tvHls();
+    await open({ delivery: "server_transcode_hls", protocol: "hls" });
+    const ranges = { length: 1, start: () => 0, end: () => 900 } as TimeRanges;
+    for (const [name, value] of [["buffered", ranges], ["seekable", ranges], ["readyState", 4]] as const) Object.defineProperty(video(), name, { configurable: true, get: () => value });
+    await press("MediaFastForward", 417);
+    expect(replanPlaybackV3).not.toHaveBeenCalled();
+  }
+  const later = () => act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("asks for no new stream while paused, so nothing can start by itself", async () => {
+    await skipInPlace();
+    await press("MediaPause", 19);
+    await later();
+    expect(replanPlaybackV3).not.toHaveBeenCalled();
+    // Once it is playing again, the skip is judged and the new stream is asked for.
+    await press("MediaPlay", 415);
+    await later();
+    expect(replanPlaybackV3).toHaveBeenCalled();
+  });
+
+  it("is kept when pressed while the new stream is being asked for", async () => {
+    await skipInPlace();
+    let answer!: () => void;
+    const gate = new Promise<void>(resolve => { answer = resolve; });
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => {
+      await gate;
+      return { ...state, plan: planFor(`p${++ids}`, { delivery: "server_transcode_hls", protocol: "hls" }) } as never;
+    });
+    await later();
+    expect(vi.mocked(replanPlaybackV3).mock.calls.map(call => call[2])).toEqual(["seek_reanchor"]);
+    await press("MediaPause", 19);
+    await act(async () => answer());
+    await later();
+    expect(video().getAttribute("src")).toContain("/s/p2.");
+    play.mockClear();
+    await load();
+    expect(play).not.toHaveBeenCalled();
+  });
+});
