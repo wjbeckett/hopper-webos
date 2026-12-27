@@ -1,8 +1,9 @@
-// Port of shared ProfileAccessLimits: a profile's rating ceiling and library
-// allowlist. Child only fills kid-safe defaults for limits not yet touched in
-// this form; turning Child off clears them.
+// Port of shared ProfileAccessLimits: a profile's rating ceiling, advisory age,
+// playback quality and library allowlist. Child only fills kid-safe defaults for
+// limits not yet touched in this form; turning Child off clears them. The limits
+// left behind are kept, so switching Child back restores them: an accidental on
+// and off must not loosen a profile.
 
-// Android's TV form shows no quality/subtitle controls, so only ratings are ported.
 export const TV_CONTENT_RATINGS = ["G", "PG", "PG-13", "R", "NC-17"];
 export const DEFAULT_CHILD_CONTENT_RATING = "PG";
 export const CHOOSE_A_LIBRARY_MESSAGE = "Select at least one library for this profile.";
@@ -10,6 +11,12 @@ export const CHOOSE_A_LIBRARY_MESSAGE = "Select at least one library for this pr
 export type AccessLimits = {
   isChild: boolean;
   maxContentRating: string | null;
+  /** Titles an advisory service recommends for older viewers are hidden, 1 to 21; null is no limit. */
+  maxAdvisoryAge: number | null;
+  /** Also hide titles with no advisory age. No effect without `maxAdvisoryAge`. */
+  requireAdvisoryAge: boolean;
+  /** "1080p" or "2160p", or whatever another client stored; null is no limit. */
+  maxPlaybackQuality: string | null;
   libraryRestrictionsEnabled: boolean;
   allowedLibraryIds: number[];
   /** The profile may make and follow requests (#172, `requests_allowed`). */
@@ -18,11 +25,16 @@ export type AccessLimits = {
   ratingTouched: boolean;
   librariesTouched: boolean;
   requestsTouched: boolean;
+  /** The limits of the mode Child was switched out of. */
+  otherMode?: AccessLimits;
 };
 
 export const EMPTY_ACCESS: AccessLimits = {
   isChild: false,
   maxContentRating: null,
+  maxAdvisoryAge: null,
+  requireAdvisoryAge: false,
+  maxPlaybackQuality: null,
   libraryRestrictionsEnabled: false,
   allowedLibraryIds: [],
   requestsAllowed: true,
@@ -31,7 +43,32 @@ export const EMPTY_ACCESS: AccessLimits = {
   requestsTouched: false
 };
 
+/** Which advisory-age members the server takes (`max_advisory_age_supported`, `require_advisory_age_supported`). */
+export type AdvisoryAgeSupport = "none" | "limit" | "limitAndRequire";
+
+export const ADVISORY_AGES: number[] = Array.from({ length: 21 }, (_, index) => index + 1);
+
+const QUALITY_OPTIONS: { value: string | null; label: string }[] = [
+  { value: null, label: "No limit" },
+  { value: "1080p", label: "1080p" },
+  { value: "2160p", label: "4K" }
+];
+
+/** The quality limits offered; a stored value that isn't one of them is listed too, so it shows. */
+export function playbackQualityOptions(current: string | null) {
+  return current === null || QUALITY_OPTIONS.some(option => option.value === current)
+    ? QUALITY_OPTIONS
+    : [...QUALITY_OPTIONS, { value: current, label: current }];
+}
+
 export function withChild(access: AccessLimits, child: boolean): AccessLimits {
+  if (child === access.isChild) return access;
+  const left: AccessLimits = { ...access, otherMode: undefined };
+  return { ...(access.otherMode ?? presetFor(access, child)), otherMode: left };
+}
+
+/** Child's kid-safe defaults over these limits, or no limits when it goes off. */
+function presetFor(access: AccessLimits, child: boolean): AccessLimits {
   if (!child) return EMPTY_ACCESS;
   const fillRating = !access.ratingTouched && access.maxContentRating === null;
   const fillLibraries = !access.librariesTouched && !access.libraryRestrictionsEnabled;
@@ -74,11 +111,16 @@ export function needsLibrary(limits: AccessLimits, loaded: AccessLimits | null, 
 }
 
 /** POST body members for a new profile; create omits what it doesn't set. */
-export function createAccessFields(limits: AccessLimits, requestsSupported = false): Record<string, unknown> {
+export function createAccessFields(limits: AccessLimits, requestsSupported = false, ageSupport: AdvisoryAgeSupport = "none"): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (requestsSupported && !limits.requestsAllowed) fields.requests_allowed = false;
   if (limits.isChild) fields.is_child = true;
   if (limits.maxContentRating) fields.max_content_rating = limits.maxContentRating;
+  if (ageSupport !== "none" && limits.maxAdvisoryAge !== null) {
+    fields.max_advisory_age = limits.maxAdvisoryAge;
+    if (ageSupport === "limitAndRequire" && limits.requireAdvisoryAge) fields.require_advisory_age = true;
+  }
+  if (limits.maxPlaybackQuality) fields.max_playback_quality = limits.maxPlaybackQuality;
   if (limits.libraryRestrictionsEnabled) {
     fields.library_restrictions_enabled = true;
     fields.allowed_library_ids = [...limits.allowedLibraryIds].sort((a, b) => a - b).map(String);
@@ -87,14 +129,26 @@ export function createAccessFields(limits: AccessLimits, requestsSupported = fal
 }
 
 /**
- * PATCH body members for an edit. `is_child` always; rating and allowlist only
- * when changed from what was loaded (null clears the rating). A changed
- * allowlist keeps only assignable libraries.
+ * PATCH body members for an edit. `is_child` always; rating, advisory age,
+ * quality and allowlist only when changed from what was loaded (null clears), so
+ * a value this form can't show stays as stored. A changed allowlist keeps only
+ * assignable libraries. Removing the age limit also turns off
+ * `require_advisory_age`, so it doesn't come back with the next limit.
  */
-export function updateAccessFields(limits: AccessLimits, loaded: AccessLimits, assignable: number[] | null, requestsSupported = false): Record<string, unknown> {
+export function updateAccessFields(limits: AccessLimits, loaded: AccessLimits, assignable: number[] | null, requestsSupported = false, ageSupport: AdvisoryAgeSupport = "none"): Record<string, unknown> {
   const fields: Record<string, unknown> = { is_child: limits.isChild };
   if (requestsSupported && limits.requestsAllowed !== loaded.requestsAllowed) fields.requests_allowed = limits.requestsAllowed;
   if (limits.maxContentRating !== loaded.maxContentRating) fields.max_content_rating = limits.maxContentRating;
+  const ageChanged = ageSupport !== "none" && limits.maxAdvisoryAge !== loaded.maxAdvisoryAge;
+  if (ageChanged) fields.max_advisory_age = limits.maxAdvisoryAge;
+  if (ageSupport === "limitAndRequire") {
+    if (limits.maxAdvisoryAge === null) {
+      if (ageChanged) fields.require_advisory_age = false;
+    } else if (limits.requireAdvisoryAge !== loaded.requireAdvisoryAge) {
+      fields.require_advisory_age = limits.requireAdvisoryAge;
+    }
+  }
+  if (limits.maxPlaybackQuality !== loaded.maxPlaybackQuality) fields.max_playback_quality = limits.maxPlaybackQuality;
   if (limits.libraryRestrictionsEnabled !== loaded.libraryRestrictionsEnabled) {
     fields.library_restrictions_enabled = limits.libraryRestrictionsEnabled;
   }

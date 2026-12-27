@@ -54,7 +54,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - "Who's watching?" profile picker with PIN-protected profiles.
 - A simpler app on a child's profile: no Calendar, Requests or Watch Party, no YouTube trailers, just the certificate and length beside a title, larger covers, and a short hold-OK menu.
 - Children's PIN: one 4-digit PIN for the household, asked for before anyone leaves a child's profile, opens Settings on one or signs out. Set it on an adult's profile, in Settings → Account & Server. If you forget it, "Forgot PIN?" removes it once you sign in to the account again.
-- Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, rating limits and library access.
+- Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, library access, and limits on content rating, advisory age and playback quality. For a profile with a rating or age limit you can allow single movies and series above it, and remove allowed titles and collections. The advisory age limit and allowed titles need a Silo server that supports them.
 
 **Browsing**
 - Home and per-library rows set by the server. Each row has a large hero backdrop, with the screen's corners tinted in the colours of the art, and an "Explore all" page. Under Settings → Appearance → Home Sections a profile can hide and move rows, add rows of its own (ready-made ones or a collection), delete the ones it added, and go back to the server's layout.

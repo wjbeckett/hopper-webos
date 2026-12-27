@@ -6,11 +6,14 @@ import {
   getEditableProfileList,
   profileErrorMessage,
   updateProfile,
-  type EditableProfile,
-  type HouseholdManager
+  type EditableProfile
 } from "../api/silo";
+import { getTitleAllowanceSupport, type TitleAllowanceSupport } from "../api/titleAllowances";
+import { AllowedTitlesPage } from "../components/AllowedTitlesPage";
+import { canHaveAllowances, saveMayHaveHappened } from "../core/allowedTitles";
+import type { ManagerRun } from "../core/managerSession";
 import { LoadingState } from "../components/LoadingState";
-import { ProfileForm, type LibrariesState } from "../components/ProfileForm";
+import { ProfileForm, type AllowancesEntry, type LibrariesState } from "../components/ProfileForm";
 import { BUNDLED_CATEGORIES, type AvatarCategory } from "../core/profileAvatars";
 import {
   CHOOSE_A_LIBRARY_MESSAGE,
@@ -22,16 +25,32 @@ import {
   withRequests,
   withChild,
   withLibrary,
-  type AccessLimits
+  type AccessLimits,
+  type AdvisoryAgeSupport
 } from "../core/profileAccess";
 import type { Session } from "../types";
 import { PlainError } from "../api/errors";
 import { LoadError } from "../components/LoadError";
 
+function accessOf(profile: EditableProfile): AccessLimits {
+  return {
+    ...EMPTY_ACCESS,
+    isChild: profile.isChild,
+    maxContentRating: profile.maxContentRating,
+    maxAdvisoryAge: profile.maxAdvisoryAge,
+    requireAdvisoryAge: profile.requireAdvisoryAge,
+    maxPlaybackQuality: profile.maxPlaybackQuality,
+    libraryRestrictionsEnabled: profile.libraryRestrictionsEnabled,
+    allowedLibraryIds: profile.allowedLibraryIds,
+    requestsAllowed: profile.requestsAllowed
+  };
+}
+
 /** `profileId` absent = Create (TvCreateProfileViewModel), present = Edit (TvEditProfileViewModel). */
-export function ProfileEditorScreen({ session, manager, profileId, onDone, onCancel }: {
+export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel }: {
   session: Session;
-  manager: HouseholdManager;
+  /** Runs a call as the household manager, asking for its PIN again where the server wants it. */
+  run: ManagerRun;
   profileId?: string;
   onDone: (savedChild: boolean) => void;
   onCancel: () => void;
@@ -49,6 +68,16 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
   /** The server has the per-profile requests switch (#172, `requests_allowed_supported`). */
   const [requestsSupported, setRequestsSupported] = useState(false);
   const [libraries, setLibraries] = useState<LibrariesState>({ kind: "loading" });
+  /** The server has the advisory-age limit, and its "require" switch (#597). */
+  const [advisoryAgeSupport, setAdvisoryAgeSupport] = useState<AdvisoryAgeSupport>("none");
+  /** The stored profile has a limit that titles can be allowed above, and what the server said about that. */
+  const [allowable, setAllowable] = useState(false);
+  const [allowances, setAllowances] = useState<AllowancesEntry>("hidden");
+  const allowanceSupport = useRef<TitleAllowanceSupport | null>(null);
+  const [allowancesOpen, setAllowancesOpen] = useState(false);
+  const [leftAllowances, setLeftAllowances] = useState(false);
+  /** A save ended without a clear answer: read the profile again before working out the next one. */
+  const staleProfile = useRef(false);
   const [pinEnabled, setPinEnabled] = useState(false);
   const [pin, setPin] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -68,11 +97,33 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
       .catch(() => setLibraries({ kind: "failed", message: "", retrying: false }));
   }, [session]);
 
+  const checkAllowances = useCallback(() => {
+    setAllowances(current => current === "failed" ? "retrying" : current);
+    run(manager => getTitleAllowanceSupport(session, manager))
+      .then(support => {
+        allowanceSupport.current = support;
+        setAllowances(support.available ? "available" : "hidden");
+      })
+      .catch(() => setAllowances("failed"));
+  }, [run, session]);
+
+  useEffect(() => {
+    if (allowable) checkAllowances();
+  }, [allowable, checkAllowances]);
+
+  /** What an edit is compared with (Android loadedHasPin / loadedAccess). */
+  const rememberStored = useCallback((profile: EditableProfile) => {
+    loadedHasPin.current = profile.hasPin;
+    loadedAccess.current = accessOf(profile);
+    setLoadedAvatar(profile.avatarEmoji || null);
+    setAllowable(canHaveAllowances(profile));
+  }, []);
+
   useEffect(() => {
     let alive = true;
     loadLibraries();
     getEditableProfileList(session)
-      .then(({ profiles, requestsAllowedSupported, farmAvatarsSupported }) => {
+      .then(({ profiles, requestsAllowedSupported, farmAvatarsSupported, advisoryAgeSupport }) => {
         if (!alive) return;
         // A server without farm avatars offers none (Android hides the picker too).
         if (farmAvatarsSupported) {
@@ -81,6 +132,7 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
             .catch(() => { if (alive) setAvatarCategories(BUNDLED_CATEGORIES); });
         }
         setRequestsSupported(requestsAllowedSupported);
+        setAdvisoryAgeSupport(advisoryAgeSupport);
         existing.current = profiles;
         if (!editing) return;
         const profile = profiles.find(candidate => candidate.id === profileId);
@@ -88,21 +140,11 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
           setLoadError(new PlainError("Profile not found"));
           return;
         }
-        const loaded: AccessLimits = {
-          ...EMPTY_ACCESS,
-          isChild: profile.isChild,
-          maxContentRating: profile.maxContentRating,
-          libraryRestrictionsEnabled: profile.libraryRestrictionsEnabled,
-          allowedLibraryIds: profile.allowedLibraryIds,
-          requestsAllowed: profile.requestsAllowed
-        };
-        loadedHasPin.current = profile.hasPin;
-        loadedAccess.current = loaded;
+        rememberStored(profile);
         setName(profile.name);
         setSelectedAvatar(profile.avatarEmoji || null);
-        setLoadedAvatar(profile.avatarEmoji || null);
         setSelectedAvatarUrl(profile.avatarUrl);
-        setAccess(loaded);
+        setAccess(accessOf(profile));
         setPinEnabled(profile.hasPin);
         setLoadError(null);
       })
@@ -110,7 +152,7 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
       .catch(cause => { if (alive && editing) setLoadError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [editing, loadLibraries, profileId, session, attempt]);
+  }, [editing, loadLibraries, profileId, rememberStored, session, attempt]);
 
   async function submit() {
     if (submitting) return;
@@ -126,17 +168,25 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
     setError(null);
     try {
       if (editing && profileId) {
+        if (staleProfile.current) {
+          const stored = (await getEditableProfileList(session)).profiles.find(candidate => candidate.id === profileId);
+          if (!stored) throw new PlainError("Profile not found");
+          rememberStored(stored);
+          staleProfile.current = false;
+        }
         // A new PIN sets it; turning off a stored PIN clears it (PATCH null); otherwise omit.
-        const patch: Record<string, unknown> = { name, ...updateAccessFields(access, loadedAccess.current, assignable, requestsSupported) };
+        const patch: Record<string, unknown> = { name, ...updateAccessFields(access, loadedAccess.current, assignable, requestsSupported, advisoryAgeSupport) };
         if (selectedAvatar !== loadedAvatar) patch.avatar = selectedAvatar;
         if (pinEnabled && pin) patch.pin = pin;
         else if (!pinEnabled && loadedHasPin.current) patch.pin = null;
-        await updateProfile(session, manager, profileId, patch);
+        await run(manager => updateProfile(session, manager, profileId, patch));
       } else {
-        await createProfile(session, manager, { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported) });
+        const body = { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported, advisoryAgeSupport) };
+        await run(manager => createProfile(session, manager, body));
       }
       onDone(access.isChild);
     } catch (cause) {
+      if (saveMayHaveHappened(cause)) staleProfile.current = true;
       setError(profileErrorMessage(cause, editing ? "Couldn't update the profile." : "Couldn't create the profile."));
       setSubmitting(false);
     }
@@ -150,6 +200,19 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
     );
   }
   if (loading) return <LoadingState label="Loading profile" />;
+
+  if (allowancesOpen && profileId && allowanceSupport.current) {
+    return (
+      <AllowedTitlesPage
+        session={session}
+        run={run}
+        profileId={profileId}
+        profileName={name}
+        serverCollections={allowanceSupport.current.serverCollections}
+        onClose={() => { setAllowancesOpen(false); setLeftAllowances(true); }}
+      />
+    );
+  }
 
   return (
     <ProfileForm
@@ -166,6 +229,9 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
         access,
         requestsSupported,
         libraries,
+        advisoryAgeSupport,
+        allowances: allowable ? allowances : "hidden",
+        focusAllowances: leftAllowances,
         pinEnabled,
         pin,
         pinHelper: editing ? "New 4-Digit PIN (leave blank to keep)" : "4-Digit PIN",
@@ -186,6 +252,11 @@ export function ProfileEditorScreen({ session, manager, profileId, onDone, onCan
         onLibraryToggled: (id, allowed) => { setAccess(current => withLibrary(current, id, allowed)); setError(null); },
         onRequestsToggled: allowed => setAccess(current => withRequests(current, allowed)),
         onRetryLibraries: loadLibraries,
+        onAdvisoryAgeSelected: age => setAccess(current => ({ ...current, maxAdvisoryAge: age })),
+        onRequireAgeToggled: required => setAccess(current => ({ ...current, requireAdvisoryAge: required })),
+        onQualitySelected: quality => setAccess(current => ({ ...current, maxPlaybackQuality: quality })),
+        onOpenAllowances: () => setAllowancesOpen(true),
+        onCheckAllowances: checkAllowances,
         onPinToggled: enabled => { setPinEnabled(enabled); if (!enabled) setPin(""); },
         onPinChanged: value => { setPin(value.replace(/\D/g, "").slice(0, 4)); setError(null); },
         onSubmit: () => void submit(),

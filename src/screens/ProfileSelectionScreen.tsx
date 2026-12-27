@@ -11,7 +11,8 @@ import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PinPad } from "../components/PinPad";
-import { HouseholdPinEditor } from "../components/HouseholdPin";
+import { HouseholdPinEditor, PinScreen } from "../components/HouseholdPin";
+import { managerRunner } from "../core/managerSession";
 import { choosingLeavesChild, takePinOffer } from "../core/childLock";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 
@@ -61,6 +62,46 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   const [pinOffer, setPinOffer] = useState<"ask" | "set" | null>(null);
   const primary = householdPrimary(profiles);
   const canManage = primary !== undefined;
+  // The server wants the primary's PIN again (a saved limit makes its token stale): who is waiting for it.
+  const [pinAsk, setPinAsk] = useState<{ stale: HouseholdManager; answer: (renewed: HouseholdManager | null) => void } | null>(null);
+  const managerRef = useRef(manager);
+  managerRef.current = manager;
+  const [run] = useState(() => managerRunner(
+    () => managerRef.current,
+    stale => new Promise<HouseholdManager | null>(answer => setPinAsk({ stale, answer }))
+  ));
+
+  function answerPinAsk(renewed: HouseholdManager | null) {
+    if (renewed) {
+      managerRef.current = renewed;
+      setManager(renewed);
+    }
+    pinAsk?.answer(renewed);
+    setPinAsk(null);
+  }
+
+  async function renewManager(pin: string): Promise<string | null> {
+    if (!pinAsk) return null;
+    try {
+      const token = await verifyProfilePin(session, pinAsk.stale.profileId, pin);
+      answerPinAsk({ profileId: pinAsk.stale.profileId, profileToken: token });
+      return null;
+    } catch (cause) {
+      return errorText(cause, "Couldn't verify the PIN.");
+    }
+  }
+
+  const pinPrompt = pinAsk ? (
+    <PinScreen
+      title={primary?.name ?? "Primary profile"}
+      text="Enter this PIN to manage profiles"
+      step="check"
+      checked={false}
+      allowShort
+      onPin={renewManager}
+      onCancel={() => answerPinAsk(null)}
+    />
+  ) : null;
 
   useEffect(() => {
     let alive = true;
@@ -93,9 +134,11 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   // Back closes the delete prompt, the editor, then the PIN pad, then leaves manage mode, before the app's Back.
   useEffect(() => {
     // Sign Out's question takes Back itself.
-    if (signingOut || pinOffer || (!editor && !selected && !manager)) return;
+    if (signingOut || pinOffer || pinAsk || (!editor && !selected && !manager)) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isBackKey(event)) return;
+      // A dialog or page inside the editor takes Back itself.
+      if (editor && document.querySelector('[data-modal="true"], [data-owns-back]')) return;
       // Backspace inside a text field edits the text; only the remote's Back leaves.
       if (event.key === "Backspace" && event.target instanceof HTMLInputElement) {
         event.stopImmediatePropagation();
@@ -110,7 +153,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [editor, selected, manager, deleteCandidate, deleting, signingOut, pinOffer]);
+  }, [editor, selected, manager, deleteCandidate, deleting, signingOut, pinOffer, pinAsk]);
 
   // The PIN pad opens with focus on its first key, both for a profile's PIN and for managing
   // profiles; otherwise focus stayed on the page and the first press went to "‹ Profiles" (#135).
@@ -170,12 +213,14 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     setDeleting(true);
     setError("");
     try {
-      await deleteProfile(session, manager, profile.id);
+      await run(current => deleteProfile(session, current, profile.id));
       forgetRecentSearches(session.serverUrl, session.userId, profile.id);
       if (profile.id === session.profileId) onActiveProfileDeleted?.();
       setReloadToken(token => token + 1);
     } catch (cause) {
       setError(profileErrorMessage(cause, "Couldn't delete the profile."));
+      // The question closes with the profile still there: back to its Delete button.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-profile-delete="${CSS.escape(profile.id)}"]`)?.focus());
     } finally {
       setDeleting(false);
       setDeleteCandidate(null);
@@ -231,10 +276,12 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
 
   if (editor && manager) {
     return (
+      <>
+      {pinPrompt}
       <ProfileEditorScreen
         key={editor.profileId ?? "new"}
         session={session}
-        manager={manager}
+        run={run}
         profileId={editor.profileId}
         onCancel={() => setEditor(null)}
         onDone={savedChild => {
@@ -244,6 +291,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
           setReloadToken(token => token + 1);
         }}
       />
+      </>
     );
   }
 
@@ -368,6 +416,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
         />
       ) : null}
       {pinOffer === "set" ? <HouseholdPinEditor mode="set" onDone={() => setPinOffer(null)} /> : null}
+      {pinPrompt}
       {signingOut ? <SignOutDialog onConfirm={() => { setSigningOut(false); onSignOut(); }} onCancel={keepSignedIn} /> : null}
     </main>
   );

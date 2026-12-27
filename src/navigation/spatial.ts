@@ -1192,6 +1192,20 @@ export function installSpatialNavigation() {
       }
     }
 
+    // A profile's limits are one row under another, as on Android TV (#597): Up and Down take the
+    // next row, onto a ladder's selected choice, where geometry would skip a full-width row for a
+    // nearer segment. Off the panel's ends, geometry below takes over.
+    const limits = current.closest<HTMLElement>(".profile-form-panel");
+    if (limits && (direction === "up" || direction === "down")) {
+      const stops = Array.from(limits.querySelectorAll<HTMLElement>(".profile-form-ladder, .profile-form-panel > button, .profile-form-libraries > button, .profile-form-retry > button"));
+      const next = stops[stops.findIndex(stop => stop.contains(current)) + (direction === "down" ? 1 : -1)];
+      if (next) {
+        focusElement(next.matches(".profile-form-ladder") ? next.querySelector<HTMLElement>("[aria-pressed='true']") ?? next.querySelector<HTMLElement>("button")! : next);
+        event.preventDefault();
+        return;
+      }
+    }
+
     // A row of controls marked data-nav-row (Calendar's filters and week, #152). Left and Right stay
     // in the row and stop at its ends, rather than scoring the top menu or the row below as nearer
     // than a control far along the same row. Up and Down go to the next marked row in that direction,
