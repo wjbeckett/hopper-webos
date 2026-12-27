@@ -4201,11 +4201,16 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // A Watch Party's next title is the room's to choose.
   const keepWatchingPress = upNextCard ? !upNextCard.videoEnded || nextFailed?.onKeepWatching ? nextFailed?.onKeepWatching ?? keepWatching : undefined
     : filmEnding.page === "playing" ? keepWatching : undefined;
+  const promptCount = useRef(0);
+  const prompt = useMemo(() => ++promptCount.current, [upNextCard != null, filmEnding.page != null]);
+  // A member of a party who may no longer seek is offered no skip, whatever the pill still shows.
   const offeredActions = () => failure != null || partyLobby ? [] : contextActions({
     sessionId: plan?.session_id,
-    pill: pill && !panel && !upNextCard && !filmEnding.page && (pill.secondsRemaining != null || hud) ? pill : undefined,
+    prompt,
+    pill: pill && !panel && !upNextCard && !filmEnding.page && (pill.secondsRemaining != null || hud) && (party == null || roomTransportAuthorized(currentParty()?.room ?? null, "seek")) ? pill : undefined,
     keepWatching: party == null && keepWatchingPress != null,
-    playNext: party == null && upNextCard && upNext ? { itemId: upNext.Id, remainingSeconds: upNextCountdown?.seconds } : undefined
+    // Not while Pick Another is fetching: the shuffle's next title may no longer be the one shown.
+    playNext: party == null && !shufflePicking && upNextCard && upNext ? { itemId: upNext.Id, remainingSeconds: upNextCountdown?.seconds } : undefined
   });
   // Phone remote control (#155): what the phone sees, and its commands, through the same paths as
   // the remote's own presses. Audio tracks are numbered by the server's index and subtitles by

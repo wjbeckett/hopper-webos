@@ -10,20 +10,22 @@ export type OnScreen = {
   sessionId?: string;
   /** The skip pill as drawn; `undo` is Watch Intro, which isn't offered. */
   pill?: { kind: "intro" | "recap" | "credits"; key: string; undo?: boolean };
+  /** Counts the Up Next prompts, so a press meant for one that was closed finds nothing. */
+  prompt?: number;
   keepWatching: boolean;
   /** Up Next's Play Next Up, on its pick, with the seconds its countdown has left. */
   playNext?: { itemId: string; remainingSeconds?: number };
 };
 
 /** An id lasts as long as its prompt, pick and session, so a late press finds nothing. */
-export function contextActions({ sessionId, pill, keepWatching, playNext }: OnScreen): ContextAction[] {
+export function contextActions({ sessionId, pill, prompt = 0, keepWatching, playNext }: OnScreen): ContextAction[] {
   if (!sessionId) return [];
   const actions: ContextAction[] = [];
   if (pill && !pill.undo) actions.push({ id: `${sessionId}:${pill.key}`, name: `skip_${pill.kind}` });
-  if (keepWatching) actions.push({ id: `${sessionId}:keep_watching`, name: "keep_watching" });
+  if (keepWatching) actions.push({ id: `${sessionId}:${prompt}:keep_watching`, name: "keep_watching" });
   if (playNext) {
     const left = playNext.remainingSeconds;
-    actions.push({ id: `${sessionId}:play_next:${playNext.itemId}`, name: "play_next", ...(left != null ? { remainingSeconds: Math.max(0, Math.ceil(left)) } : {}) });
+    actions.push({ id: `${sessionId}:${prompt}:play_next:${playNext.itemId}`, name: "play_next", ...(left != null ? { remainingSeconds: Math.max(0, Math.ceil(left)) } : {}) });
   }
   return actions;
 }

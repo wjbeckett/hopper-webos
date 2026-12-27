@@ -302,7 +302,8 @@ export class ControlReceiver {
       return;
     }
     const allowed = this.allow(controller, now);
-    if (seen) { if (allowed) this.io.send(id, seen.reply); return; }
+    // A repeat reads its receipt even with the budget spent, as on Roku.
+    if (seen) { this.io.send(id, seen.reply); return; }
     if (!allowed) {
       const limited: CommandResult = { ok: false, code: "rate_limited", message: "Too many commands. Slow down and try again." };
       if (!receipted) {
