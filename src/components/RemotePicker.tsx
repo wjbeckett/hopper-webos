@@ -25,6 +25,21 @@ const isBack = (event: KeyboardEvent) =>
 const askedOverPicker = (element: Element | null) =>
   Boolean(element?.closest("[data-modal='true']:not(.remote-picker)") && !element.closest(".player-shell"));
 
+/** Such a question is up, whether or not it has focus just now. */
+const questionUp = () => askedOverPicker(document.activeElement) ||
+  Boolean(document.querySelector(".phone-approval-scrim, .connection-lost-scrim, .household-pin"));
+
+/** Calls `run` now, or once no question is up: focus is the question's until it is answered. */
+function afterQuestions(run: () => void) {
+  if (!questionUp()) { run(); return; }
+  const observer = new MutationObserver(() => {
+    if (questionUp()) return;
+    observer.disconnect();
+    run();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+}
+
 /** The Devices picker (#526), over whatever is on screen: the player can close or open underneath it. */
 export function RemotePickerHost() {
   const [, setVersion] = useState(0);
@@ -84,17 +99,17 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
       }
       if (askedOverPicker(target)) return;
       under = target;
-      (byKey(last.current) ?? first())?.focus({ preventScroll: true });
+      if (!questionUp()) (byKey(last.current) ?? first())?.focus({ preventScroll: true });
     };
     document.addEventListener("focusin", onFocus);
     return () => {
       document.removeEventListener("focusin", onFocus);
-      requestAnimationFrame(() => {
+      requestAnimationFrame(() => afterQuestions(() => {
         const back = before?.isConnected && before !== document.body ? before : under?.isConnected ? under : null;
         if (back) back.focus({ preventScroll: true });
         // The player that was here has gone: the page's own first control.
         else attemptFirstContentFocus(30);
-      });
+      }));
     };
   }, []);
 
@@ -102,7 +117,7 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       // A dialog about a screen that has gone closes by itself, even under a question.
-      if (askedOverPicker(document.activeElement)) return;
+      if (questionUp()) return;
       (layer ? first() : byKey(opener.current) ?? first())?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
@@ -110,8 +125,18 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
 
   // A row that went away (a group removed, a screen gone) leaves focus nowhere.
   useEffect(() => {
-    if (root.current && !root.current.contains(document.activeElement) && !askedOverPicker(document.activeElement)) (byKey(last.current) ?? first())?.focus({ preventScroll: true });
+    if (root.current && !root.current.contains(document.activeElement) && !questionUp()) (byKey(last.current) ?? first())?.focus({ preventScroll: true });
   });
+
+  // A question that goes can leave focus nowhere (its own place to go back to was a row that has
+  // gone), with nothing to redraw the picker.
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      if (document.activeElement === document.body && !questionUp()) (byKey(last.current) ?? first())?.focus({ preventScroll: true });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

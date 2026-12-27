@@ -1,10 +1,17 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { answerPhoneRequest, phoneRequests, subscribePhoneRequests } from "../control/hub";
 import { pinRequest, subscribePinRequest } from "../core/pinPrompt";
+import { attemptFirstContentFocus } from "../navigation/spatial";
 
 const isBack = (event: KeyboardEvent) =>
   ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 const isEnter = (event: KeyboardEvent) => event.key === "Enter" || event.keyCode === 13;
+
+/**
+ * The answer that had focus, by request. Outside the component because the player closing moves
+ * the dialog in the page, which mounts it again.
+ */
+let chosen: { id: string; answer: string } | null = null;
 
 /**
  * "Allow <phone> to control this TV?" (#162): shown over any screen, the player included, when a
@@ -26,7 +33,10 @@ export function PhoneApproval() {
       returnFocus.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     }
     const buttons = () => Array.from(dialog.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
-    buttons()[0]?.focus({ preventScroll: true });
+    // Focus taken from the dialog goes back to the button it was on: jumping to Allow would let
+    // the next OK allow a phone the viewer was about to turn away.
+    const refocus = () => (buttons().find(button => chosen?.id === id && button.dataset.answer === chosen.answer) ?? buttons()[0])?.focus({ preventScroll: true });
+    refocus();
     let answered = false;
     const answer = (value: "allow" | "refuse" | "dismiss", byKey: boolean) => {
       if (answered) return;
@@ -49,16 +59,21 @@ export function PhoneApproval() {
         // OK answers only from a button; anywhere else it just puts focus back on Allow.
         const target = list[at];
         if (target) answer(target.dataset.answer === "allow" ? "allow" : "refuse", true);
-        else list[0]?.focus({ preventScroll: true });
-      } else if (event.key === "ArrowLeft" || event.keyCode === 37) list[Math.max(0, at - 1)]?.focus({ preventScroll: true });
+        else refocus();
+      } else if (at < 0) refocus();
+      else if (event.key === "ArrowLeft" || event.keyCode === 37) list[Math.max(0, at - 1)]?.focus({ preventScroll: true });
       else if (event.key === "ArrowRight" || event.keyCode === 39) list[Math.min(list.length - 1, at + 1)]?.focus({ preventScroll: true });
     };
     const onKeyUp = (event: KeyboardEvent) => { event.preventDefault(); event.stopImmediatePropagation(); };
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement) || dialog.current?.contains(target)) return;
+      if (!(target instanceof HTMLElement)) return;
+      if (dialog.current?.contains(target)) {
+        if (target.dataset.answer) chosen = { id, answer: target.dataset.answer };
+        return;
+      }
       returnFocus.current = target;
-      buttons()[0]?.focus({ preventScroll: true });
+      refocus();
     };
     const onClick = (event: MouseEvent) => {
       const target = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("button[data-answer]");
@@ -84,6 +99,8 @@ export function PhoneApproval() {
     const previous = returnFocus.current;
     returnFocus.current = null;
     if (previous?.isConnected) requestAnimationFrame(() => previous.focus({ preventScroll: true }));
+    // Where focus was has gone meanwhile: the screen's own first control, rather than nowhere.
+    else if (previous) requestAnimationFrame(() => { if (document.activeElement === document.body) attemptFirstContentFocus(30); });
   }, [request]);
 
   if (!request) return null;
