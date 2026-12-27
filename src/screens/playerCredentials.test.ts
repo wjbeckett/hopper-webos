@@ -139,8 +139,11 @@ describe("the profile picture's request", () => {
   });
 
   // A server path always resolves onto the server, so another host has to be put in by hand.
-  it("leaves it off if the address is ever on another host", async () => {
+  // An image element sends no headers: nothing of the sign-in can reach another host.
+  it("loads it as a plain image if the address is ever on another host", async () => {
     vi.mocked(profileAvatarUrl).mockReturnValue(`${NODE}/a.png`);
-    expect(await read()).toEqual({});
+    await render(createElement(ProfileAvatar, { session: { ...session, profileAvatar: "avatars/a.png" } }));
+    await vi.waitFor(() => expect(host.querySelector("img")?.getAttribute("src")).toBe(`${NODE}/a.png`));
+    expect(requests).toEqual([]);
   });
 });

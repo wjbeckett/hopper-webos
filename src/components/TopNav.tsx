@@ -519,37 +519,45 @@ function CalloutIcon({ name }: { name: CalloutIconName }) {
 
 export function ProfileAvatar({ session }: { session: Session }) {
   const value = session.profileAvatar?.trim() ?? "";
-  const source = profileAvatarUrl(session.serverUrl, value);
-  const [image, setImage] = useState("");
+  // A farm or uploaded picture waits for its signed link (#524), so nothing public is asked for first.
+  const waiting = needsAvatarLink(session.serverUrl, value);
+  const [, setAnswered] = useState(0);
+  const source = waiting ? "" : profileAvatarUrl(session.serverUrl, value);
   const fallback = profileAvatarText(value, session.username);
+  // The picture last drawn stays until its successor is ready, on the next screen too (#524).
+  const [, setDrawn] = useState(0);
+  const image = shownAvatar(session.serverUrl, value);
+  // Without a working link there is no successor: a read that failed leaves the picture up.
+  const holding = waiting || Boolean(image && /^(preset|upload):/i.test(value) && !avatarLink(session.serverUrl, value));
 
   useEffect(() => {
-    setImage("");
-    if (!source) return;
-    if (!isSiloAsset(value)) {
-      setImage(source);
+    if (!waiting) return;
+    let active = true;
+    void askAvatarLink(session.serverUrl, value, () => getHouseholdProfiles(session))
+      .then(() => { if (active) setAnswered(count => count + 1); });
+    return () => { active = false; };
+  }, [waiting, value, session.serverUrl]);
+
+  useEffect(() => {
+    if (holding) return;
+    let active = true;
+    const draw = (src: string) => {
+      keepShownAvatar(session.serverUrl, value, src);
+      setDrawn(count => count + 1);
+    };
+    if (!source || !needsSignIn(session, value, source)) {
+      draw(source);
       return;
     }
-
-    let active = true;
-    let objectUrl = "";
     ensureAccessToken(session).then(() => fetch(source, { headers: mediaHeaders(session, source) }))
       .then((response) => {
         if (!response.ok) throw new Error(`Avatar request failed: ${response.status}`);
         return response.blob();
       })
-      .then((blob) => {
-        if (!active) return;
-        objectUrl = URL.createObjectURL(blob);
-        setImage(objectUrl);
-      })
-      .catch(() => { if (active) setImage(""); });
-
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [source, value, session.accessToken, session.profileId, session.profileToken]);
+      .then((blob) => { if (active) draw(URL.createObjectURL(blob)); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [holding, source, value, session.accessToken, session.profileId, session.profileToken]);
 
   return (
     <span className="profile-avatar-frame">
@@ -559,6 +567,7 @@ export function ProfileAvatar({ session }: { session: Session }) {
           className="profile-avatar-image"
           src={image}
           alt=""
+          onLoad={(event) => { event.currentTarget.hidden = false; }}
           onError={(event) => { event.currentTarget.hidden = true; }}
         />
       ) : null}
@@ -566,14 +575,17 @@ export function ProfileAvatar({ session }: { session: Session }) {
   );
 }
 
-/** A picture read through the API with the sign-in; the server's farm avatars are plain public files. */
-function isSiloAsset(value: string) {
-  return Boolean(value) && !/^(https?:|data:image\/|preset:|\/profile-avatars\/)/i.test(value);
+/**
+ * Whether a picture is read through the API with the sign-in: only one on the signed-in server's
+ * own paths. An upload kept on other storage, and the farm avatars, load as they are.
+ */
+function needsSignIn(session: Session, value: string, source: string) {
+  return !/^preset:/i.test(value) && !source.includes("/profile-avatars/") && isOwnServer(session, source);
 }
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
-import { mediaHeaders } from "../api/credentials";
-import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { ensureAccessToken, getHouseholdProfiles, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
+import { isOwnServer, mediaHeaders } from "../api/credentials";
+import { askAvatarLink, avatarLink, keepShownAvatar, needsAvatarLink, profileAvatarText, profileAvatarUrl, shownAvatar } from "../core/profileAvatars";
 import { childsApp } from "../core/childProfile";
 import { fitPins, groupedLibraries, libraryKind, libraryViews, openingView, pinnedLibraries, type LibraryChoices, type LibraryGroup, type LibraryKind } from "../core/libraryMenu";
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
