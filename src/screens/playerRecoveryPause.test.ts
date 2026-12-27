@@ -284,4 +284,27 @@ describe("what the next failure goes by", () => {
     expect(await starts()).toBe(false);
     vi.useRealTimers();
   });
+
+  it.each([["is in, and can't start at the seek", false], ["fails", true]])("is a pause pressed after a skip held for a quality change that %s", async (_name, refused) => {
+    await open(converted);
+    const change = held();
+    const skip = held();
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state, operation) => {
+      if (operation === "seek_reanchor") await skip.gate;
+      if (operation === "quality_change") {
+        await change.gate;
+        if (refused) throw new Error("no");
+      }
+      return { ...state, plan: planFor(`p${++ids}`, converted) } as never;
+    });
+    await command({ name: "set_quality", value: "720p" });
+    await command({ name: "seek", seconds: 300 });
+    await press("MediaPause", 19);
+    await change.answer();
+    await vi.waitFor(() => expect(vi.mocked(replanPlaybackV3).mock.calls.map(call => call[2])).toEqual(["quality_change", "seek_reanchor"]));
+    // The change's own stream, where there is one, is in and stopped before the skip's.
+    if (!refused) expect(await starts()).toBe(false);
+    await skip.answer();
+    expect(await starts()).toBe(false);
+  });
 });
