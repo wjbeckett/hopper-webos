@@ -18,6 +18,7 @@ import { refusedForSubtitle } from "../core/autoSubtitle";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { SkipArc, TransportGlyph } from "../components/player/TransportGlyph";
+import { channelKeyStep } from "../navigation/channelKeys";
 import { formatClock } from "../core/clock";
 import { remotePicker, remotePickerOpen, subscribeRemotePicker } from "../core/remotePicker";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
@@ -150,6 +151,25 @@ const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
 // Marker band colors mirror TvPlayerScrubber's track bands.
 const BAND_COLORS: Record<string, string> = { intro: "#22D3EE", recap: "#8BC34A", credits: "#FFB74D", preview: "#BA68C8" };
+
+/** What the player needs to know about the Live TV channel it is playing (#583). */
+export type ChannelPlayback = {
+  /** "5 Movies", over the title. */
+  line: string;
+  /** The file the slot plays; no other version will do, because the schedule was built from its length. */
+  fileId: number;
+  /** Seconds into the file where the channel is now. */
+  livePosition: () => number;
+  /** The file ran out. */
+  onEnded: () => void;
+  onStep: (step: 1 | -1) => void;
+  onList: () => void;
+};
+
+/** A channel writes no resume point and keeps to its file. */
+const CHANNEL_START = { fixedFile: true, origin: "tv" as const };
+/** Further behind the channel than this offers Go to live, as on tvOS. */
+const BEHIND_LIVE_SECONDS = 20;
 
 function elapsedSeekSeconds(rate: number, elapsedMs: number) {
   return rate * SECONDS_PER_TICK_AT_1X * Math.max(0, elapsedMs) / TICK_MS;
@@ -293,7 +313,7 @@ const LIVE_NOTICES: Record<LiveNotice, string> = {
 };
 const PASSING_AI_FAILURE_MS = 10_000;
 
-export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest;
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed, channel }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest; channel?: ChannelPlayback;
   /** This player is the move to the next episode or pick: told, once, when that one doesn't start (#587). */
   onNextFailed?: (reason: string) => void;
   /** The next one didn't start: this player plays nothing and shows its finished title's Up Next card again. */
@@ -301,6 +321,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   nextFailed?: { next: SiloItem; reason: string; onRetry: () => void; stoppedAt?: number; onKeepWatching?: () => void };
 }) {
   useEffect(() => { interruptThemeMusic(); }, []);
+  /** A Live TV channel's play (#583): read through a ref, so the list opening doesn't restart it. */
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
   // A start another device asked for (#526): its exact file and tracks, in place of the route's.
   const choices = useMemo(() => remote ? remoteStartChoices(remote) : routeChoices, [remote, routeChoices]);
   // A Watch Party (#329): the room plays, pauses and seeks this player (see playerWatchParty).
@@ -1504,6 +1527,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (checkChapterSleep.current(true)) return;
     // In a party the room decides what follows; the player stays on the last frame.
     if (partyRef.current) return;
+    // A channel goes on to its next program when the slot says so (#583).
+    if (channelRef.current) { channelRef.current.onEnded(); return; }
     // A part of a book ended: play the next part from its start, as Android TV does (#285).
     const current = book.current;
     if (current && current.index < current.parts.length - 1) {
@@ -1810,7 +1835,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!alive || leftSelection.current) return;
       // The same rule Details used to show this file (#197).
       // A remote start plays the file it names or nothing (#526).
-      const fixedFileId = party?.fileId ?? remote?.fileId;
+      const fixedFileId = party?.fileId ?? remote?.fileId ?? channelRef.current?.fileId;
       const selectedVersion = fixedFileId != null ? watch.versions.find(candidate => Number(candidate.file_id) === fixedFileId) : selectPlaybackVersion(watch, choices);
       if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
       if (!selectedVersion) {
@@ -1826,7 +1851,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
       // A party starts at the room's position exactly; the room's commands correct the rest.
       // So does a remote start (#526): exactly where the other device says, with no rewind.
-      const playbackStart = remote ? remote.joining ? joinStart(remote.position, selectedVersion.duration) : remote.position : party ? startPosition ?? 0 : startPosition === 0
+      // A channel starts where it is now (#583).
+      const playbackStart = channelRef.current ? channelRef.current.livePosition() : remote ? remote.joining ? joinStart(remote.position, selectedVersion.duration) : remote.position : party ? startPosition ?? 0 : startPosition === 0
         ? 0
         : resumePositionWithRewind(resumePosition, localResumeRewindSeconds());
       // A book of several files (#285): the position is the book's, so start the part it falls in,
@@ -1855,7 +1881,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
       const attempt = remote && !remoteAttemptSent.current ? remote.attemptId : undefined;
       if (remote) remoteAttemptSent.current = true;
-      const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current ? "client" : "server", undefined, remote ? { attemptId: attempt, fixedFile: true } : undefined);
+      const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current || channelRef.current ? "client" : "server", undefined,
+        channelRef.current ? CHANNEL_START : remote ? { attemptId: attempt, fixedFile: true } : undefined);
       const landed = noteStart();
       const started = await start(subtitleIndex).catch(reason => {
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
@@ -1932,6 +1959,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // Intro / credits / recap markers; absent simply means no skip pills.
   useEffect(() => {
     let alive = true;
+    if (channelRef.current) return;
     getMarkers(session, item.Id).then((result) => alive && setMarkers(result)).catch(() => alive && setMarkers(null));
     return () => { alive = false; };
   }, [session, item.Id]);
@@ -2027,6 +2055,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Trying the same skip again isn't another one.
     // Another device's correction is not the viewer skipping back (#526).
     if (!afterInPlace) { if (portSeek.current) skipBackSubtitles.end(); else skipBackSubtitles.onSeek(sourcePosition(), target); }
+    if (channelRef.current) {
+      const live = channelRef.current.livePosition();
+      // Forward from the live point goes nowhere, so nothing is asked of the stream.
+      if (target > live && live - sourcePosition() < 3) return;
+      target = Math.min(target, live);
+    }
     const offset = active.plan.timeline.timeline_offset_seconds;
     // As Android decides (src/core/seekPolicy): a direct-played file seeks in place within its own
     // seekable range, rather than having Silo open it again at the target (#351), and an HLS stream
@@ -3405,7 +3439,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const quality = qualityFromSettings.current ? startQuality(file) : qualityRef.current;
       // A rung picked on this file keeps the cap it played at; anything else takes Maximum Bitrate (#330).
       const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
-      const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current ? "client" : "server", cap, remote ? { fixedFile: true } : undefined);
+      const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current || channelRef.current ? "client" : "server", cap, channelRef.current ? CHANNEL_START : remote ? { fixedFile: true } : undefined);
       if (unmounted.current || leftForRemoteStop.current || restartId.current !== id) { void stopLate(started.plan.session_id).then(landed); return; }
       if (!stillReplaces(replacement, true)) { void stopLate(started.plan.session_id).then(landed); return; }
       landed(true);
@@ -3840,6 +3874,21 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); }
         return;
       }
+      // A channel (#583), as Android TV: the channel keys change station, and with the controls
+      // hidden Left and Down list the channels while Up and Right bring the controls.
+      const station = channelRef.current;
+      if (station) {
+        const step = channelKeyStep(event);
+        const hidden = !ui.current.hud && !ui.current.panel && event.key.startsWith("Arrow");
+        if (step || hidden) {
+          event.preventDefault(); event.stopPropagation();
+          if (event.repeat) return;
+          if (step) station.onStep(step);
+          else if (event.key === "ArrowLeft" || event.key === "ArrowDown") station.onList();
+          else revealHud("transport");
+          return;
+        }
+      }
       const video = videoRef.current;
       if (!video) return;
       const snapshot = ui.current;
@@ -4262,7 +4311,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const startCode = item.ParentIndexNumber != null && item.IndexNumber != null ? episodeLabel(item.EpisodeLabels, item.AirDate, `S${item.ParentIndexNumber}:E${item.IndexNumber}`) : "";
   /** "S2:E5 · A Light Where None Should Be", under the series' name; "" for a film. */
   const titleLine = seriesLine ? [episodeCode || startCode, detail?.title ?? item.Name].filter(Boolean).join(" · ") : "";
-  const eyebrowText = seriesLine
+  const eyebrowText = channel ? [channel.line, seriesLine].filter(Boolean).join(" · ") : seriesLine
     || (item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, playingFile) ? "Music" : "");
   const audioTracks = playingFile?.audio_tracks ?? [];
   playingAudioTracks.current = audioTracks;
@@ -4715,6 +4764,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             <button className="transport-button" onClick={() => performRelativeSeek(skipRef.current.forward, true)} aria-label={`Skip forward ${skipSeconds.forward} seconds`}><TransportGlyph name="forward30" seconds={skipSeconds.forward} /></button>
           </div>
           <div className="transport-group">
+            {channel && channel.livePosition() - position > BEHIND_LIVE_SECONDS ? <button className="transport-button labeled" onClick={() => userSeek(channel.livePosition())} aria-label="Go to live"><TransportGlyph name="upNext" /><span>Go to live</span></button> : null}
+            {channel ? <button className="transport-button labeled" onClick={() => channel.onList()} aria-label="Channels"><TransportGlyph name="channels" /><span>Channels</span></button> : null}
             {upNext ? <button className="transport-button labeled" onClick={() => commitApproachingEnd(false)} aria-label="Up Next"><TransportGlyph name="upNext" /><span>Up next</span></button> : null}
             {audioTracks.length > 1 ? <button className="transport-button labeled" onClick={() => openPanel("audio")} aria-label={`Audio · ${audioTrackDescription(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack))}`}><TransportGlyph name="audio" /><span>Audio</span></button> : null}
             {/* Subtitles when there is a track to choose, or search or translation may be offered for the file. */}

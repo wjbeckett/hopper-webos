@@ -150,3 +150,61 @@ export async function getTvGuide(session: Session, start: number, end: number, o
   } while (cursor && rows.length < limit);
   return { rows, total, revision, timezone, serverTime };
 }
+
+/** A channel and what is on it now, for the player's list. */
+export type TvOnNow = { channel: TvChannel; title?: string; end?: number };
+
+type NativeOnNow = {
+  items: Array<{ channel: NativeChannel; now?: { program: NativeProgram; summary?: NativeSummary } }>;
+  page?: { has_more: boolean; next_cursor?: string };
+};
+
+/** Every channel in guide order, with its program now. */
+export async function getTvOnNow(session: Session): Promise<TvOnNow[]> {
+  const channels: TvOnNow[] = [];
+  let cursor = "";
+  do {
+    const page = await requestV2<NativeOnNow>(session, `/tv/on-now?mode=scheduled&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    for (const item of page.items) {
+      const now = item.now;
+      channels.push({
+        channel: toChannel(session, item.channel),
+        title: now ? now.summary?.series_title || now.summary?.title || now.program.title : undefined,
+        end: now ? Date.parse(now.program.end_at) : undefined
+      });
+    }
+    cursor = page.page?.has_more ? page.page.next_cursor ?? "" : "";
+  } while (cursor);
+  return channels;
+}
+
+export type TvTune =
+  | {
+    status: "on_air";
+    fileId: number;
+    /** The library item the file belongs to. */
+    itemId: string;
+    programId: string;
+    title: string;
+    /** Seconds into the file where the channel was at `serverTime`. */
+    startPosition: number;
+    /** When the slot ends, by the server's clock. */
+    slotEndAt: number;
+    serverTime: number;
+  }
+  | { status: "unavailable"; retryAfter: number };
+
+type NativeTune = { status: string; server_time: string; file_id?: string; media_item_id?: string; start_position_seconds?: number; slot_end_at?: string; program?: { id: string; title: string }; retry_after_seconds?: number };
+
+/** What the profile gets on a channel now. It starts nothing. */
+export async function tuneTvChannel(session: Session, channelId: string): Promise<TvTune> {
+  const tune = await requestV2<NativeTune>(session, `/tv/channels/${encodeURIComponent(channelId)}/tune`, { method: "POST" });
+  const fileId = Number(tune.file_id);
+  if (tune.status !== "on_air" || !Number.isInteger(fileId) || fileId <= 0 || !tune.media_item_id || !tune.program || !tune.slot_end_at) {
+    return { status: "unavailable", retryAfter: tune.retry_after_seconds ?? 300 };
+  }
+  return {
+    status: "on_air", fileId, itemId: tune.media_item_id, programId: tune.program.id, title: tune.program.title,
+    startPosition: Math.max(0, tune.start_position_seconds ?? 0), slotEndAt: Date.parse(tune.slot_end_at), serverTime: Date.parse(tune.server_time)
+  };
+}

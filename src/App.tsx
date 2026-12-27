@@ -71,6 +71,7 @@ import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
 import { groupedLibraries, isPinned, librariesOfGroup, libraryKind, openingView, readLibraryChoices, sectionForLibrary } from "./core/libraryMenu";
 import { lazyScreen } from "./core/lazyScreen";
 import { useLiveTvAvailable } from "./core/liveTvAvailable";
+import type { TvChannel } from "./api/tv";
 import { currentParty, followSelection, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
 import { childsApp, hiddenFromChild } from "./core/childProfile";
@@ -84,6 +85,7 @@ import { checkPicksOffered } from "./core/picksOffered";
 const DetailsScreen = lazyScreen(() => import("./screens/DetailsScreen"), "DetailsScreen");
 const CalendarScreen = lazyScreen(() => import("./screens/CalendarScreen"), "CalendarScreen");
 const LiveTvScreen = lazyScreen(() => import("./screens/LiveTvScreen"), "LiveTvScreen");
+const LiveChannelScreen = lazyScreen(() => import("./screens/LiveChannelScreen"), "LiveChannelScreen");
 const CollectionsScreen = lazyScreen(() => import("./screens/CollectionsScreen"), "CollectionsScreen");
 const HistoryScreen = lazyScreen(() => import("./screens/HistoryScreen"), "HistoryScreen");
 const LibraryCollectionsScreen = lazyScreen(() => import("./screens/LibraryCollectionsScreen"), "LibraryCollectionsScreen");
@@ -151,6 +153,8 @@ type DetailRoute =
   | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
   | { name: "watch-party"; back: DetailRoute }
+  /** A Live TV channel being watched (#583); Back returns to the guide. */
+  | { name: "channel"; channel: TvChannel; back?: DetailRoute }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
   | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute }; stoppedAt?: number; shuffleMoved?: PlayerRoute };
@@ -170,6 +174,8 @@ type SavedNavigation = { serverUrl: string; profileId: string; section: AppSecti
 function safeBrowsingRoute(route: DetailRoute): DetailRoute {
   // A party is held in memory only, so a launch never reopens one.
   if (route.name === "watch-party") return safeBrowsingRoute(route.back);
+  // A launch opens the guide, not a channel.
+  if (route.name === "channel") return { name: "main" };
   // So is a visit to Pick Something for Us.
   if (route.name === "pick") return safeBrowsingRoute(route.back);
   if (route.name === "player" && route.back) return safeBrowsingRoute(route.back);
@@ -1843,6 +1849,18 @@ export default function App() {
     );
   }
 
+  if (route.name === "channel") {
+    return (
+      <>
+      {/* One sleep timer for the whole channel, over its program changes (#534). */}
+      <SleepCarryScope key={[session.serverUrl, session.userId, session.profileId].join(" ")}>
+        <LiveChannelScreen session={session} channel={route.channel} onChannel={channel => setRoute({ name: "channel", channel })} onLeave={() => setRoute({ name: "main" })} />
+      </SleepCarryScope>
+      <PhoneApproval />
+      </>
+    );
+  }
+
   if (route.name === "watch-party") {
     return (
       <>
@@ -1982,7 +2000,7 @@ export default function App() {
   } else if (section === "library") {
     body = <LibraryScreen key="all" session={session} libraries={libraries} selectableLibraries onOpen={openItem} onShuffle={startShuffle} />;
   } else if (section === "liveTv") {
-    body = <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} />;
+    body = <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} onWatch={channel => setRoute({ name: "channel", channel })} />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
     const sectionLibraries = section === "pinned" ? libraries.filter(library => library.id === selectedLibraryId) : librariesOfGroup(libraries, section);

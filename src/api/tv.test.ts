@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
-import { getTvAvailable, getTvGuide } from "./tv";
+import { startPlaybackV3, type FileVersion, type WatchDetail } from "./playback";
+import { getTvAvailable, getTvGuide, getTvOnNow, tuneTvChannel } from "./tv";
 
 const session = { serverUrl: "https://silo.example.com", userId: "1", username: "a", accessToken: "t", refreshToken: "r", profileId: "p" } as Session;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": status < 300 ? "application/json" : "application/problem+json" } });
@@ -69,5 +70,39 @@ describe("guide", () => {
     const guide = await getTvGuide(session, start, start + 3 * hour, 0, 20);
     expect(guide.rows).toHaveLength(1);
     expect(guide.rows[0].cells).toHaveLength(6);
+  });
+});
+
+describe("tune and on now", () => {
+  it("reads an on-air answer, and anything else as nothing to play", async () => {
+    const fetch = stub(() => json({ status: "on_air", server_time: "2026-12-27T18:00:00Z", file_id: "42", media_item_id: "m", start_position_seconds: 12, slot_end_at: "2026-12-27T19:00:00Z", program: { id: "p", title: "Film" } }));
+    expect(await tuneTvChannel(session, "ch 1")).toMatchObject({ status: "on_air", fileId: 42, itemId: "m", startPosition: 12, slotEndAt: Date.parse("2026-12-27T19:00:00Z") });
+    expect(String(fetch.mock.calls[0][0])).toContain("/api/v2/tv/channels/ch%201/tune");
+    stub(() => json({ status: "unavailable", reason: "no_program", retry_after_seconds: 90, server_time: "2026-12-27T18:00:00Z" }));
+    expect(await tuneTvChannel(session, "c")).toEqual({ status: "unavailable", retryAfter: 90 });
+    stub(() => json({ status: "session_required", server_time: "2026-12-27T18:00:00Z" }));
+    expect((await tuneTvChannel(session, "c")).status).toBe("unavailable");
+  });
+
+  it("reads every page of channels", async () => {
+    stub(url => url.searchParams.get("cursor")
+      ? json({ items: [{ channel: { id: "b", name: "B" } }] })
+      : json({ items: [{ channel: { id: "a", name: "A" }, now: { program: { title: "Episode", end_at: "2026-12-27T19:00:00Z" }, summary: { series_title: "Show" } } }], page: { has_more: true, next_cursor: "n" } }));
+    const channels = await getTvOnNow(session);
+    expect(channels.map(item => [item.channel.id, item.title])).toEqual([["a", "Show"], ["b", undefined]]);
+  });
+});
+
+describe("playing a tuned channel", () => {
+  it("keeps to the tuned file and writes no resume point", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => String(input).includes("/playback/start")
+      ? json({ outcome: "playable", playback_plan: { session_id: "s" } })
+      : json({ installation_id: "i", features: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const version = { file_id: 7, codec_video: "h264" } as FileVersion;
+    const detail = { content_id: "m", title: "Film", versions: [version] } as WatchDetail;
+    await startPlaybackV3(session, detail, version, "auto", undefined, undefined, 90, 1000, "client", null, { fixedFile: true, origin: "tv" });
+    const start = fetch.mock.calls.find(call => String(call[0]).includes("/playback/start"))!;
+    expect(JSON.parse(String(start[1]?.body))).toMatchObject({ file_id: 7, start_position: 90, progress_persistence: "client", allow_alternate_versions: false, origin: "tv" });
   });
 });
