@@ -4,20 +4,28 @@
  * types, fields, error codes and close reasons are the Apple and Android TVs'
  * (silo-android shared/.../cast/SiloCastMessage.kt). Pure: no I/O.
  */
+import type { ContextAction } from "./contextActions";
 
 export const PROTOCOL_VERSION = 2;
+
+/** Features a phone must list too before the TV uses them with it. */
+export const CONTEXT_ACTIONS = "context_actions_v1";
+export const COMMAND_RECEIPTS = "command_receipt_v1";
+export const HANDOFF_APPROVED = "handoff_approved";
+/** A `commandId` or a command's `sessionId` longer than this is malformed, as on Roku. */
+const MAX_ID_LENGTH = 128;
 
 /**
  * The TV hello's features. As on Roku, Hopper can mute but can't set the TV's volume
  * (`volume_mute_only`), and has no playback speed (`no_playback_speed`): webOS ignores
  * `playbackRate` on the MediaSource streams Hopper plays (measured on a webOS 22 TV).
  */
-export const TV_FEATURES = ["multi_controller", "close_reason", "resume_token", "replace_confirmation", "presence", "volume_mute_only", "no_playback_speed"];
+export const TV_FEATURES = ["multi_controller", "close_reason", "resume_token", "replace_confirmation", "presence", HANDOFF_APPROVED, CONTEXT_ACTIONS, COMMAND_RECEIPTS, "volume_mute_only", "no_playback_speed"];
 
 const COMMAND_NAMES = [
   "play", "pause", "play_pause", "seek", "stop", "select_audio_track", "select_subtitle_track",
   "set_playback_speed", "set_quality", "set_video_gravity", "set_subtitle_sync_ms",
-  "set_subtitle_position", "set_volume", "set_muted", "play_next"
+  "set_subtitle_position", "set_volume", "set_muted", "play_next", "context_action"
 ];
 
 export type PhoneHello = {
@@ -58,6 +66,8 @@ export type LaunchRequest = { serverId: string; playback: PlaybackRequest };
 export type ControlCommand = {
   name: string; seconds?: number; trackId?: number; speed?: number; volume?: number; value?: string;
   enabled?: boolean; milliseconds?: number;
+  /** Asks for a `command_receipt`. `sessionId`: the session the phone saw when it pressed. */
+  commandId?: string; sessionId?: string;
 };
 
 export type Decoded =
@@ -68,6 +78,7 @@ export type Decoded =
   | { kind: "message"; type: "launch"; payload: LaunchRequest }
   | { kind: "message"; type: "control"; payload: ControlCommand }
   | { kind: "message"; type: "presence"; payload: { passive: boolean } }
+  | { kind: "message"; type: "handoff_approved"; payload: { requestId: string } }
   /** An unknown type, an unknown control name, or a type only a TV sends: the connection stays. */
   | { kind: "ignored"; type: string }
   /** No type, or a known type with a malformed payload: the connection closes. */
@@ -82,6 +93,7 @@ const optString = (value: unknown) => absent(value) || isString(value);
 const optBool = (value: unknown) => absent(value) || typeof value === "boolean";
 const optNumber = (value: unknown) => absent(value) || (typeof value === "number" && Number.isFinite(value));
 const optInt = (value: unknown) => absent(value) || Number.isInteger(value);
+const optId = (value: unknown) => absent(value) || (isString(value) && value.length <= MAX_ID_LENGTH);
 const isList = (value: unknown, item: (entry: unknown) => boolean) => Array.isArray(value) && value.every(item);
 
 function validHello(value: unknown): value is PhoneHello {
@@ -110,7 +122,7 @@ function validLaunch(value: unknown): value is LaunchRequest {
 
 function validCommand(value: Json): boolean {
   return optNumber(value.seconds) && optInt(value.trackId) && optNumber(value.speed) && optNumber(value.volume)
-    && optString(value.value) && optBool(value.enabled) && optInt(value.milliseconds);
+    && optString(value.value) && optBool(value.enabled) && optInt(value.milliseconds) && optId(value.commandId) && optId(value.sessionId);
 }
 
 /** One message as the phone sent it (already parsed from JSON by the pairing service). */
@@ -130,6 +142,10 @@ export function decode(message: unknown): Decoded {
     case "presence": {
       const presence = message.presence;
       return checked(isObject(presence) && typeof presence.passive === "boolean", { kind: "message", type, payload: presence as { passive: boolean } });
+    }
+    case "handoff_approved": {
+      const hint = message.handoffApproved;
+      return checked(isObject(hint) && isString(hint.requestId), { kind: "message", type, payload: hint as { requestId: string } });
     }
     case "control": {
       const command = message.control;
@@ -166,6 +182,10 @@ export function tvHello(identity: TvIdentity) {
 }
 
 export const errorMessage = (code: string, message: string) => envelope("error", "error", { code, message });
+
+/** Whether the player took a command; the state that follows says what came of it. */
+export const commandReceipt = (commandId: string, accepted: boolean, code?: string) =>
+  envelope("command_receipt", "commandReceipt", { commandId, accepted, ...(code ? { code } : {}) });
 
 export function handoffReady(requestId: string, serverId: string, profileId: string, sessionExpiresAt: string, reused: boolean, resumeToken?: string) {
   return envelope("handoff_ready", "handoffReady", { requestId, serverId, profileId, sessionExpiresAt, reused, ...(resumeToken ? { resumeToken } : {}) });
@@ -238,6 +258,7 @@ export type RemoteSnapshot = {
   qualityOptions: Array<{ id: string; label: string; detail?: string }>; activeQualityId: string;
   isQualitySwitching: boolean; playbackSpeed: number; isMuted: boolean;
   hasNextEpisode: boolean; nextEpisodeTitle?: string;
+  contextActions?: ContextAction[];
 };
 
 const text = (value: string | undefined) => value ? value : null;
@@ -277,7 +298,8 @@ export function stateBody(snapshot: RemoteSnapshot) {
     isMuted: snapshot.isMuted,
     hasNextEpisode: snapshot.hasNextEpisode,
     nextEpisodeTitle: text(snapshot.nextEpisodeTitle),
-    error: text(snapshot.error)
+    error: text(snapshot.error),
+    contextActions: snapshot.contextActions ?? []
   };
 }
 

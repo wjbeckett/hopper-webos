@@ -6,8 +6,8 @@
  * hello watchdog (services/pairing/control.js); the hub (hub.ts) carries out what this decides.
  */
 import {
-  decode, errorMessage, handoffCancel, handoffReady, offersOwnProfile, PROTOCOL_VERSION, replaceConfirmationRequired, serverMatches,
-  type ControlCommand, type Envelope, type HandoffOffer, type LaunchRequest, type NowPlayingSummary
+  COMMAND_RECEIPTS, commandReceipt, CONTEXT_ACTIONS, decode, errorMessage, HANDOFF_APPROVED, handoffCancel, handoffReady, offersOwnProfile, PROTOCOL_VERSION,
+  replaceConfirmationRequired, serverMatches, type ControlCommand, type Envelope, type HandoffOffer, type LaunchRequest, type NowPlayingSummary
 } from "./protocol";
 
 /** tvOS's command budget, as on Roku: 20 a second, bursts of 40, and a notice at most once a second. */
@@ -19,6 +19,10 @@ const OWN_SESSION_MS = 24 * 60 * 60 * 1000;
 /** A phone the viewer turned away isn't asked about again for this long. */
 export const REFUSED_MS = 10 * 60 * 1000;
 const ALLOW_FIRST = "Press OK on the TV to allow this phone.";
+/** A connection's command IDs kept, so a repeat doesn't press a button twice (as on Roku). */
+const MAX_RECEIPTS = 64;
+
+export type CommandResult = { ok: true } | { ok: false; code: string; message: string };
 
 export type ReceiverConfig = {
   /** The signed-in server's URL, which the phones' serverId names. */
@@ -52,6 +56,8 @@ export type Controller = {
   tokens: number;
   tokensAt: number | null;
   noticeAt: number | null;
+  /** Command IDs seen, oldest first, each with the receipt it got. */
+  receipts: Array<{ key: string; reply: Envelope }>;
 };
 
 export type ReceiverIo = {
@@ -70,8 +76,12 @@ export type ReceiverIo = {
   handoffCancel(id: string, requestId?: string): void;
   /** The title on screen when it plays under a profile other than this one, else null. */
   playingOther(profileId: string, userId?: string): NowPlayingSummary | null;
-  /** A control command from an authorized phone. */
-  control(id: string, command: ControlCommand): void;
+  /** A control command from an authorized phone: whether the player took it. */
+  control(id: string, command: ControlCommand): CommandResult;
+  /** The command's answer has gone: the state that shows what it did can follow. */
+  applied(): void;
+  /** The phone says it approved the challenge for this offer (`handoff_approved`). */
+  handoffApproved(id: string, requestId: string): void;
   /** Who is connected changed (the `playing` TXT, state ticks). */
   changed(): void;
   /** Whether the viewer has allowed this phone before (by its hello's deviceId). */
@@ -89,6 +99,8 @@ export class ControlReceiver {
   /** The last resume token issued, reused for the same profile. */
   private issued: { profileId: string; token: string } | null = null;
   private lastState: Envelope | null = null;
+  /** Counts snapshots, for phones that order them against receipts. */
+  private revision = 0;
   /** Phones the viewer turned away, by deviceId, until when. */
   private refused = new Map<string, number>();
 
@@ -112,7 +124,7 @@ export class ControlReceiver {
   connected(id: string) {
     this.controllers.set(id, {
       id, saidHello: false, authorized: false, matched: false, asking: false, heldOffer: null, passive: false, deviceName: "", deviceId: "", serverId: "",
-      serverIdentity: "", features: [], tokens: COMMAND_BURST, tokensAt: null, noticeAt: null
+      serverIdentity: "", features: [], tokens: COMMAND_BURST, tokensAt: null, noticeAt: null, receipts: []
     });
   }
 
@@ -188,9 +200,24 @@ export class ControlReceiver {
   /** The latest state: sent to every authorized phone now, and to each one authorized later. */
   setState(state: Envelope) {
     this.lastState = state;
+    this.revision += 1;
     for (const controller of this.controllers.values()) {
-      if (controller.authorized) this.io.send(controller.id, state);
+      if (controller.authorized) this.sendState(controller);
     }
+  }
+
+  /** The state with only what this phone's features ask for. */
+  private sendState(controller: Controller) {
+    if (!this.lastState) return;
+    const { contextActions, ...body } = (this.lastState.state ?? {}) as Record<string, unknown>;
+    this.io.send(controller.id, {
+      ...this.lastState,
+      state: {
+        ...body,
+        ...(controller.features.includes(CONTEXT_ACTIONS) ? { contextActions } : {}),
+        ...(controller.features.includes(COMMAND_RECEIPTS) ? { revision: this.revision } : {})
+      }
+    });
   }
 
   message(id: string, raw: unknown, now: number) {
@@ -230,8 +257,12 @@ export class ControlReceiver {
         this.offer(controller, decoded.payload);
         return;
       case "handoff_cancel": this.io.handoffCancel(id, decoded.payload.requestId); return;
+      case "handoff_approved":
+        if (controller.authorized && controller.features.includes(HANDOFF_APPROVED)) this.io.handoffApproved(id, decoded.payload.requestId);
+        return;
       default: break;
     }
+    if (decoded.type === "control") { this.control(controller, decoded.payload, now); return; }
     if (!controller.authorized) {
       if (controller.matched) {
         this.io.send(id, errorMessage("unauthorized", ALLOW_FIRST));
@@ -241,14 +272,53 @@ export class ControlReceiver {
       this.io.send(id, errorMessage("unauthorized", "Connect with a matching Silo account first."));
       return;
     }
-    if (decoded.type === "launch") { this.launch(controller, decoded.payload); return; }
-    if (!this.allow(controller, now)) {
-      if (controller.noticeAt != null && now - controller.noticeAt < RATE_NOTICE_MS) return;
-      controller.noticeAt = now;
-      this.io.send(id, errorMessage("rate_limited", "Too many commands. Slow down and try again."));
+    this.launch(controller, decoded.payload);
+  }
+
+  /**
+   * A command with an ID, from a phone that lists receipts, gets a `command_receipt` in place of an
+   * error, and a repeat of it gets the same receipt without pressing anything again.
+   */
+  private control(controller: Controller, command: ControlCommand, now: number) {
+    const { id } = controller;
+    const receipted = Boolean(command.commandId) && controller.features.includes(COMMAND_RECEIPTS);
+    const key = JSON.stringify([command.commandId, command.sessionId ?? ""]);
+    const answer = (result: CommandResult) => {
+      if (!receipted) {
+        if (!result.ok) this.io.send(id, errorMessage(result.code, result.message));
+        return;
+      }
+      const reply = commandReceipt(command.commandId!, result.ok, result.ok ? undefined : result.code);
+      // A refusal for want of authorization or budget is kept too, so a retry reads the same.
+      controller.receipts.push({ key, reply });
+      if (controller.receipts.length > MAX_RECEIPTS) controller.receipts.shift();
+      this.io.send(id, reply);
+    };
+    const seen = receipted ? controller.receipts.find(entry => entry.key === key) : undefined;
+    if (!controller.authorized) {
+      if (seen) this.io.send(id, seen.reply);
+      else answer({ ok: false, code: "unauthorized", message: controller.matched ? ALLOW_FIRST : "Connect with a matching Silo account first." });
+      if (controller.matched) this.askFor(controller);
       return;
     }
-    this.io.control(id, decoded.payload);
+    const allowed = this.allow(controller, now);
+    if (seen) { if (allowed) this.io.send(id, seen.reply); return; }
+    if (!allowed) {
+      const limited: CommandResult = { ok: false, code: "rate_limited", message: "Too many commands. Slow down and try again." };
+      if (!receipted) {
+        if (controller.noticeAt != null && now - controller.noticeAt < RATE_NOTICE_MS) return;
+        controller.noticeAt = now;
+      }
+      answer(limited);
+      return;
+    }
+    if (command.name === "context_action" && !controller.features.includes(CONTEXT_ACTIONS)) {
+      answer({ ok: false, code: "command_failed", message: "Not available on this TV." });
+      return;
+    }
+    const result = this.io.control(id, command);
+    answer(result);
+    if (result.ok || result.code !== "player_not_ready") this.io.applied();
   }
 
   private hello(controller: Controller, hello: { role: string; deviceName: string; deviceId: string; serverId?: string; serverIdentity?: string; supportedVersions: number[]; features?: string[]; passive?: boolean }, now: number) {
@@ -314,7 +384,7 @@ export class ControlReceiver {
   }
 
   private welcome(controller: Controller) {
-    if (this.lastState) this.io.send(controller.id, this.lastState);
+    this.sendState(controller);
     // A passive controller (a silent reconnect) isn't announced on the TV.
     if (!controller.passive) this.io.announce(controller.deviceName);
   }

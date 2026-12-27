@@ -71,6 +71,7 @@ import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialo
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
 import { getAiStatus, getSubtitleProviderStatus, SUBTITLE_PROVIDER_STATUS_TIMEOUT_MS, subtitleSearchAvailableAfter, type AiStatus } from "../api/subtitles";
 import { registerRemotePlayer, remoteStateChanged, type RemotePlayer } from "../control/hub";
+import { contextActions } from "../control/contextActions";
 import { joinStart, noteAdvancing, remoteStartChoices, type RemotePlayerState, type RemoteStartRequest } from "../core/remotePlayerPort";
 import { useRemotePlayerPort } from "./playerRemotePort";
 import { groupControls, type GroupAction } from "../core/remoteGroupControl";
@@ -4196,6 +4197,16 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // Every range is marked on the timeline (Android TV #933, #934).
   const bandRanges = markerRanges(markers).map(range => ({ kind: range.kind, key: rangeKey(range), segment: { start_seconds: range.start, end_seconds: range.end } }));
 
+  // The buttons on screen that a phone may press (#516): the skip pill as drawn, and Up Next's two.
+  // A Watch Party's next title is the room's to choose.
+  const keepWatchingPress = upNextCard ? !upNextCard.videoEnded || nextFailed?.onKeepWatching ? nextFailed?.onKeepWatching ?? keepWatching : undefined
+    : filmEnding.page === "playing" ? keepWatching : undefined;
+  const offeredActions = () => failure != null || partyLobby ? [] : contextActions({
+    sessionId: plan?.session_id,
+    pill: pill && !panel && !upNextCard && !filmEnding.page && (pill.secondsRemaining != null || hud) ? pill : undefined,
+    keepWatching: party == null && keepWatchingPress != null,
+    playNext: party == null && upNextCard && upNext ? { itemId: upNext.Id, remainingSeconds: upNextCountdown?.seconds } : undefined
+  });
   // Phone remote control (#155): what the phone sees, and its commands, through the same paths as
   // the remote's own presses. Audio tracks are numbered by the server's index and subtitles by
   // their combined index, the numbers a phone sends a Roku-type TV.
@@ -4222,7 +4233,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         playbackSpeed: 1, // no speed control (no_playback_speed, #159)
         isMuted: remotePort.muted(),
         hasNextEpisode: Boolean(upNext),
-        nextEpisodeTitle: upNext ? upNext.Name : undefined
+        nextEpisodeTitle: upNext ? upNext.Name : undefined,
+        contextActions: offeredActions()
       };
     },
     command: (command) => {
@@ -4245,6 +4257,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           userSeek(Math.max(0, duration > 0 ? Math.min(command.seconds, duration) : command.seconds));
           break;
         case "stop": exitPlayer(); break;
+        case "context_action": {
+          const action = offeredActions().find(offer => offer.id === command.value);
+          if (!action) return refused("This action is no longer available.");
+          noteViewerActivity();
+          if (action.name === "keep_watching") keepWatchingPress!();
+          else if (action.name === "play_next") advanceToNext(0);
+          else selectPill();
+          break;
+        }
         case "play_next":
           if (partyRef.current) return refused("The Watch Party chooses what plays next.");
           if (!upNext) return refused("There's no next episode.");
