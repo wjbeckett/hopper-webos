@@ -158,3 +158,23 @@ describe("Home's switches (#518)", () => {
     expect(host.querySelector("[aria-label^='Hide Watched Items']")).toBeNull();
   });
 });
+
+describe("Home Sections list scrolling", () => {
+  it("brings the whole card into view, not only the focused switch", async () => {
+    vi.mocked(loadHomeSwitches).mockResolvedValue([{ key: "home.hide_watched_items", label: "Hide Watched Items", description: "d", on: false }]);
+    const uninstall = installSpatialNavigation();
+    await show([row("a")]);
+    host.querySelectorAll<HTMLElement>("[data-tv-focusable='true']").forEach((item, index) => {
+      item.getBoundingClientRect = () => ({ left: 0, top: index * 100, width: 100, height: 50 }) as DOMRect;
+      Object.defineProperty(item, "offsetParent", { configurable: true, get: () => document.body });
+    });
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () { scrolled.push(this); };
+    const target = button("Hide Watched Items, Off");
+    button("a, More options").focus();
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(target);
+    expect(scrolled[scrolled.length - 1]).toBe(target.closest(".home-sections-card"));
+    uninstall();
+  });
+});

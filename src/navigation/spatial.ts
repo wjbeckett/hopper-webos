@@ -381,7 +381,10 @@ function focusElement(element: HTMLElement) {
     keepInViewVertically(element, Boolean(element.closest(".person-screen")));
     return;
   }
-  element.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "nearest" });
+  // In Home Sections' list the whole card comes into view: bringing only the button left the card's
+  // own padding cut off at the edge.
+  const shown = element.closest<HTMLElement>(".home-sections-list > .home-sections-card") ?? element;
+  shown.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "nearest" });
 }
 
 function focusables(selector: string) {
