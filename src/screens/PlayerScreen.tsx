@@ -11,7 +11,7 @@ import { accountHeaders, mediaElementUrl, mediaHeaders } from "../api/credential
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
-import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch } from "../core/skipWatch";
+import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch } from "../core/skipWatch";
 import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { errorStatus } from "../api/errors";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
@@ -895,8 +895,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const pauses = useRef({ asked: false });
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
-  /** A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch). */
-  const skipWatch = useRef<{ watch: SkipWatch; target: number; metadataAt: number | null; inPlace?: { by: "buffered" | "seekable" | "plan"; from: number } } | null>(null);
+  /**
+   * A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch), or a
+   * stream a recovery started that hasn't played yet, in either HLS player (`recovery`, #633).
+   */
+  const skipWatch = useRef<{ watch: SkipWatch; target: number; metadataAt: number | null; inPlace?: { by: "buffered" | "seekable" | "plan"; from: number }; recovery?: boolean } | null>(null);
+  /** recoverStream has started a new stream: the next replacement installed is watched until it plays (#633). */
+  const recoveryInstall = useRef(false);
   /** A skip in place failed in this player session: later ones ask for a new stream, as before #425. */
   const inPlaceFailed = useRef(false);
   /** The seek whose new stream Silo is still opening, 0 when none: the stream on screen is on its way out. */
@@ -1186,6 +1191,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     tvHlsPlayer.current = false;
     seekStep.current = null;
     skipWatch.current = null;
+    // Read by installReplacement before this ran; any other plan isn't the recovery's.
+    recoveryInstall.current = false;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
@@ -2219,6 +2226,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
     seeks.installed(replacement, state.plan.plan_id);
+    const recovering = recoveryInstall.current;
     // A recovery still unanswered was for the stream this one replaces, whichever was asked for first:
     // its answer no longer does anything, and a failure of the new stream counts as a new one.
     if (restartId.current && restartId.current === recovery.current?.id) {
@@ -2230,8 +2238,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (seekAfter != null) {
       seekToPosition(seekAfter, heldSeekFailed.current);
     }
-    // The TV's own player can stand still without a word on a new stream (#416).
-    else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
+    else {
+      // The TV's own player can stand still without a word on a new stream (#416), and so can hls.js
+      // on one a recovery started part-way through a film (#633).
+      const rule = replacementWatchRule({ direct: isDirectPlay(state.plan), tvPlayer: tvHlsPlayer.current, seek: target != null, recovery: recovering });
+      const from = target ?? state.plan.timeline.timeline_offset_seconds + state.plan.timeline.player_start_seconds;
+      if (rule) skipWatch.current = { watch: new SkipWatch(rule, performance.now()), target: from, metadataAt: null, recovery: recovering };
+    }
     // A seek carried into this change has no release timer of its own (beginReplacement stopped it).
     if (pendingSeekTarget.current != null && seeks.held == null) {
       if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
@@ -3605,6 +3618,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
       allowNativeHls(false);
       clearError();
+      recoveryInstall.current = true;
       if (remotePort.unstarted()) {
         // The same plan in the other player: the server has nothing to do with it (#575).
         const replacement = beginReplacement(true);
@@ -3621,6 +3635,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       allowDirectPlay(false);
       directGivenUp.current = true;
       clearError();
+      recoveryInstall.current = true;
       startOverAfter(active, failure);
       return true;
     }
@@ -3635,6 +3650,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
     if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
     clearError();
+    recoveryInstall.current = true;
     if (withoutDolby) {
       allowDolbyAudio(false);
       startOverAfter(active, failure);
@@ -3647,8 +3663,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // Looks at a skip on its way. One in place (#425) that doesn't play, or lands less than half the
   // way there, asks Silo for a new stream at the target, once per player session. A new stream that
   // never plays (#416) is a failed stream like any other: recoverStream starts it again at the
-  // target, through hls.js. That can't loop, because new streams are watched in the TV's own player
-  // only, and the rest of this player session then plays through hls.js.
+  // target, through hls.js. So is a stream a recovery started that never plays, in either player
+  // (#633): hls.js, started part-way through a film, can sit on the spinner with no fatal error. That
+  // can't loop: the TV's player is left once for hls.js, and failures under hls.js count towards
+  // recoverStream's limit, which then shows the error with Try Again.
   const checkSkip = useRef<() => void>(() => undefined);
   checkSkip.current = () => {
     const skip = skipWatch.current;
@@ -3671,7 +3689,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!outcome) return;
     skipWatch.current = null;
     const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
-    const path = skip.inPlace ? `in place, ${skip.inPlace.by}` : "new stream";
+    const path = skip.inPlace ? `in place, ${skip.inPlace.by}` : skip.recovery ? "recovery" : "new stream";
     if (outcome.kind === "moved") {
       const landed = outcome.landed + offset;
       // A seek the plan allows is kept wherever it lands, as before.
@@ -3684,7 +3702,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     clientDiagnostic("skip: never played again", { target: skip.target, path, fallback: true, reason: outcome.reason, afterMs: outcome.afterMs, sinceMetadataMs: skip.metadataAt == null ? null : Math.round(now - skip.metadataAt), currentTime: video.currentTime, bufferedEnd, readyState: video.readyState, networkState: video.networkState, seeking: video.seeking });
     if (skip.inPlace) newStreamInstead(skip.target);
-    else restartSkip(skip.target, outcome.reason);
+    else restartSkip(skip.target, outcome.reason, skip.recovery);
   };
   useEffect(() => {
     const timer = window.setInterval(() => checkSkip.current(), SKIP_CHECK_MS);
@@ -3699,15 +3717,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }
 
   /** Starts the stream again at a skip's target, wherever the standing player says it is. */
-  function restartSkip(target: number, reason: string) {
+  function restartSkip(target: number, reason: string, recovery = false) {
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     pendingSeekTarget.current = target;
     unlessSessionLost.current(() => {
-      if (recoverStream.current({ classification: "player_failure", message: `a skip never played again (${reason})` })) return;
+      if (recoverStream.current({ classification: "player_failure", message: `${recovery ? "a restarted stream never played" : "a skip never played again"} (${reason})` })) return;
       // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
       // server is away: that wait starts the stream again when it answers.
-      if (!outageWait.current) failPlayback(playerErrorText("play"), `skip: ${reason}`, { target }, target);
+      if (!outageWait.current) failPlayback(playerErrorText("play"), `${recovery ? "restart" : "skip"}: ${reason}`, { target }, target);
     });
   }
   restartSkipRef.current = restartSkip;
