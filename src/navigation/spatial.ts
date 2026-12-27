@@ -1272,6 +1272,35 @@ export function installSpatialNavigation() {
       }
     }
 
+    // Left and Right stay in a ladder of the profile form and stop at its ends, and a full-width row
+    // has nothing beside it: geometry scored a library row, or Save, as nearer (#636).
+    if (form && (direction === "left" || direction === "right")) {
+      const ladder = current.closest<HTMLElement>(".profile-form-ladder");
+      if (ladder) focusAdjacent(current, allFocusables.filter(item => ladder.contains(item)), direction);
+      if (ladder || current.matches(".profile-form-switch, .profile-form-libraries > button, .profile-form-retry > button, .profile-form-submit")) {
+        event.preventDefault();
+        return;
+      }
+    }
+
+    // The profile form's "Remove" PIN button stands at the end of its heading, off the line of the
+    // controls around it, so it is given its place: between the name and the PIN (#636).
+    const removePin = document.querySelector<HTMLElement>(".profile-form-section-head button");
+    if (removePin && (direction === "up" || direction === "down")) {
+      const chain = [
+        document.querySelector<HTMLElement>(".profile-form-input:not([type='password'])"),
+        removePin,
+        removePin.closest(".profile-form-section")?.querySelector<HTMLElement>("input")
+      ];
+      const at = chain.indexOf(current);
+      const next = at < 0 ? undefined : chain[at + (direction === "down" ? 1 : -1)];
+      if (next) {
+        focusElement(next);
+        event.preventDefault();
+        return;
+      }
+    }
+
     // A row of controls marked data-nav-row (Calendar's filters and week, #152). Left and Right stay
     // in the row and stop at its ends, rather than scoring the top menu or the row below as nearer
     // than a control far along the same row. Up and Down go to the next marked row in that direction,

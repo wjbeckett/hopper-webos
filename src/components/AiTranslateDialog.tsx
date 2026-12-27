@@ -24,6 +24,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
   const [audioPos, setAudioPos] = useState(0);
   const [targetPos, setTargetPos] = useState(Math.max(0, languageOptions.findIndex(option => option.code === defaultTargetLanguage)));
   const root = useRef<HTMLElement>(null);
+  const submitted = useRef(false);
   const initialNonce = useRef(completedNonce);
   const cyclers = useRef<Record<string, (step: number) => void>>({});
   const live = useRef({ onClose });
@@ -31,6 +32,9 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
 
   useEffect(() => { void store.refreshQuota(); }, [store]);
   useEffect(() => { if (completedNonce !== initialNonce.current) onClose(); }, [completedNonce, onClose]);
+  // Once the server has the job the dialog closes, so the lines can be seen as they come (#593,
+  // as on Android TV). Opened again, it shows the job's progress and Cancel.
+  useEffect(() => { if (submitted.current && phase.kind === "running") onClose(); }, [phase.kind, onClose]);
   useEffect(() => {
     if (phase.kind === "submitting") return;
     requestAnimationFrame(() => root.current?.querySelector<HTMLElement>("[data-tv-focusable='true']:not([disabled])")?.focus());
@@ -74,6 +78,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
   const quotaExhausted = mode === "audio" && quota?.limited === true && quota.remaining <= 0;
   function submit() {
     store.clearError();
+    submitted.current = true;
     const targetLanguage = languageOptions[targetPos].code;
     if (mode === "subtitles") {
       const source = subtitleSources[subtitleIndex];

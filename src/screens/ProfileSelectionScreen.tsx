@@ -13,6 +13,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PinPad } from "../components/PinPad";
 import { HouseholdPinEditor, PinScreen } from "../components/HouseholdPin";
 import { managerRunner } from "../core/managerSession";
+import { serverRegistry } from "../core/serverRegistry";
 import { choosingLeavesChild, takePinOffer } from "../core/childLock";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 
@@ -62,6 +63,11 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   const [signingOut, setSigningOut] = useState(false);
   /** After a child's profile is saved, once on this TV: offer the children's PIN, then set it (#450). */
   const [pinOffer, setPinOffer] = useState<"ask" | "set" | null>(null);
+  /** The account's own name, as Android TV shows it: a session carries its last profile's (#636). */
+  const [accountName] = useState(() => {
+    const server = serverRegistry.active();
+    return server?.accounts.find(account => account.id === server.activeAccountId)?.username || session.username;
+  });
   const primary = householdPrimary(profiles);
   const canManage = primary !== undefined;
   // The server wants the primary's PIN again (a saved limit makes its token stale): who is waiting for it.
@@ -139,9 +145,21 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     onAddingStarted?.();
   }, [startAdding, loading, canManage]);
 
+  /** A key has been pressed on this screen: focus is then where the viewer put it. */
+  const pressed = useRef(false);
+  useEffect(() => {
+    const note = () => { pressed.current = true; };
+    window.addEventListener("keydown", note, true);
+    return () => window.removeEventListener("keydown", note, true);
+  }, []);
   useEffect(() => {
     if (loading || loadError || selected || editor || pinOffer) return;
-    const frame = requestAnimationFrame(focusFirstContentCard);
+    const frame = requestAnimationFrame(() => {
+      // Until the profiles are in, only the buttons under them can take focus. Unless the viewer
+      // moved there, the screen is entered at its first profile (#636).
+      if (!pressed.current && document.activeElement?.closest(".profile-selection-actions")) document.querySelector<HTMLElement>(".profile-selection-grid [data-tv-focusable]")?.focus();
+      else focusFirstContentCard();
+    });
     return () => cancelAnimationFrame(frame);
   }, [loading, loadError, selected, editor, pinOffer, profiles]);
 
@@ -332,7 +350,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
       <section className="profile-selection-content">
         <header className="profile-selection-heading">
           <h1>{manager ? "Manage Profiles" : "Who's watching?"}</h1>
-          <p>{manager ? "Choose a profile to edit." : `Signed in as ${session.username}`}</p>
+          <p>{manager ? "Choose a profile to edit." : `Signed in as ${accountName}`}</p>
         </header>
         {error ? <div className="error">{error}</div> : null}
         {loadError ? (
