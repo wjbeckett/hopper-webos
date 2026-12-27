@@ -157,6 +157,26 @@ The Hopper Discord server gets every full release in #releases and every release
 - **Secret `RELEASE_TOKEN`:** a fine-grained personal access token of the maintainer's, for `hopper-webos` only, with **Contents: Read and write**. The Release workflow creates the draft with it, so the draft is the maintainer's and publishing it starts Announce release. It expires. A token GitHub refuses (expired or revoked), or no token, doesn't stop a release: the draft is made with the workflow's own token, the Release run shows a warning saying so, and that draft's post has to be made by hand with **Announce release** after publishing. Make a new one at https://github.com/settings/personal-access-tokens/new and set it with `gh secret set RELEASE_TOKEN`.
 - **Variables `DISCORD_RELEASE_ROLE_ID` and `DISCORD_BETA_ROLE_ID`:** the IDs of the Release Pings and Beta Tester roles, which members pick in Channels & Roles. A post pings its role and nothing else, never @everyone. Leave one unset to post without a ping.
 
+### Actions policy for PR intake
+
+GitHub blocks `pull_request_target` in public repositories unless an Actions policy allows it ([default policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)). Without one, every **PR intake** run ends in **Startup failure** with no jobs, so fork PRs get no labels, welcome comment or review (#572). The run's page says "GitHub restricts `pull_request_target` on public repositories by default".
+
+The repository has one policy for this, in **Settings → Actions → Policies**:
+
+- **Name:** PR intake on pull_request_target (ID 41958), enforcement **Active**.
+- **Target:** `.github/workflows/pr-intake.yml` only.
+- **Restrict events:** `pull_request_target` and `workflow_dispatch`.
+- **Restrict actors:** not set, so that a fork PR from anyone starts triage.
+
+Keep the target to that one file. The event list is an allowlist, so aimed at every workflow it would stop the ones that run on `push` or `pull_request`. If `pr-intake.yml` is renamed, change the target with it. Allowing the event is safe only while the workflow never checks out or runs PR code (see "Why fork PRs are reviewed differently").
+
+To check it:
+
+```bash
+gh api repos/wjbeckett/hopper-webos/actions/policies/41958
+gh run list --workflow pr-intake.yml --limit 5
+```
+
 ### GitHub Pages (privacy policy and support)
 
 The privacy policy the store listing and **Settings → Privacy Policy** link to is `docs/privacy.md`, published at `https://wjbeckett.github.io/hopper-webos/privacy/`. The store listing's seller contact is the support page, `docs/support.md`, published at `https://wjbeckett.github.io/hopper-webos/support/`.
