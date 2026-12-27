@@ -88,6 +88,8 @@ class AttemptFailure extends Error {
 type Attempt = { live: boolean; serverUrl: string; openCode?: string };
 
 type PhoneSession = {
+  /** The service's number for this phone's connection. What was allowed holds for it alone. */
+  connection: number;
   /** One binding per phone connection (#173): every sign-in in it carries the same one. */
   binding: Promise<DeviceLoginBinding | null>;
   /** A bound sign-in was saved, so the phone trusts the binding and won't ask about later codes. */
@@ -174,18 +176,19 @@ export function createPhoneSetup({ onView, onFinished }: {
   /** `closed`: the phone has already gone, and closing could hit the next phone's connection. */
   function endSession({ closed = false } = {}) {
     if (!phone) return;
+    const { connection } = phone;
     phone = null;
     window.clearTimeout(idleTimer);
     abandonAttempt();
     const sessions = [...accounts.values()];
     if (!sessions.length) {
-      if (!closed) void closePairingConnection();
+      if (!closed) void closePairingConnection(connection);
       // A failure keeps its explanation until it is dismissed or another phone connects.
       if (view.kind !== "failed") show({ kind: "waiting" });
       return;
     }
     // The accounts are saved, so a service that never answers can't hold the viewer here.
-    const stopped = Promise.race([closePairingConnection().then(stopPairing), wait(CLOSE_WAIT_MS)]);
+    const stopped = Promise.race([closePairingConnection(connection).then(stopPairing), wait(CLOSE_WAIT_MS)]);
     let finished = false;
     finish = () => {
       if (finished) return;
@@ -203,6 +206,14 @@ export function createPhoneSetup({ onView, onFinished }: {
     }
     show({ kind: "completed", count: sessions.length });
     idleTimer = window.setTimeout(finish, SUMMARY_MS);
+  }
+
+  /** A new phone: nothing allowed for an earlier one carries over. */
+  function startSession(connection: number) {
+    abandonAttempt();
+    phone = { connection, binding: newDeviceLoginBinding(), bound: false, allowed: false, unencrypted: new Set() };
+    show({ kind: "connected" });
+    armIdle();
   }
 
   /** One push at a time: signed in at once where the viewer has allowed it, else asked about. */
@@ -242,13 +253,13 @@ export function createPhoneSetup({ onView, onFinished }: {
       accounts.set(saved, signedIn);
       if (bound) session.bound = true;
       show({ kind: "signedIn", count: accounts.size });
-      report({ type: "serverResult", serverURL: push.serverURL, status: "signedIn" });
+      report({ type: "serverResult", serverURL: push.serverURL, status: "signedIn" }, session);
     } catch (cause) {
       if (!own.live) return;
       withdraw(own);
       const failure = cause instanceof AttemptFailure ? cause.failure : "auth_failed";
       show({ kind: "failed", server, failure });
-      report({ type: "serverResult", serverURL: push.serverURL, status: "failed", error: failure });
+      report({ type: "serverResult", serverURL: push.serverURL, status: "failed", error: failure }, session);
     } finally {
       // The wait for the phone's next message starts when the sign-in ends.
       if (own.live && phone === session) {
@@ -259,8 +270,8 @@ export function createPhoneSetup({ onView, onFinished }: {
   }
 
   /** Every message names the address exactly as the phone sent it. A lost one is not a failure. */
-  function report(message: PairingMessage) {
-    sendPairingMessage(message).catch(() => undefined);
+  function report(message: PairingMessage, to: PhoneSession) {
+    sendPairingMessage(message, to.connection).catch(() => undefined);
   }
 
   /** The device login for one push. Nothing when the push was abandoned meanwhile. */
@@ -279,7 +290,7 @@ export function createPhoneSetup({ onView, onFinished }: {
       return;
     }
     show({ kind: "approval", server, account, code: started.user_code, automatic: Boolean(binding) && session.bound });
-    report({ type: "deviceStarted", serverURL: push.serverURL, userCode: started.user_code, matchCode: started.match_code });
+    report({ type: "deviceStarted", serverURL: push.serverURL, userCode: started.user_code, matchCode: started.match_code }, session);
 
     const expiresAt = Date.parse(started.expires_at) || Date.now() + started.expires_in * 1000;
     let interval = Math.max(1, started.interval || 5);
@@ -309,10 +320,7 @@ export function createPhoneSetup({ onView, onFinished }: {
     handle(event) {
       if (over || finish) return;
       if (event.type === "connected") {
-        abandonAttempt();
-        phone = { binding: newDeviceLoginBinding(), bound: false, allowed: false, unencrypted: new Set() };
-        show({ kind: "connected" });
-        armIdle();
+        startSession(event.connection);
         return;
       }
       // What a phone sent before the TV ended its session.
@@ -323,6 +331,9 @@ export function createPhoneSetup({ onView, onFinished }: {
       }
       const message = event.message;
       if (!message) return;
+      // The service keeps only so many events: a phone can have taken another's place without
+      // the change being seen. Its messages say so.
+      if (event.connection !== phone.connection) startSession(event.connection);
       if (message.type === "done" || message.type === "cancel") {
         endSession();
       } else if (message.type === "pushServer" && typeof (message as Push).serverURL === "string") {
@@ -348,7 +359,7 @@ export function createPhoneSetup({ onView, onFinished }: {
       if (finish) finish();
       else if (phone) {
         // Refused: the phone is told why before the connection closes.
-        if (phone.asking) report({ type: "cancel", reason: "consent_denied" });
+        if (phone.asking) report({ type: "cancel", reason: "consent_denied" }, phone);
         // Cancelled, so a failure doesn't stay up either.
         view = { kind: "connected" };
         endSession();

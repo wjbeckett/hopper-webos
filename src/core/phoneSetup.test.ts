@@ -6,6 +6,7 @@ import type { Session } from "../types";
 // The phone's end of the connection and the server are stood in for; the registry is the real one.
 const mocks = vi.hoisted(() => ({
   sent: [] as Array<Record<string, unknown>>,
+  sentTo: [] as number[],
   close: vi.fn(async () => undefined),
   stop: vi.fn(async () => undefined),
   start: vi.fn(),
@@ -15,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   bindingFor: vi.fn(async (_url: string, binding: unknown) => binding as object | null)
 }));
 vi.mock("../platform/pairing", () => ({
-  sendPairingMessage: async (message: Record<string, unknown>) => { mocks.sent.push(message); },
+  sendPairingMessage: async (message: Record<string, unknown>, connection: number) => { mocks.sent.push(message); mocks.sentTo.push(connection); },
   closePairingConnection: mocks.close,
   stopPairing: mocks.stop
 }));
@@ -51,8 +52,12 @@ let setup: ReturnType<typeof createPhoneSetup>;
 let answers: Record<string, DeviceLoginPoll | Error>;
 let codes = 0;
 
-const event = (type: "connected" | "disconnected") => setup.handle({ seq: ++seq, type, message: null } as PairingEvent);
-const phoneSends = (message: PairingMessage) => setup.handle({ seq: ++seq, type: "message", message });
+let connection = 0;
+const event = (type: "connected" | "disconnected") => {
+  if (type === "connected") connection += 1;
+  setup.handle({ seq: ++seq, connection, type, message: null } as PairingEvent);
+};
+const phoneSends = (message: PairingMessage) => setup.handle({ seq: ++seq, connection, type: "message", message });
 const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const view = () => views[views.length - 1];
 const results = () => mocks.sent.filter(message => message.type === "serverResult");
@@ -85,6 +90,8 @@ beforeEach(() => {
   localStorage.clear();
   serverRegistry.all().forEach(server => serverRegistry.remove(server.id));
   mocks.sent.length = 0;
+  mocks.sentTo.length = 0;
+  connection = 0;
   views = [];
   finished = [];
   answers = {};
@@ -215,6 +222,27 @@ describe("before a phone's server is used", () => {
     await settle();
     expect(mocks.start).not.toHaveBeenCalled();
     expect(view().kind).toBe("consent");
+  });
+
+  it("asks again when another phone's message arrives without the change of phones", async () => {
+    event("connected");
+    await pushApproved(HOME, "u1");
+    // The service dropped the old phone's leaving and the new one's arriving.
+    connection += 1;
+    sends(HOME);
+    await settle();
+    expect(view()).toMatchObject({ kind: "consent", again: true });
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers and closes only the connection that asked", async () => {
+    event("connected");
+    sends(HOME);
+    await settle();
+    setup.dismiss();
+    await settle();
+    expect(mocks.sentTo).toEqual([1]);
+    expect(mocks.close).toHaveBeenCalledWith(1);
   });
 
   it("marks a question after a phone left and another came between two polls", async () => {
