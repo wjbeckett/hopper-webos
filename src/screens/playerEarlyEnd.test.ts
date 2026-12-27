@@ -233,4 +233,14 @@ describe("a stream that stops before the title does (#586)", () => {
     video().currentTime = 301;
     await vi.waitFor(() => expect(result).toEqual(expect.objectContaining({ kind: "landed" })));
   });
+
+  it("keeps the place when the viewer leaves while the stream is being opened again", async () => {
+    await open("server_remux_progressive");
+    vi.mocked(startPlaybackV3).mockReturnValue(new Promise(() => undefined) as never);
+    await end(600);
+    // hls.js, gone with the old stream, leaves the video's clock at 0.
+    await act(async () => { video().currentTime = 0; });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaStop", keyCode: 413, bubbles: true })); });
+    expect(onBack).toHaveBeenCalledWith(600, expect.anything());
+  });
 });

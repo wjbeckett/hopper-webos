@@ -516,8 +516,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const lostSessions = useRef(new Set<string>());
   /** A lost session has been replaced and nothing has played since. */
   const sessionRenewed = useRef(false);
-  /** The restart that is replacing a lost session, as restartId has it. */
-  const renewalId = useRef(0);
+  /** A lost session is being replaced: until its stream is in, or nothing is left to try. */
+  const renewingSession = useRef(false);
   /** The session being asked about because its stream failed. */
   const checkingSession = useRef<string | null>(null);
   /** True when `reason` says `sessionId` is gone and a new session is being started for it (#514). */
@@ -952,7 +952,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     state: () => remoteStateRef.current(),
     position: video => video.currentTime + (stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0),
     moving: () => awaitingStart.current || hlsLoading.current || reanchoring.current !== 0 || replacementSeeks.current.held != null || seekStep.current != null && !videoRef.current?.paused,
-    renewing: () => restartId.current !== 0 && restartId.current === renewalId.current,
+    renewing: () => renewingSession.current,
     usable: () => !partyRef.current && failedAt.current == null && stateRef.current != null && !closedSessions.current.has(stateRef.current.plan.session_id)
       && !filmEndingRef.current.hasEnded() && !endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, videoRef.current?.ended === true),
     party: () => partyRef.current != null,
@@ -1035,6 +1035,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (filmEndingRef.current.hasEnded()) return;
     clientDiagnostic("playback failed", { code, shown: message, ...detail });
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
+    renewingSession.current = false;
     // The next episode never showed a picture: back to Up Next, not to this dialog (#587).
     if (moveFailed.current(message)) return;
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
@@ -1057,6 +1058,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Paused on the stream being replaced. A change nobody at this TV asked for must not undo that.
     const stayPaused = unasked && (hlsLoading.current && !remotePort.holding() ? pausedBeforeStart.current : viewerPaused());
     stateRef.current = next;
+    renewingSession.current = false;
     // There is something to play: the move to this title is no longer on the clock (#587).
     window.clearTimeout(moveDeadline.current);
     for (const sent of awaitedChanges.current.values()) if (sent.planId !== next.plan.plan_id) sent.movedAt ??= performance.now();
@@ -1472,6 +1474,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       upNextPendingEnd.current = null;
       setUpNextCountdown(null);
       setUpNextCard(null);
+      if (slept.current) wakeFromSleep();
       reopenEarlyEnd.current();
       return;
     }
@@ -2137,7 +2140,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       aheadSeconds,
       remainingSeconds: Number.isFinite(video.duration) ? video.duration - video.currentTime : 0
     });
-    const state = atTitleEnd() ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
+    const state = video.ended ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
     return {
       sessionId: active.plan.session_id,
       selectionRevision: revision,
@@ -3174,6 +3177,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!session.temporary) notePlaybackEvent(`stream ended early: ${step}`);
     if (step === "reopen") {
       clearError();
+      startingAt.current = position;
       void resumeAfterOutage(position);
       return true;
     }
@@ -3194,7 +3198,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   };
   reopenEarlyEnd.current = () => {
     clearError();
-    void resumeAfterOutage(sourcePosition());
+    startingAt.current = sourcePosition();
+    void resumeAfterOutage(startingAt.current);
   };
 
   /** The lost session gets no stop, and the one that replaces it starts as this one stands. */
@@ -3226,8 +3231,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       pausedBeforeStart.current = false;
     }
     clearError();
+    renewingSession.current = true;
     void resumeAfterOutage(sourcePosition());
-    renewalId.current = restartId.current;
     return true;
   };
 
@@ -3509,6 +3514,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // A party that is still preparing writes no progress.
     if (!active || preparingParty.current || failedAt.current != null) { blame(); return; }
     const id = active.plan.session_id;
+    const planId = active.plan.plan_id;
     // The errors of a stream that is closed or being replaced say nothing.
     if (closedSessions.current.has(id) || restartId.current || checkingSession.current === id) return;
     checkingSession.current = id;
@@ -3519,6 +3525,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // A seek or a pick that found out first has its new session on the way.
       if (unmounted.current || stateRef.current?.plan.session_id !== id || closedSessions.current.has(id) || restartId.current) return;
       if (reason && (serverEnded.current(reason) || renewLostSession.current(reason, id))) return;
+      // A seek or a pick has replaced the stream that failed: its error is no longer anyone's.
+      if (stateRef.current.plan.plan_id !== planId) return;
       blame();
     });
   };

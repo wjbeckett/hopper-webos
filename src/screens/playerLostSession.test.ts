@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiError } from "../api/errors";
+import { apiError, NetworkError } from "../api/errors";
 import { replanPlaybackV3, reportProgress, startPlaybackV3, stopPlayback } from "../api/playback";
 import type { RemotePlayer } from "../control/hub";
 import { registerRemotePlayer } from "../control/hub";
@@ -204,5 +204,28 @@ describe("a session the server no longer has (#514)", () => {
     video().currentTime = 131;
     await wait(100);
     expect(result).toEqual(expect.objectContaining({ kind: "landed" }));
+  });
+
+  it("says nothing of a failed stream that a new plan has replaced while the server was asked", async () => {
+    let answer!: () => void;
+    vi.mocked(reportProgress).mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve(undefined); }));
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor("S1"), plan_id: "picked", stream: { url: "/s/picked.mp4", protocol: "http" } } }) as never);
+    await mediaError(4);
+    const phone = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer;
+    await act(async () => { phone.command({ name: "set_quality", value: "720p" } as never); });
+    await wait(100);
+    await act(async () => answer());
+    await wait(100);
+    expect(vi.mocked(replanPlaybackV3).mock.calls.map(call => call[2])).toEqual(["quality_change"]);
+    expect(starts).toBe(1);
+  });
+
+  it("keeps another device's seek waiting while the server is away", async () => {
+    vi.mocked(replanPlaybackV3).mockRejectedValueOnce(notFound("/playback/S1/replan"));
+    vi.mocked(startPlaybackV3).mockRejectedValueOnce(new NetworkError());
+    let result: unknown;
+    await act(async () => { void remotePlayerPort()!.seek(130).then(value => { result = value; }); });
+    await wait(500);
+    expect(result).toBeUndefined();
   });
 });
