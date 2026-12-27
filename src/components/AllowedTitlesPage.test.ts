@@ -55,6 +55,19 @@ describe("the Allowed titles page (#597)", () => {
     expect(host.textContent).toContain("No titles allowed yet.");
   });
 
+  it("offers no Remove for a removed title it couldn't check, and reads the rest", async () => {
+    vi.mocked(getAllowedTitles).mockResolvedValueOnce({ titles: [heat] }).mockResolvedValue({ titles: [] });
+    vi.mocked(getAllowedCollections).mockResolvedValueOnce([]).mockResolvedValue([{ id: "c", name: "Crime", itemCount: 1, live: true, server: false }]);
+    vi.mocked(getTitleStanding).mockRejectedValueOnce(new Error("503")).mockResolvedValue("notAllowed");
+    await show();
+    await press("Stop allowing Heat");
+    expect(find("Stop allowing Heat")).toBeUndefined();
+    expect(find("Heat, Movie · Removed, not checked")).toBeDefined();
+    expect(find("Stop allowing Crime")).toBeDefined();
+    await press("↻ Try Again");
+    expect(find("Heat")).toBeUndefined();
+  });
+
   it("reads nothing more after the PIN is cancelled on Show more", async () => {
     vi.mocked(getAllowedTitles).mockResolvedValueOnce({ titles: [heat], nextCursor: "n" }).mockRejectedValue(new ManagerPinCancelled());
     await show();

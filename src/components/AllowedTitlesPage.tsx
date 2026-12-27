@@ -39,6 +39,8 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
   const [nextCursor, setNextCursor] = useState<string>();
   /** Removed here, and still allowed by a collection. */
   const [through, setThrough] = useState<ReadonlySet<string>>(new Set<string>());
+  /** Removed here, and the server couldn't be asked whether a collection still allows them. */
+  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set<string>());
   const [collections, setCollections] = useState<AllowedCollection[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -60,21 +62,32 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
   /** Reads everything again, down to at least as many titles as are showing. */
   async function refresh() {
     try {
+      const failed = new Set<string>();
+      let failure: unknown;
       for (const id of [...removed.current]) {
         // Only a title a collection still allows stays listed, and it is asked about again next time.
-        if (await run(manager => getTitleStanding(session, manager, profileId, id)) !== "allowedByCollection") removed.current.delete(id);
+        try {
+          if (await run(manager => getTitleStanding(session, manager, profileId, id)) !== "allowedByCollection") removed.current.delete(id);
+        } catch (cause) {
+          if (cause instanceof ManagerPinCancelled) throw cause;
+          // One that can't be checked doesn't hold up the others, or the lists.
+          failed.add(id);
+          failure = cause;
+        }
       }
       const before = shown.current.titles;
       const page = await readTitles(titlePage, before.length);
       const personal = await run(manager => getAllowedCollections(session, manager, profileId, false));
       const server = serverCollections ? await run(manager => getAllowedCollections(session, manager, profileId, true)) : [];
       if (!alive.current) return;
-      const stillThrough = new Set(removed.current);
-      setThrough(stillThrough);
-      setTitles(keepThroughCollection(page.titles, before, stillThrough));
+      const listed = new Set(page.titles.map(title => title.id));
+      setThrough(new Set([...removed.current].filter(id => !failed.has(id))));
+      // One the server still lists kept its allowance, so it can be removed again.
+      setUnchecked(new Set([...failed].filter(id => !listed.has(id))));
+      setTitles(keepThroughCollection(page.titles, before, removed.current));
       setNextCursor(page.nextCursor);
       setCollections([...personal, ...server]);
-      setLoadError("");
+      setLoadError(failure ? errorText(failure, "Couldn't check a removed title.") : "");
     } catch (cause) {
       if (alive.current) setLoadError(errorText(cause, "Couldn't load the allowed titles."));
     }
@@ -197,7 +210,7 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
     });
   }
 
-  const isAllowed = (id: string) => !through.has(id) && Boolean(titles?.some(title => title.id === id));
+  const isAllowed = (id: string) => !through.has(id) && !unchecked.has(id) && Boolean(titles?.some(title => title.id === id));
 
   const row = (key: string, name: string, detail: string, end: string, onPress: (element: HTMLElement) => void, extra: Record<string, unknown> = {}) => (
     <button key={key} type="button" data-tv-focusable="true" className="profile-form-switch" onClick={event => onPress(event.currentTarget)} {...extra}>
@@ -251,10 +264,11 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
           </>
         ) : null}
         {(titles ?? []).map(title => {
-          const kept = through.has(title.id);
-          return row(`title/${title.id}`, title.title, titleDetail(title, kept), kept ? "" : "Remove", element => {
+          const kept = through.has(title.id) || unchecked.has(title.id);
+          const detail = unchecked.has(title.id) ? `${titleDetail(title)} · Removed, not checked` : titleDetail(title, kept);
+          return row(`title/${title.id}`, title.title, detail, kept ? "" : "Remove", element => {
             if (!kept) void change(element, "Couldn't change the allowed title.", () => run(manager => disallowTitle(session, manager, profileId, title.id)), title.id);
-          }, { "data-allowed-title": true, "aria-label": kept ? `${title.title}, ${titleDetail(title, true)}` : `Stop allowing ${title.title}` });
+          }, { "data-allowed-title": true, "aria-label": kept ? `${title.title}, ${detail}` : `Stop allowing ${title.title}` });
         })}
         {nextCursor ? (
           <button type="button" data-tv-focusable="true" className="tv-button secondary compact" onClick={() => void showMore()}>
