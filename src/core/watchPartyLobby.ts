@@ -103,6 +103,8 @@ export type PrimaryAction =
   | { kind: "ready"; isReady: boolean }
   /** The room is playing; this TV can go back to the player. */
   | { kind: "return-to-playback" }
+  /** Host whose player reached the end of the title: bring everyone back to pick again. */
+  | { kind: "return-to-lobby" }
   | { kind: "none" };
 
 /** Suggestions in vote order: most votes, then the earliest, then by id (Android's rankSuggestions). */
@@ -125,9 +127,14 @@ export function canStart(room: RoomSnapshot, caps: WatchPartyCapabilities | unde
   return room.selectionMode === "host_pick" && !!caps?.stagedSelection && !!room.selectedContentId;
 }
 
-export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = []): PrimaryAction {
+/** `playbackEnded` is this TV's player sitting at the end of the title. */
+export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = [], playbackEnded = false): PrimaryAction {
   const manages = managedBySelf(room);
-  if (room.phase === "playing") return { kind: "return-to-playback" };
+  if (room.phase === "playing") {
+    // A finished player has nothing to return to.
+    if (playbackEnded) return manages && caps?.stopPlayback ? { kind: "return-to-lobby" } : { kind: "none" };
+    return { kind: "return-to-playback" };
+  }
   if (!confirmedLobby(room)) return { kind: "none" };
   if (manages) {
     if (room.selectionMode === "vote") return canStart(room, caps, suggestions) ? { kind: "start" } : { kind: "waiting-for-votes" };

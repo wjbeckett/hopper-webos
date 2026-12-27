@@ -469,10 +469,11 @@ export function focusNavigationTarget(element: HTMLElement) {
   focusElement(element);
 }
 
-/** On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
+/** A row marked data-nav-entry="false" (Shuffle beside a title) is not where its screen is entered.
+ *  On a screen that starts with rows of controls (data-nav-row, Calendar), the first row's
  *  selected control, or its first: Android TV enters such a screen there, not at a card below. */
 function firstNavRowEntry(): HTMLElement | undefined {
-  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']"))
+  const row = Array.from(document.querySelectorAll<HTMLElement>(".content-screen [data-nav-row='true']:not([data-nav-entry='false'])"))
     .find(candidate => candidate.offsetParent !== null);
   return row ? navRowEntry(row) : undefined;
 }
@@ -1256,6 +1257,23 @@ export function installSpatialNavigation() {
           event.preventDefault();
           return;
         }
+      }
+    }
+
+    // Try Again under a grid (#604): Up goes to the grid's last row, to the card nearest sideways.
+    // Scored by distance, a top-menu item beat a short last row's cards, which are far to the side
+    // while the full row above has scrolled off the top.
+    const grid = direction === "up" ? current.closest(".browse-load-more")?.previousElementSibling : null;
+    if (grid) {
+      const cards = allFocusables.filter(item => grid.contains(item)).map(item => ({ item, rect: item.getBoundingClientRect() }));
+      const lastTop = Math.max(...cards.map(card => card.rect.top));
+      const x = center(current.getBoundingClientRect()).x;
+      const nearest = cards.filter(card => card.rect.top > lastTop - 1)
+        .sort((a, b) => Math.abs(center(a.rect).x - x) - Math.abs(center(b.rect).x - x))[0];
+      if (nearest) {
+        focusElement(nearest.item);
+        event.preventDefault();
+        return;
       }
     }
 
