@@ -2190,6 +2190,11 @@ textarea:hover:not(:focus) {
   font-weight: calc(550 + var(--font-weight-boost));
 }
 
+/* An episode's line stays on one: its name gives up width, so the length and time left fit (#522). */
+.home-featured-metadata.episode { align-self: stretch; flex-wrap: nowrap; white-space: nowrap; }
+.home-featured-metadata.episode > * { flex-shrink: 0; }
+.home-featured-metadata.episode > .home-featured-episode-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 .home-featured-metadata span + span::before {
   content: "·";
   margin-right: 10px;
