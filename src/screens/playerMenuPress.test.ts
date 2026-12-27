@@ -6,7 +6,12 @@ import { PlayerScreen } from "./PlayerScreen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// The real player with a server that answers /watch and nothing else: the menus need only the title's file.
+// The real player with a server that answers /watch and the start, and nothing else.
+vi.mock("../api/playback", async original => ({
+  ...await original<object>(),
+  startPlaybackV3: vi.fn(() => Promise.resolve({ plan: { protocol_version: 3, plan_id: "start", plan_attempt_key: "k", session_id: "S", delivery: "remux", stream: { url: "/s/start.mp4", protocol: "http" }, timeline: { source_start_seconds: 0, player_start_seconds: 0, timeline_offset_seconds: 0, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: 0, seek_window_end_seconds: null }, selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [] }, playbackAttemptId: "a", planAttemptId: "pa", capKbps: null, quality: "auto" })),
+  stopPlayback: vi.fn(() => Promise.resolve())
+}));
 const session = { serverUrl: "http://silo.test", accessToken: "t", userId: "u", profileId: "p", username: "u" } as unknown as Session;
 const film: SiloItem = { Id: "m1", Name: "A Film", Type: "Movie" };
 const watch = {
@@ -32,7 +37,10 @@ beforeEach(async () => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => { root.render(createElement(PlayerScreen, { session, item: film, onBack: () => undefined })); });
+  await vi.waitFor(() => expect(host.querySelector("video")!.onloadedmetadata).toBeTypeOf("function"));
+  await act(async () => { host.querySelector("video")!.onloadedmetadata!(new Event("loadedmetadata")); });
   await vi.waitFor(() => expect(host.querySelector("[aria-label^='Audio ·']")).not.toBeNull());
+  play.mockClear();
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
@@ -74,7 +82,7 @@ describe("OK on a menu row that closes the menu (#470)", () => {
     await act(async () => { row("French").focus(); });
     await ok("keydown");
     await ok("keyup");
-    await act(async () => { button("Play").focus(); });
+    await act(async () => { host.querySelector<HTMLElement>(".transport-button.primary")!.focus(); });
     await ok("keydown");
     await ok("keyup");
     expect(play).toHaveBeenCalledTimes(1);

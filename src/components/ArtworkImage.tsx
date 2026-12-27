@@ -9,6 +9,7 @@ import {
   onScrollSettled,
   thumbhashToDataURL,
 } from "../core/artwork";
+import { forgetArtworkRetries, nextArtworkRetry } from "../core/artworkRetry";
 import { releaseWhenRemoved } from "../core/lazyImage";
 
 /** How far past the screen edge (px) a card still counts as near enough to load on the TV. */
@@ -61,12 +62,16 @@ type Props = {
 /**
  * WebOS equivalent of Android `ThumbhashImage`: thumbhash blur-up cover,
  * 300ms crossfade, deferred presentation while scrolling, DefaultArtwork
- * fallback when artwork is missing/failed and no usable thumbhash exists.
+ * fallback when artwork is missing/failed and no usable thumbhash exists, and
+ * a few more tries after a failed load (#521).
  */
 export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onError, width, height }: Props) {
   const placeholder = thumbhashToDataURL(thumbhash);
   const hasUsableThumbhash = placeholder != null;
   const [failed, setFailed] = useState(false);
+  /** A load of this address has failed and none has succeeded since, retries included. */
+  const [hasFailed, setHasFailed] = useState(false);
+  const reportedRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
   const [instant, setInstant] = useState(false);
@@ -129,7 +134,9 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
 
   useEffect(() => {
     loadedRef.current = false;
+    reportedRef.current = false;
     setFailed(false);
+    setHasFailed(false);
     setReady(false);
     setPresented(false);
     presentedRef.current = false;
@@ -140,6 +147,40 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
       setReady(true);
     }
   }, [url]);
+
+  // A failed load takes its <img> off the card, so trying again is putting a new one on. Only a
+  // card that is mounted retries. A hidden app waits, and tries at once when it is back in front.
+  useEffect(() => {
+    if (!failed) return;
+    const retry = () => {
+      requestedAtRef.current = performance.now();
+      setFailed(false);
+    };
+    const next = nextArtworkRetry(url);
+    let offNavigation: (() => void) | undefined;
+    const due = () => {
+      offNavigation?.();
+      next?.spend();
+      retry();
+    };
+    const timer = next ? window.setTimeout(() => {
+      if (document.hidden) return;
+      // As any other poster on the TV, not while a direction key is held.
+      if (isTvDevice() && isNavigating()) offNavigation = onNavigationSettled(due);
+      else due();
+    }, next.seconds * 1000) : undefined;
+    const onVisibility = () => {
+      if (document.hidden) return;
+      forgetArtworkRetries(url);
+      retry();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      offNavigation?.();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [failed, url]);
 
   const present = () => {
     if (presentedRef.current) return;
@@ -161,7 +202,8 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
   }, [ready, presented, url]);
 
   const hasUrl = Boolean(url && url.trim());
-  const failedArtwork = failed && !hasUsableThumbhash;
+  // Stays up through the retries, so artwork that really is missing doesn't blink.
+  const failedArtwork = hasFailed && !presented && !hasUsableThumbhash;
   const showCover = hasUrl && !failed && wanted;
 
   return (
@@ -189,6 +231,7 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
           draggable={false}
           onLoad={() => {
             loadedRef.current = true;
+            forgetArtworkRetries(url);
             const img = imgRef.current;
             const cached = Boolean(img && img.complete && img.naturalWidth > 0);
             if (cached || !isScrolling()) present();
@@ -196,7 +239,9 @@ export function ArtworkImage({ url, thumbhash, kind, className, hideImage, onErr
           }}
           onError={() => {
             setFailed(true);
-            onErrorRef.current?.();
+            setHasFailed(true);
+            if (!reportedRef.current) onErrorRef.current?.();
+            reportedRef.current = true;
           }}
         />
       ) : null}

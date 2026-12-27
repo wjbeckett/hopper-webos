@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError } from "../api/errors";
 import { currentAppNotice } from "../core/appNotice";
+import { installSpatialNavigation } from "../navigation/spatial";
 import { publishWatchState } from "../core/watchState";
 import type { Session, SiloItem } from "../types";
 
@@ -102,5 +103,45 @@ describe("an episode card in a grid (silo-android#1354)", () => {
   it("keeps the year without a series name", async () => {
     await show({ ...episode, SeriesName: undefined }, { variant: "browse" });
     expect(host.querySelector(".media-card-meta")!.textContent).toBe("2026");
+  });
+});
+
+describe("the remote's Play on a focused card (#517)", () => {
+  const onOpen = vi.fn();
+  let uninstall: () => void;
+  beforeEach(() => { onOpen.mockReset(); uninstall = installSpatialNavigation(); });
+  afterEach(() => uninstall());
+
+  const focusCard = async (item: SiloItem, offersPlay?: boolean) => {
+    await act(async () => { root.render(createElement(MediaCard, { key: `${item.Id}-${offersPlay}`, session, item, image: "", onOpen, offersPlay })); });
+    host.querySelector("button")!.focus();
+  };
+  const key = (type: "keydown" | "keyup", name: string, init: KeyboardEventInit = {}) =>
+    act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true, ...init })); });
+  const press = async (name: string) => { await key("keydown", name); await key("keyup", name); };
+
+  it.each(["MediaPlay", "MediaPlayPause"])("%s starts it once, on the release", async name => {
+    await focusCard(movie);
+    await key("keydown", name);
+    await key("keydown", name, { repeat: true });
+    expect(onOpen).not.toHaveBeenCalled();
+    await key("keyup", name);
+    expect(onOpen.mock.calls).toEqual([[{ play: true }]]);
+  });
+
+  it("does nothing for Pause, a card without Play, or a box set", async () => {
+    await focusCard(movie);
+    await press("MediaPause");
+    await focusCard(movie, false);
+    await press("MediaPlay");
+    await focusCard({ Id: "b", Name: "Set", Type: "BoxSet", BoxSet: { id: "b", libraryId: "1", movieCount: 2, playedCount: 0 } });
+    await press("MediaPlay");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("ignores a release whose press it didn't see", async () => {
+    await focusCard(movie);
+    await key("keyup", "MediaPlay");
+    expect(onOpen).not.toHaveBeenCalled();
   });
 });

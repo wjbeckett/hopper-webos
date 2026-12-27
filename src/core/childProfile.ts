@@ -24,7 +24,7 @@ export type ChildDecision = "shown" | "hidden" | "pin";
 
 export const CHILD_SECTIONS: Record<AppSection, ChildDecision> = {
   home: "shown", forYou: "shown", library: "shown", collections: "shown", movies: "shown", series: "shown",
-  music: "shown", audiobooks: "shown", search: "shown", favorites: "shown", watchlist: "shown", history: "shown",
+  music: "shown", audiobooks: "shown", pinned: "shown", search: "shown", favorites: "shown", watchlist: "shown", history: "shown",
   calendar: "hidden", requests: "hidden", profiles: "pin", settings: "pin"
 };
 

@@ -9,7 +9,7 @@ import { screensaverMinutes, subscribeScreensaver } from "./core/screensaver";
 import { audioGuidanceOn } from "./platform/audioGuidance";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TopNav, type AppSection, type LibraryLanding } from "./components/TopNav";
-import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
+import { advanceShuffle, createShuffle, deleteShuffle, getCatalogItem, getEpisodes, getLibraries, getLibraryCollectionSections, getProfileAppearance, getRequestsFeatureStatus, getServerAccent, getSeasons, getSetupStatus, restoreDefaultProfile } from "./api/silo";
 import { logoutSession } from "./api/deviceLogin";
 import { serverRegistry } from "./core/serverRegistry";
 import { sameSignIn, withoutProfile } from "./core/accountSwitch";
@@ -46,6 +46,7 @@ import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
 import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
+import { keptWatching } from "./core/nextStart";
 import { loadCardOverlays } from "./core/cardOverlayStore";
 import { connectEventsSocket } from "./api/events";
 import { configureRemoteControl, startRemoteControl, type BorrowedPlayback } from "./control/hub";
@@ -63,10 +64,13 @@ import { LoadingState } from "./components/LoadingState";
 import { installClientLogCapture } from "./core/clientLogs";
 import { DeviceLoginScreen } from "./screens/DeviceLoginScreen";
 import { ServerSetupScreen } from "./screens/ServerSetupScreen";
+import { ServerRecoveryScreen } from "./screens/ServerRecoveryScreen";
+import { checkSavedServer, isServerProblem, type ServerProblem } from "./api/serverCheck";
 import { ChangeAccountScreen } from "./screens/ChangeAccountScreen";
 import { audiobooksShown, menuLibraries } from "./core/audiobooksShown";
+import { groupedLibraries, isPinned, librariesOfGroup, libraryKind, openingView, readLibraryChoices, sectionForLibrary } from "./core/libraryMenu";
 import { lazyScreen } from "./core/lazyScreen";
-import { currentParty, leavePartyUnlessOwnedBy } from "./core/watchParty";
+import { currentParty, followSelection, leavePartyUnlessOwnedBy } from "./core/watchParty";
 import { childHeld, clearHouseholdPin, clearPinWithoutAccounts, leavingNeedsPin, needsAdult, noteProfile, releaseChild } from "./core/childLock";
 import { childsApp, hiddenFromChild } from "./core/childProfile";
 import { askHouseholdPin, onPinForgotten, withdrawPinRequest } from "./core/pinPrompt";
@@ -124,6 +128,15 @@ const PICKS_CHECK_DELAY_MS = 6000;
 installClientLogCapture();
 
 type AuthRoute = "change-account" | "phone-setup" | "server-setup" | "first-run-setup" | "device-login" | "password-login" | "signup";
+/** The player's route. `movedFrom`: this is the move on from that one (#587); `nextFailed`: that move failed. */
+type PlayerRoute = Extract<DetailRoute, { name: "player" }>;
+
+/**
+ * The route to go back to if the move on from it fails. What belonged to its own start stays behind:
+ * another device's request has been answered, and a saved place isn't resumed again.
+ */
+const movedOn = (route: PlayerRoute): PlayerRoute => ({ ...route, movedFrom: undefined, nextFailed: undefined, remote: undefined, resumeSaved: undefined, stoppedAt: undefined });
+
 type DetailRoute =
   | { name: "main" }
   /** `back` on a title: the page it was opened from; none when a main screen opened it. */
@@ -138,7 +151,7 @@ type DetailRoute =
   | { name: "watch-party"; back: DetailRoute }
   /** Pick Something for Us (#448). Its answers and title are kept in core/pickForUs.ts. */
   | { name: "pick"; back: DetailRoute }
-  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest };
+  | { name: "player"; item: SiloItem; startPosition?: number; resumeSaved?: boolean; autoAdvanceCount?: number; choices?: PlaybackChoices; returnTo?: { series: SiloItem; selectedEpisode: SiloItem; chainStart?: TitleRoute; back?: DetailRoute }; back?: DetailRoute; shuffleId?: string; shuffleNext?: SiloItem; shuffleScope?: string; remoteLaunch?: number; borrowed?: BorrowedPlayback; party?: PartyPlayback; remote?: RemoteStartRequest; movedFrom?: PlayerRoute; nextFailed?: { reason: string; retry: PlayerRoute }; stoppedAt?: number; shuffleMoved?: PlayerRoute };
 
 /** A title's page. `chainStart`: the page a More Like This chain started from (#177). */
 type TitleRoute = Extract<DetailRoute, { name: "details" | "series" }>;
@@ -149,7 +162,8 @@ type BrowseDetail =
 
 const DEV_SERVER_URL = "/__silo";
 
-type SavedNavigation = { serverUrl: string; profileId: string; section: AppSection; route: DetailRoute };
+/** `libraryId` is saved for a pinned library's page (#621), which the section alone doesn't name. */
+type SavedNavigation = { serverUrl: string; profileId: string; section: AppSection; route: DetailRoute; libraryId?: number };
 
 function safeBrowsingRoute(route: DetailRoute): DetailRoute {
   // A party is held in memory only, so a launch never reopens one.
@@ -171,22 +185,6 @@ function effectiveServerUrl(url: string) {
 
 function normalizeServerUrl(url: string) {
   return url.trim().replace(/\/+$/, "");
-}
-
-/** The top-bar section a library's pages live under. */
-function sectionForLibrary(library: SiloLibrary): AppSection | null {
-  return (["movies", "series", "audiobooks", "music"] as const).find(section => librariesForSection(section, [library]).length > 0) ?? null;
-}
-
-function librariesForSection(section: AppSection, libraries: SiloLibrary[]) {
-  return libraries.filter((library) => {
-    const type = library.type.replace(/[\s_-]/g, "").toLowerCase();
-    if (section === "movies") return ["movie", "movies", "mixed"].includes(type);
-    if (section === "series") return ["series", "show", "shows", "tv", "mixed"].includes(type);
-    if (section === "music") return ["music", "audio"].includes(type);
-    if (section === "audiobooks") return ["audiobook", "audiobooks"].includes(type);
-    return false;
-  });
 }
 
 /**
@@ -228,6 +226,22 @@ function initialState() {
 }
 
 let launchSelectionRequired = requiresSelectionAtLaunch();
+
+/** How long a sign-in that ended waits to hear that the server is the trouble (Android's quickRecovery). */
+const QUICK_CHECK_MS = 3_000;
+/** A saved server that can't be used (#598), and what is open over its page. */
+type Recovery = { serverId: string; problem: ServerProblem; view: "page" | "servers" | "accounts" };
+
+/** Asks about the active server and reports a definite answer, unless another server has taken its place. */
+function checkActiveServer(session: () => Session | null, found: (recovery: Recovery) => void, within?: number) {
+  const server = serverRegistry.active();
+  if (!server) return;
+  const started = performance.now();
+  void checkSavedServer(effectiveServerUrl(server.url), session()).then(problem => {
+    if (within != null && performance.now() - started > within) return;
+    if (isServerProblem(problem) && serverRegistry.active()?.id === server.id) found({ serverId: server.id, problem, view: "page" });
+  });
+}
 
 export default function App() {
   const initial = initialState();
@@ -271,6 +285,7 @@ export default function App() {
   /** Re-renders Change Account when what it shows changed under it. */
   const [accountsRefresh, setAccountsRefresh] = useState(0);
   sessionRef.current = session;
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
   /**
    * The children's PIN was entered (#450): an adult has the TV, until the screens it opened are left
    * (Settings, the profile picker, Change Account and sign-in), the app is, or the screensaver starts.
@@ -304,6 +319,8 @@ export default function App() {
       // Whoever signs in next may be on another server.
       forgetOpenPages();
       setAuthRoute(signedOutEntry());
+      // A server that was reset refuses every session, and signing in again can't work on it.
+      checkActiveServer(() => null, found => { if (!sessionRef.current) setRecovery(found); }, QUICK_CHECK_MS);
     };
     // Refused before the app was listening. If it was before the app read the saved sign-in too,
     // the sign-in screen is already showing and only the reason is missing.
@@ -311,6 +328,26 @@ export default function App() {
     if (missed && sessionRef.current) onExpired(missed.serverUrl, missed.userId);
     else if (missed) setSignedOutOf(serverRegistry.active()?.name ?? "the server");
     return subscribeSessionExpired(onExpired);
+  }, []);
+
+  // Each launch asks whether the saved server can still be used (#598). Nothing waits for the
+  // answer, and one that comes after the viewer has opened something is dropped.
+  useEffect(() => {
+    let alive = true;
+    let movedOn = false;
+    const onPress = (event: Event) => {
+      if (event.type === "click" || ["Enter", "OK"].includes((event as KeyboardEvent).key)) movedOn = true;
+    };
+    window.addEventListener("keydown", onPress, true);
+    window.addEventListener("click", onPress, true);
+    checkActiveServer(() => sessionRef.current, found => {
+      if (alive && !movedOn && !document.querySelector(".player-shell")) setRecovery(found);
+    });
+    return () => {
+      alive = false;
+      window.removeEventListener("keydown", onPress, true);
+      window.removeEventListener("click", onPress, true);
+    };
   }, []);
 
   // The automatic speed test (core/bandwidthProbe), so playback starts at the right quality.
@@ -408,7 +445,8 @@ export default function App() {
     setRoute({ name: "player", item, startPosition: intent.startPosition, choices: intent.choices, returnTo, remoteLaunch: Date.now() });
   };
   useEffect(() => {
-    if (!session) return;
+    // Not behind the page about a server that can't be used: nothing could be played.
+    if (!session || recovery) return;
     return startRemoteControl({
       // Another profile's title on a child's profile (#450). Asked each time: it lets that phone in, not the TV out.
       permitHandoff: deviceName => locked() ? askHouseholdPin(`${deviceName || "A phone"} wants to play as another profile. Enter the children's PIN to allow it.`, { canForget: false }) : null,
@@ -418,7 +456,7 @@ export default function App() {
       onBorrowedExpired: () => setRoute(current => current.name === "player" && current.borrowed ? { name: "main" } : current),
       onNotice: showRemoteNotice
     });
-  }, [session?.serverUrl, session?.userId]);
+  }, [session?.serverUrl, session?.userId, Boolean(recovery)]);
   useEffect(() => configureRemoteControl(remoteProfile, leavingNeedsPin(sessionRef.current)), [remoteProfile?.id, remoteProfile?.name]);
 
   // Silo's remote devices (#526): this TV registers with the server while a profile is open, and
@@ -470,7 +508,7 @@ export default function App() {
     }
   };
   useEffect(() => {
-    if (!session?.profileId || !profileHydrated || profileError || session.temporary) return;
+    if (!session?.profileId || !profileHydrated || profileError || session.temporary || recovery) return;
     return startRemoteDevices(() => sessionRef.current, {
       canOpen: () => remoteHost.current.canOpen(),
       wake: () => remoteHost.current.wake(),
@@ -478,7 +516,7 @@ export default function App() {
       showing: request => remoteHost.current.showing(request),
       cancel: request => remoteHost.current.cancel(request)
     });
-  }, [session?.serverUrl, session?.userId, session?.profileId, profileHydrated, profileError]);
+  }, [session?.serverUrl, session?.userId, session?.profileId, profileHydrated, profileError, Boolean(recovery)]);
 
   useEffect(() => {
     if (!session || profileHydrated) return;
@@ -519,8 +557,9 @@ export default function App() {
         setLibraries(next);
         setLibrariesLoaded(true);
         if (!["home", "forYou", "calendar", "requests", "search", "settings", "favorites", "watchlist", "history", "collections", "profiles"].includes(section)) {
-          const matches = librariesForSection(section, menuLibraries(next));
-          if (matches.length === 0) setSection("home");
+          const shown = menuLibraries(next);
+          const open = section === "pinned" ? shown.filter(library => library.id === selectedLibraryId) : librariesOfGroup(shown, section);
+          if (open.length === 0) setSection("home");
         }
       })
       .catch((error) => {
@@ -566,9 +605,19 @@ export default function App() {
       catch { localStorage.removeItem(NAVIGATION_KEY); }
       if (!saved || saved.serverUrl !== session.serverUrl || saved.profileId !== session.profileId) return;
 
+      const choices = readLibraryChoices(session);
+      const shown = menuLibraries(libraries);
+      // The pinned library the saved page belongs to (#621).
+      const savedLibrary = saved.section === "pinned"
+        ? shown.find(library => library.id === saved.libraryId && isPinned(choices, library))
+        : undefined;
       const allowedSection = ["home", "forYou", "calendar", "requests", "library", "search", "settings", "favorites", "watchlist"].includes(saved.section)
-        || librariesForSection(saved.section, menuLibraries(libraries)).length > 0;
+        || (saved.section === "pinned" ? Boolean(savedLibrary) : groupedLibraries(shown, saved.section, choices).length > 0);
       if (!allowedSection) return;
+      if (savedLibrary) {
+        setSelectedLibraryId(savedLibrary.id);
+        setLibraryLanding(openingView(choices, savedLibrary));
+      }
 
       const savedRoute = safeBrowsingRoute(saved.route);
       if (savedRoute.name === "main") {
@@ -596,17 +645,29 @@ export default function App() {
     return () => { alive = false; };
   }, [libraries, librariesLoaded, navigationRestored, profileHydrated, session]);
 
+  // A pinned library set to open on Collections (#621) can be opened before anything has said
+  // whether it has any: one with none shows Recommended.
+  useEffect(() => {
+    if (!session || section !== "pinned" || libraryLanding !== "collections" || browseDetail || selectedLibraryId == null) return;
+    let alive = true;
+    getLibraryCollectionSections(session, selectedLibraryId)
+      .then(sections => { if (alive && !sections.length) setLibraryLanding("recommended"); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [session, section, libraryLanding, browseDetail, selectedLibraryId]);
+
   useEffect(() => {
     if (!session?.profileId || !navigationRestored) return;
     const saved: SavedNavigation = {
       serverUrl: session.serverUrl,
       profileId: session.profileId,
       section,
-      route: safeBrowsingRoute(route)
+      route: safeBrowsingRoute(route),
+      ...(section === "pinned" && selectedLibraryId != null ? { libraryId: selectedLibraryId } : {})
     };
     // Without the pages behind this one: a launch opens the page alone, and a Back chain has no limit.
     localStorage.setItem(NAVIGATION_KEY, JSON.stringify(saved, (key, value) => key === "back" || key === "chainStart" ? undefined : value));
-  }, [navigationRestored, route, section, session?.profileId, session?.serverUrl]);
+  }, [navigationRestored, route, section, selectedLibraryId, session?.profileId, session?.serverUrl]);
 
   // The screensaver (#209): after the chosen minutes with no key press or pointer movement, on any
   // screen but the player, while someone is signed in. The key that closes it goes no further, and
@@ -769,6 +830,14 @@ export default function App() {
       const exitApp = () => {
         if (!event.repeat && !editingText && platformBack()) event.preventDefault();
       };
+      // The page about a server that can't be used (#598) is an entry page. Change Account over it
+      // goes back to it; server setup takes Back itself.
+      // Signing in again for a forgotten PIN is over that page, and Back leaves it as usual.
+      if (recovery && !forgotPin) {
+        if (recovery.view === "page") exitApp();
+        else if (recovery.view === "accounts" && !event.repeat) { setRecovery({ ...recovery, view: "page" }); event.preventDefault(); }
+        return;
+      }
       if (!session) {
         // Signing in again for a forgotten PIN (#450): back to the child's profile.
         if (forgotPin && authRoute === "device-login") {
@@ -922,7 +991,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onBack);
     return () => window.removeEventListener("keydown", onBack);
-  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError, forgotPin]);
+  }, [session, route, section, browseDetail, sectionBrowse, authRoute, profileError, forgotPin, recovery]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -943,6 +1012,8 @@ export default function App() {
   }, []);
 
   const login = useCallback((next: Session) => {
+    // A sign-in that succeeded answers the page about an unusable server (#598).
+    setRecovery(null);
     const forgot = forgotPinRef.current;
     if (forgot) {
       if (!next.userId || next.userId !== forgot.userId || normalizeServerUrl(next.serverUrl) !== normalizeServerUrl(forgot.serverUrl)) {
@@ -1192,6 +1263,68 @@ export default function App() {
     return true;
   }
 
+  /** The server works again: go on to where the launch would have gone. */
+  function serverRecovered() {
+    setRecovery(null);
+    setProfileError("");
+    setProfileHydrated(false);
+    setLibrariesLoaded(false);
+    setLibrariesAttempt(attempt => attempt + 1);
+    setConnectionEpoch(epoch => epoch + 1);
+  }
+
+  /** Which server setup choice is being asked about; a later choice, or Back, drops the answer. */
+  const setupAsked = useRef(0);
+
+  /** Server setup chose the server the page is about: one that needs setup is set up from here. */
+  function chooseUnusableServer(url: string, back: () => void) {
+    const asked = ++setupAsked.current;
+    void checkSavedServer(effectiveServerUrl(url), null).then(result => {
+      if (asked !== setupAsked.current) return;
+      if (result !== "needs-setup") { back(); return; }
+      leaveRecovery();
+      setServerUrl(effectiveServerUrl(url));
+      setAuthRoute("first-run-setup");
+    });
+  }
+
+  /**
+   * Leaving the page for another server or account: the screens behind it are not kept, and Back
+   * must not return to the sign-in that couldn't be used.
+   */
+  function leaveRecovery() {
+    accountsReturn.current = null;
+    serverChangeFrom.current = session;
+    viaAccounts.current = false;
+    setRecovery(null);
+    setSignedOutOf("");
+    setSession(null);
+    setNavigationRestored(false);
+    setRoute({ name: "main" });
+  }
+
+  /**
+   * Forget this server (#598). Nothing is sent to it: whatever answers at its address now must not
+   * get this TV's tokens. A server already removed through Manage servers only needs a way on.
+   */
+  function forgetServer(serverId: string) {
+    const entry = serverRegistry.all().find(server => server.id === serverId);
+    if (entry) {
+      const url = effectiveServerUrl(entry.url);
+      serverRegistry.remove(entry.id);
+      clearPinWithoutAccounts(serverRegistry.all());
+      entry.accounts.forEach(account => forgetAccountData(url, account.userId, account.session?.profileId ? [account.session.profileId] : []));
+    }
+    leaveRecovery();
+    serverChangeFrom.current = null;
+    addingOn.current = undefined;
+    forgetOpenPages();
+    releaseChild();
+    if (savedAccountCount()) setAuthRoute("change-account");
+    else if (serverRegistry.all().length) setAuthRoute("server-setup");
+    else { setServerUrl(""); setAuthRoute(pairingAvailable() ? "phone-setup" : "server-setup"); }
+  }
+
   function changeServer() {
     serverChangeFrom.current = session;
     setSignedOutOf("");
@@ -1272,7 +1405,8 @@ export default function App() {
     const back = { section, landing: libraryLanding, libraryId: selectedLibraryId, route: route.name === "main" ? undefined : pageAsLeft(route) };
     if (card.source === "library") {
       const library = libraries.find(candidate => candidate.id === card.libraryId);
-      const target = library ? sectionForLibrary(library) : null;
+      // A hidden audiobook library's pin is ignored, as in the menu.
+      const target = library ? sectionForLibrary(library, menuLibraries([library]).length ? readLibraryChoices(session) : {}) : null;
       if (!library || !target) return;
       setSelectedLibraryId(library.id);
       setSectionBrowse(null);
@@ -1314,7 +1448,7 @@ export default function App() {
     const library = rail.libraryId != null ? libraries.find(candidate => candidate.id === rail.libraryId) : undefined;
     const mixed = library?.type.trim().toLowerCase() === "mixed";
     const mediaScope = mixed ? (section === "movies" ? "movie" : section === "series" ? "series" : null) : null;
-    setSectionBrowse({ sectionId: rail.sectionId, title: rail.title, libraryId: rail.libraryId ?? null, cardLibraryId: rail.cardLibraryId, mediaScope });
+    setSectionBrowse({ sectionId: rail.sectionId, title: rail.title, libraryId: rail.libraryId ?? null, cardLibraryId: rail.cardLibraryId, mediaScope, sectionType: rail.sectionType });
   }
 
   async function resolveNextEpisode(current: SiloItem, session = sessionRef.current): Promise<SiloItem | null> {
@@ -1343,12 +1477,12 @@ export default function App() {
     setRoute({ name: "player", item: shuffle.current, startPosition: 0, shuffleId: shuffle.id, shuffleNext: shuffle.next, shuffleScope: shuffle.scopeLabel });
   }
 
-  async function advanceShuffleRoute(shuffleId: string, finished: SiloItem, autoAdvanceCount = 0) {
+  async function advanceShuffleRoute(shuffleId: string, finished: SiloItem, autoAdvanceCount = 0, movedFrom?: PlayerRoute) {
     if (!session) return;
     try {
       const shuffle = await advanceShuffle(session, shuffleId, finished.Id);
       if (shuffle.current.Id === finished.Id) throw new Error("Nothing else can play.");
-      setRoute({ name: "player", item: shuffle.current, startPosition: 0, shuffleId, shuffleNext: shuffle.next, shuffleScope: shuffle.scopeLabel, autoAdvanceCount });
+      setRoute({ name: "player", item: shuffle.current, startPosition: 0, shuffleId, shuffleNext: shuffle.next, shuffleScope: shuffle.scopeLabel, autoAdvanceCount, movedFrom });
     } catch {
       void deleteShuffle(session, shuffleId).catch(() => undefined);
       setRoute({ name: "main" });
@@ -1450,6 +1584,63 @@ export default function App() {
   const changeServerHere = () => leaveChild("Enter the children's PIN to change server.", () => { serverChangeFrom.current = null; setAuthRoute("server-setup"); });
   const askThen = (text: string, action: () => void) => () => leaveChild(`Enter the children's PIN to ${text}.`, action);
   const signedOutNotice = forgotPin ? "Sign in to the same account again to remove the children's PIN." : signedOutOf ? `You were signed out of ${signedOutOf}. Sign in again.` : undefined;
+  if (recovery && !forgotPin) {
+    const server = serverRegistry.all().find(entry => entry.id === recovery.serverId);
+    const backToPage = () => setRecovery({ ...recovery, view: "page" });
+    if (recovery.view === "servers") {
+      return (
+        <ServerSetupScreen
+          onContinue={url => {
+            // Asked of the registry now: this screen may have removed the server since it opened.
+            const current = serverRegistry.all().find(entry => entry.id === recovery.serverId);
+            if (current && normalizeServerUrl(url) === current.url) { chooseUnusableServer(current.url, backToPage); return; }
+            setupAsked.current += 1;
+            leaveRecovery();
+            chooseServer(url);
+          }}
+          onBack={() => {
+            setupAsked.current += 1;
+            if (serverRegistry.all().some(entry => entry.id === recovery.serverId)) backToPage();
+            else forgetServer(recovery.serverId);
+          }}
+        />
+      );
+    }
+    if (server && recovery.view === "accounts") {
+      return (
+        <ChangeAccountScreen
+          root={false}
+          currentAccountId={server.activeAccountId}
+          onChoose={(chosen, account) => {
+            if (chosen.id === server.id && account.id === server.activeAccountId) { backToPage(); return; }
+            leaveRecovery();
+            chooseAccount(chosen, account);
+          }}
+          onAddAccount={chosen => { leaveRecovery(); addAccountOn(chosen); }}
+          onAddServer={() => { leaveRecovery(); viaAccounts.current = true; setAuthRoute("server-setup"); }}
+        />
+      );
+    }
+    if (server) {
+      const another = serverRegistry.all().some(entry => entry.accounts.some(account => account.session && !(entry.id === server.id && account.id === server.activeAccountId)));
+      return (
+        <ServerRecoveryScreen
+          key={recovery.serverId}
+          problem={recovery.problem}
+          serverName={server.name}
+          serverUrl={server.url}
+          onCheck={() => checkSavedServer(effectiveServerUrl(server.url), sessionRef.current)}
+          onProblem={problem => setRecovery({ ...recovery, problem })}
+          onContinue={serverRecovered}
+          onManageServers={askThen("manage servers", () => setRecovery({ ...recovery, view: "servers" }))}
+          onChangeAccount={another ? askThen("change account", () => setRecovery({ ...recovery, view: "accounts" })) : undefined}
+          onForget={() => forgetServer(recovery.serverId)}
+          askToForget={open => leaveChild("Enter the children's PIN to forget this server.", open)}
+        />
+      );
+    }
+  }
+
   if (!session) {
     if (authRoute === "phone-setup") {
       // With a server saved, the other way in is code sign-in for that server. Without one,
@@ -1573,7 +1764,7 @@ export default function App() {
       {/* The sleep timer lasts as long as the player does, for one profile (#534). */}
       <SleepCarryScope key={[(borrowed?.session ?? session).serverUrl, (borrowed?.session ?? session).userId, (borrowed?.session ?? session).profileId].join(" ")} launch={route.remoteLaunch}>
         <PlayerScreen
-          key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}`}
+          key={`${route.item.Id}:${route.remoteLaunch ?? 0}:${route.party?.revision ?? ""}:${route.nextFailed ? "card" : ""}`}
           session={borrowed?.session ?? session}
           item={route.item}
           startPosition={route.startPosition}
@@ -1584,23 +1775,30 @@ export default function App() {
           onPartySelection={room => {
             // The room moved to another title or file: play it, or back to the lobby if it can't be read.
             const back = route.back ?? { name: "main" as const };
-            if (!room.selectedContentId) { setRoute(back); return; }
-            getCatalogItem(session, room.selectedContentId, room.selectedLibraryId)
-              .then(item => openPartyPlayer({ item, room }, back))
-              .catch(() => setRoute(back));
+            void followSelection(room, (id, libraryId) => getCatalogItem(session, id, libraryId), () => routeRef.current === route)
+              .then(next => {
+                if (next === "lobby") setRoute(back);
+                else if (next) openPartyPlayer(next, back);
+              });
           }}
           resolveNextEpisode={route.party ? undefined : () => resolveNextEpisode(route.item, borrowed?.session ?? session)}
           autoAdvanceCount={route.autoAdvanceCount ?? 0}
-          shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleNext } : undefined}
-          onShuffleAdvance={(autoAdvanceCount) => {
-            publishWatchState(applyWatchedState(route.item, true));
-            void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount);
+          onNextFailed={route.movedFrom ? reason => setRoute({ ...route.movedFrom!, nextFailed: { reason, retry: route } }) : undefined}
+          nextFailed={route.nextFailed ? { next: route.nextFailed.retry.item, reason: route.nextFailed.reason, onRetry: () => setRoute(route.nextFailed!.retry), stoppedAt: route.stoppedAt,
+            onKeepWatching: route.stoppedAt != null ? () => setRoute(keptWatching(route, route.nextFailed!.retry)) : undefined } : undefined}
+          shuffle={route.shuffleId ? { id: route.shuffleId, scopeLabel: route.shuffleScope, next: route.shuffleMoved?.item ?? route.shuffleNext, moved: route.shuffleMoved != null } : undefined}
+          onShuffleAdvance={(autoAdvanceCount, stoppedAt) => {
+            // Left after its stream stopped early (#586): not watched, it keeps that place.
+            publishWatchState(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
+            const movedFrom = { ...movedOn(route), stoppedAt };
+            if (route.shuffleMoved) setRoute({ ...route.shuffleMoved, autoAdvanceCount, movedFrom });
+            else void advanceShuffleRoute(route.shuffleId!, route.item, autoAdvanceCount, movedFrom);
           }}
-          onPlayNext={(next, autoAdvanceCount) => {
+          onPlayNext={(next, autoAdvanceCount, stoppedAt) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
-            publishOwn(applyWatchedState(route.item, true));
+            publishOwn(stoppedAt == null ? applyWatchedState(route.item, true) : leftForOnDeck(route.item, stoppedAt, false));
             const parentSeries = route.returnTo?.series ?? { Id: route.item.SeriesId ?? "", Name: route.item.SeriesName ?? "Series", Type: "Series" };
-            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed });
+            setRoute({ name: "player", item: next, startPosition: 0, autoAdvanceCount, returnTo: { ...route.returnTo, series: parentSeries, selectedEpisode: next }, back: route.back, borrowed, movedFrom: { ...movedOn(route), stoppedAt } });
           }}
           onPlayOnDeck={(pick, position, ended, exit) => {
             if (route.shuffleId && session) void deleteShuffle(session, route.shuffleId).catch(() => undefined);
@@ -1746,8 +1944,8 @@ export default function App() {
   }
 
   let body;
-  if (sectionBrowse && (section === "home" || section === "movies" || section === "series" || section === "music" || section === "audiobooks")) {
-    body = <SectionBrowseScreen key={`${sectionBrowse.libraryId ?? "home"}-${sectionBrowse.sectionId}`} session={session} args={sectionBrowse} onOpen={openItem} />;
+  if (sectionBrowse && (section === "home" || section === "movies" || section === "series" || section === "music" || section === "audiobooks" || section === "pinned")) {
+    body = <SectionBrowseScreen key={`${sectionBrowse.libraryId ?? "home"}-${sectionBrowse.sectionId}`} session={session} args={sectionBrowse} onOpen={openItem} onShuffle={startShuffle} />;
   }
   else if (section === "home") body = <HomeScreen session={session} onOpen={openItem} onExplore={openSectionBrowse} />;
   else if (section === "forYou") body = <ForYouScreen session={session} onOpen={openItem} />;
@@ -1756,7 +1954,7 @@ export default function App() {
     body = <PersonalScreen session={session} kind={section} onOpen={openItem} />;
   }
   else if (section === "history") body = <HistoryScreen session={session} onOpen={openItem} />;
-  else if (section === "collections") body = <CollectionsScreen key={personalCollection?.id ?? "collections"} session={session} onOpen={openItem} initialCollection={personalCollection ?? undefined} onLeave={() => { leaveOpenedCollection(); }} />;
+  else if (section === "collections") body = <CollectionsScreen key={personalCollection?.id ?? "collections"} session={session} onOpen={openItem} onShuffle={startShuffle} initialCollection={personalCollection ?? undefined} onLeave={() => { leaveOpenedCollection(); }} />;
   else if (section === "profiles") {
     body = (
       <ProfileSelectionScreen
@@ -1777,20 +1975,23 @@ export default function App() {
     body = <LibraryScreen key="all" session={session} libraries={libraries} selectableLibraries onOpen={openItem} onShuffle={startShuffle} />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
-    const sectionLibraries = librariesForSection(section, libraries);
-    // One library at a time (#249): the one picked in the menu, else the first of its type.
-    const openLibrary = sectionLibraries.find(library => library.id === selectedLibraryId) ?? sectionLibraries[0];
+    const sectionLibraries = section === "pinned" ? libraries.filter(library => library.id === selectedLibraryId) : librariesOfGroup(libraries, section);
+    // One library at a time (#249): the one picked in the menu, else the first left under its type.
+    const openLibrary = sectionLibraries.find(library => library.id === selectedLibraryId)
+      ?? groupedLibraries(sectionLibraries, section, readLibraryChoices(session))[0] ?? sectionLibraries[0];
+    // What the page shows: the type's tab, else what the pinned library holds (all of a mixed one).
+    const view = section === "pinned" && openLibrary ? libraryKind(openLibrary) : section;
+    const videoTypes = view === "movies" ? ["Movie"] : view === "series" ? ["Series"] : undefined;
     const matchingLibraries = openLibrary ? [openLibrary] : [];
     if (!matchingLibraries.length) {
       body = <LoadingState label="Loading library" />;
     } else if (libraryLanding === "collections") {
-      const mixedTypes = section === "movies" ? ["Movie"] : section === "series" ? ["Series"] : undefined;
       body = browseDetail?.kind === "collection" ? (
         <LibraryScreen
           key={`collection-${browseDetail.collection.id}`}
           session={session}
           libraries={[browseDetail.library]}
-          itemTypes={browseDetail.library.type.trim().toLowerCase() === "mixed" ? mixedTypes : undefined}
+          itemTypes={browseDetail.library.type.trim().toLowerCase() === "mixed" ? videoTypes : undefined}
           onOpen={openItem}
           onShuffle={startShuffle}
           collection={{ id: browseDetail.collection.id, name: browseDetail.collection.name, source: browseDetail.collection.kind === "user_collection" ? "user_collection" : "library_collection" }}
@@ -1804,7 +2005,7 @@ export default function App() {
           onOpen={({ library, collection }) => setBrowseDetail({ kind: "collection", library, collection })}
         />
       );
-    } else if (section === "audiobooks" && (libraryLanding === "authors" || libraryLanding === "series")) {
+    } else if (view === "audiobooks" && (libraryLanding === "authors" || libraryLanding === "series")) {
       const groupKind: GroupKind = libraryLanding === "authors" ? "author" : "series";
       const library = matchingLibraries[0];
       body = browseDetail?.kind === "group" && browseDetail.groupKind === groupKind ? (
@@ -1850,7 +2051,7 @@ export default function App() {
           key={`${section}-${libraryLanding}-${matchingLibraries.map(library => library.id).join(",")}`}
           session={session}
           libraries={matchingLibraries}
-          itemTypes={section === "movies" ? ["Movie"] : section === "series" ? ["Series"] : undefined}
+          itemTypes={videoTypes}
           onOpen={openItem}
           onShuffle={startShuffle}
           presetKey={libraryLanding === "alphabet" || libraryLanding === "genres" ? libraryLanding : undefined}
@@ -1863,19 +2064,23 @@ export default function App() {
 
   // Read on every render: leaving Settings renders the app, so a change there shows at once.
   const inMenu = menuLibraries(libraries, audiobooksShown());
+  const libraryChoices = readLibraryChoices(session);
 
   return (
-    <div className={`app-shell ${section === "library" || (["movies", "series", "music", "audiobooks"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
+    <div className={`app-shell ${section === "library" || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
       {section !== "settings" && section !== "profiles" && <TopNav
         active={section}
         libraries={inMenu}
+        libraryChoices={libraryChoices}
+        activeLibraryId={selectedLibraryId}
         requestsAvailable={childsApp(session) ? false : requestsAvailable}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
           forgetPlaces();
-          const nextLibraries = librariesForSection(next, inMenu);
-          if (nextLibraries.length) {
+          const nextLibraries = groupedLibraries(inMenu, next, libraryChoices);
+          if (next === "pinned") setSelectedLibraryId(libraryId ?? null);
+          else if (nextLibraries.length) {
             // The tab itself (no library chosen) keeps the open library, else opens the first.
             const keep = libraryId == null && next === section && nextLibraries.some(library => library.id === selectedLibraryId);
             setSelectedLibraryId(libraryId ?? (keep ? selectedLibraryId : nextLibraries[0].id));

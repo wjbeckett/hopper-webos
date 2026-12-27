@@ -894,7 +894,9 @@ textarea:hover:not(:focus) {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-24) var(--space-20);
 }
-.browse-load-more { display: flex; justify-content: center; padding: 18px 0 42px; }
+.browse-load-more { display: flex; justify-content: center; align-items: center; gap: 24px; padding: 18px 0 42px; }
+/* The button lines up with the message, and scrolling to it leaves room below for its focus ring. */
+.browse-load-more .tv-button { margin-top: 0; scroll-margin-bottom: 24px; }
 /* Music Genres: a heading over one sliding row of genre chips (Android's GenreChipCloud). */
 .library-genres-title { margin: 4px 0 0; color: var(--muted-foreground); font-size: var(--text-20); font-weight: calc(600 + var(--font-weight-boost)); }
 
@@ -1575,6 +1577,13 @@ textarea:hover:not(:focus) {
 .player-next-up-scope svg { width: 32px; height: 32px; fill: currentColor; }
 .player-next-up-pick { align-self: flex-start; min-width: 520px; }
 .player-next-up-error { margin: 0; color: #ffb4ab; font-size: var(--player-text-31); }
+/* A card that says what went wrong (#586, #587) closes its rows up, so a shuffle's fits, and keeps
+   the failed start's line clear of the description above it. */
+.player-next-up-panel.has-note { gap: var(--space-16); }
+.player-next-up-panel.has-note .player-next-up-error { margin-top: 16px; }
+/* Why the stream stopped before the title did (#586). */
+.player-next-up-early { color: #ffb4ab; font-size: var(--player-text-31); }
+.player-next-up-early strong, .player-next-up-early span { display: block; }
 /* The page a film ends on (#446): the Up Next card, with the rating under its picture and three similar
    titles under its panel, on the same grid of five cards. */
 .player-ending { justify-content: center; }
@@ -1805,6 +1814,14 @@ textarea:hover:not(:focus) {
 .wide-login-card {
   width: min(760px, 86vw);
 }
+
+/* A saved server that can't be used (#598). */
+.server-recovery-server { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: 16px 20px; border-radius: var(--radius-16); background: rgba(255,255,255,.06); }
+.server-recovery-server span { display: grid; gap: var(--space-4); min-width: 0; overflow-wrap: anywhere; }
+.server-recovery-server small { font-size: var(--text-20); opacity: .62; }
+.server-recovery-server b { flex-shrink: 0; font-size: var(--text-20); }
+.server-recovery-message { min-height: 1.5em; margin: 0; }
+.server-recovery-actions { display: flex; flex-wrap: wrap; gap: var(--space-16); margin-top: 16px; }
 
 /* Phone setup: copy on the left, three numbered steps with pictures on the right
    (Android TvMarqueeSetupSteps, at 1080p sizes). */
@@ -2180,6 +2197,11 @@ textarea:hover:not(:focus) {
   font-weight: calc(550 + var(--font-weight-boost));
 }
 
+/* An episode's line stays on one: its name gives up width, so the length and time left fit (#522). */
+.home-featured-metadata.episode { align-self: stretch; flex-wrap: nowrap; white-space: nowrap; }
+.home-featured-metadata.episode > * { flex-shrink: 0; }
+.home-featured-metadata.episode > .home-featured-episode-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 .home-featured-metadata span + span::before {
   content: "·";
   margin-right: 10px;
@@ -2435,6 +2457,14 @@ textarea:hover:not(:focus) {
   margin: 20px 0 24px;
   font-size: clamp(2rem, 3vw, 3rem);
 }
+
+/* Shuffle beside a collection's name, or a collection row's title (#596). */
+.collection-title-row, .section-title-shuffle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-24); }
+/* The space below clears a focused card's scale, so Up from it finds the row above (data-nav-row). */
+.collection-title-row { margin: 20px 0 32px; }
+.collection-screen .collection-title-row .collection-title { margin: 0; }
+.collection-title-row h1, .section-title-shuffle h1 { min-width: 0; }
+.collection-title-row .browse-shuffle, .section-title-shuffle .browse-shuffle { flex-shrink: 0; }
 
 .collection-card {
   min-width: 0;
@@ -2850,6 +2880,50 @@ textarea:hover:not(:focus) {
   line-height: 1;
   white-space: nowrap;
   transition: color .15s ease, background-color .15s ease, border-color .15s ease;
+}
+
+/* A pinned library's name (#621): cut short past this, never off the screen. */
+.nav-item-name {
+  display: block;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+
+.tv-nav nav.is-crowded {
+  justify-content: flex-start;
+}
+
+/* More lists several long names (#621): wider than a type's menu, so they wrap less. */
+.nav-entry-more > .nav-callout {
+  min-width: 360px;
+}
+
+/* A hidden copy of the pinned names, to measure how many fit. Clipped to nothing, or a long row
+   of them would widen the page. */
+.nav-measure-clip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.nav-measure {
+  width: max-content;
+  display: flex;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.nav-measure > span {
+  padding: 0 16px;
+  border: 1px solid transparent;
+  font-size: var(--text-20);
+  font-weight: calc(600 + var(--font-weight-boost));
 }
 
 .nav-item.active {
@@ -3898,7 +3972,8 @@ textarea:hover:not(:focus) {
     gap: var(--space-4);
   }
 
-  .nav-item {
+  .nav-item,
+  .nav-measure > span {
     padding-left: 14px;
     padding-right: 14px;
   }
@@ -5051,11 +5126,38 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .home-sections-button.compact { width: 76px; min-width: 76px; padding: 0; }
 .home-sections-button:focus { background: var(--foreground); color: #000; border-color: transparent; transform: scale(1.04); outline: none; }
 .home-sections-button:disabled { background: rgba(255,255,255,.04); color: rgba(255,255,255,.28); }
-.home-sections-icon { width: 36px; height: 36px; }
+.home-sections-icon, .home-sections-button .tv-button-icon { width: 36px; height: 36px; }
 .home-sections-list { display: flex; flex-direction: column; gap: var(--space-8); flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px; }
 .home-sections-row { padding: 12px 24px; flex-shrink: 0; }
 .home-sections-message { margin: 0; height: 200px; display: flex; align-items: center; justify-content: center; font-size: var(--text-28); color: var(--text-dim); }
 .home-sections-footer { margin: 0; font-size: var(--text-28); line-height: 2.25rem; color: var(--text-dim); }
+.home-sections-name { display: flex; align-items: center; gap: var(--space-12); min-width: 0; }
+.home-sections-name strong { min-width: 0; }
+.home-sections-name em { flex-shrink: 0; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,.16); color: var(--white); font-size: var(--text-28); line-height: 2rem; font-style: normal; }
+.home-sections-reset { flex-shrink: 0; }
+/* Over the editor (#595). */
+.home-sections-scrim.details-more-scrim, .home-sections-scrim .details-more-scrim { z-index: 60; background: rgba(0,0,0,.88); }
+.home-sections-options { width: min(720px, 80vw); gap: var(--space-12); padding: 36px !important; }
+.home-sections-options h2 { font-size: var(--text-28); line-height: 2.25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.add-row-picker { position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column; gap: var(--space-16); padding: 36px 96px 0; box-sizing: border-box; background: #000; }
+.add-row-head { display: flex; align-items: center; justify-content: space-between; }
+.add-row-head h1 { margin: 0; font-size: var(--text-42); line-height: 3.25rem; font-weight: calc(600 + var(--font-weight-boost)); color: var(--white); }
+.add-row-tabs { display: flex; gap: var(--space-16); }
+.add-row-tabs .home-sections-button[aria-pressed="true"]:not(:focus) { background: rgba(255,255,255,.22); }
+.add-row-notice { margin: 0; font-size: var(--text-28); color: var(--text-soft); }
+.add-row-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px 48px; }
+.add-row-list::-webkit-scrollbar { display: none; }
+.add-row-list h2 { margin: 16px 0 12px; font-size: var(--text-28); line-height: 2.25rem; color: var(--text-dim); }
+.add-row-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-16); }
+.add-row-card { display: flex; align-items: center; gap: var(--space-16); height: 156px; padding: 12px 20px; box-sizing: border-box; border-radius: var(--radius-12); border: 2px solid rgba(255,255,255,.09); background: rgba(255,255,255,.07); color: var(--white); font-family: inherit; text-align: left; }
+.add-row-card:focus { background: var(--foreground); color: #000; border-color: transparent; transform: scale(1.03); outline: none; }
+.add-row-card > svg { flex-shrink: 0; }
+.add-row-art { display: flex; align-items: center; justify-content: center; flex: 0 0 84px; height: 124px; overflow: hidden; border-radius: 8px; background: rgba(128,128,128,.25); }
+.add-row-art img { width: 100%; height: 100%; object-fit: cover; }
+.add-row-text { display: flex; flex: 1; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.add-row-text strong { font-size: var(--text-28); line-height: 2.125rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.add-row-text small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--text-24); line-height: 1.875rem; opacity: .75; }
+.add-row-status { display: flex; align-items: center; gap: var(--space-24); min-height: 76px; font-size: var(--text-28); color: var(--text-dim); }
 
 .settings-footer { margin: 4px 0 0; padding: 0 24px; font-size: var(--text-28); line-height: 2.25rem; color: var(--text-dim); }
 
@@ -6437,6 +6539,21 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
   animation: remote-status-turn .9s linear infinite;
 }
 @keyframes remote-status-turn { to { transform: rotate(360deg); } }
+
+/* A series' episodes in the Watch Party picker (#592): the episode in focus over the season tabs
+   and the episode row. The text lines keep their heights, so the row never moves. */
+.party-episodes-page { display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 24px; }
+.party-episodes-strip { position: absolute; top: 44px; right: var(--edge); left: var(--edge); display: flex; align-items: center; justify-content: space-between; }
+.party-episodes-strip .tv-button { margin-top: 0; }
+.party-episodes-hero { position: relative; width: 1000px; padding-left: var(--edge); }
+.party-episodes-hero h1 { margin: 0 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-48); line-height: 1.15; font-weight: calc(700 + var(--font-weight-boost)); }
+.party-episodes-hero .party-facts,
+.party-episodes-seen { height: 1.6em; overflow: hidden; white-space: pre; text-overflow: ellipsis; font-size: var(--text-20); line-height: 1.6; }
+.party-episodes-hero .party-overview { height: 4.5em; margin: 6px 0 0; -webkit-line-clamp: 3; line-height: 1.5; }
+.party-episodes-page .season-tabs,
+.party-episodes-page .episode-rail { position: relative; flex: 0 0 auto; margin: 0; padding-left: var(--edge); padding-right: var(--edge); }
+.party-episodes-page .episode-rail { min-height: 290px; }
+.party-episodes-status { position: absolute; left: var(--edge); bottom: 110px; font-size: var(--text-20); }
 
 /* The Devices picker (#526), over the player or whatever is under it: Android TV's two columns. */
 .remote-picker { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 130; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.72); font-family: var(--font-body); color: var(--foreground); }
