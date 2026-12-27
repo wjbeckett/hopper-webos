@@ -71,6 +71,21 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
   const cardRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  // The remote's Play on the focused card (#517): the menu's Play, without the menu.
+  const playKey = useRef(() => {});
+  playKey.current = () => {
+    if (!playable) return;
+    checkSpeedBeforePlay(session);
+    prewarmPlayback(session);
+    onOpen({ play: true });
+  };
+  useEffect(() => {
+    const card = cardRef.current;
+    const play = () => playKey.current();
+    card?.addEventListener("silo:play-card", play);
+    return () => card?.removeEventListener("silo:play-card", play);
+  }, []);
+
   useEffect(() => {
     const onOpenMenu = (event: Event) => {
       if (!(event.target instanceof HTMLElement)) return;
