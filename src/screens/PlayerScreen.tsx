@@ -92,6 +92,7 @@ import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
 import { NEXT_START_LIMIT_MS, nextStartFailureText } from "../core/nextStart";
 import { EarlyEnd, endCreditsStart, endedEarly } from "../core/earlyEnd";
+import { chapterLeft, chapterSleep, type ChapterSleep } from "../core/chapterSleep";
 import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../core/chapters";
 import { endsWithPage } from "../core/filmEnding";
 import { placeViewerSeek, ReplacementSeeks, type Replacement } from "../core/replacementSeek";
@@ -141,6 +142,8 @@ const PASSING_ERROR_MS = 6000;
 const SKIP_FEEDBACK_HIDE_MS = 1200;
 /** A pause this soon after the viewer asked the Watch Party for one is theirs. */
 const PARTY_PAUSE_ANSWER_MS = 5000;
+/** How often the End of chapter sleep timer reads the position (#594). */
+const CHAPTER_SLEEP_TICK_MS = 200;
 /** The sleep timer pauses this TV itself when its group's Pause hasn't arrived by now (#526). */
 const SLEEP_GROUP_MS = 5000;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
@@ -449,8 +452,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (remote?.sleepDeadline != null) sleepCarry.deadline = remote.sleepDeadline;
     return sleepCarry.deadline;
   });
-  const changeSleepTimer = (deadline: number | null) => { sleepCarry.deadline = deadline; setSleepDeadline(deadline); };
+  const changeSleepTimer = (deadline: number | null) => { sleepCarry.deadline = deadline; setSleepDeadline(deadline); setChapterSleepOn(false); };
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
+  // An audiobook's End of chapter (#594) follows the position rather than a deadline.
+  const [chapterSleepOn, setChapterSleepOn] = useState(false);
+  const [chapterSleepLeft, setChapterSleepLeft] = useState<number | null>(null);
+  const chapterSleepState = useRef<ChapterSleep | null>(null);
+  /** Reads the chapter timer, and pauses when it is time: true then. `ended` is the media's end. */
+  const checkChapterSleep = useRef<(ended: boolean) => boolean>(() => false);
   const [playerStats, setPlayerStats] = useState<{ totalFrames?: number; droppedFrames?: number; resolution?: string; decodedFps?: number }>({});
   // The view inside the open menu: the menu's own list, or (from Playback) Chapters, Info or Stats.
   const [hudTab, setHudTab] = useState<HudTab>("Video");
@@ -581,6 +590,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [sleepDeadline]);
+
+  useEffect(() => {
+    chapterSleepState.current = null;
+    if (!chapterSleepOn) { setChapterSleepLeft(null); return; }
+    checkChapterSleep.current(false);
+    const timer = window.setInterval(() => checkChapterSleep.current(false), CHAPTER_SLEEP_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [chapterSleepOn]);
 
   useEffect(() => {
     // How fast the TV decodes this plan (#252), logged once after 20 s of unbroken playback so a
@@ -1483,6 +1500,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (replacementSeeks.current.held != null) return;
     // A stream that stopped before the title did is no end (#586).
     if (handleEarlyEnd.current()) return;
+    // The sleep timer's chapter ended with its file (#594): the next part isn't loaded.
+    if (checkChapterSleep.current(true)) return;
     // In a party the room decides what follows; the player stays on the last frame.
     if (partyRef.current) return;
     // A part of a book ended: play the next part from its start, as Android TV does (#285).
@@ -2936,6 +2955,35 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       .finally(() => setBusy(false));
   };
 
+  checkChapterSleep.current = ended => {
+    const video = videoRef.current;
+    if (!chapterSleepOn || !video) return false;
+    const current = book.current;
+    const step = chapterSleep(chapterSleepState.current, {
+      chapters: playingFile?.chapters ?? [],
+      file: playingFile?.file_id,
+      total: playingFile?.duration || video.duration || 0,
+      lastFile: !current || current.index === current.parts.length - 1,
+      position: sourcePosition(),
+      now: performance.now(),
+      rate: video.playbackRate || 1,
+      playing: !video.paused && !video.ended,
+      ended
+    });
+    if (step.kind === "wait") {
+      chapterSleepState.current = step.state;
+      setChapterSleepLeft(Math.ceil(step.left));
+      return false;
+    }
+    chapterSleepState.current = null;
+    setChapterSleepOn(false);
+    if (step.kind === "off") return false;
+    pauseVideo();
+    slept.current = true;
+    setUpNextCountdown(null);
+    return true;
+  };
+
   /**
    * The stream hasn't been told to play: Silo hasn't answered the start yet (#574), or the TV's
    * player or hls.js is still loading it (#357). The video reads as paused then, whatever the viewer
@@ -2978,6 +3026,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     pausedBeforeStart.current = false;
     pauses.current.asked = false;
     remotePort.released();
+    // A part of a book left at its end by the sleep timer (#594): Play goes on to the next one.
+    if (video.ended && book.current && book.current.index < book.current.parts.length - 1) { playBookPart.current(book.current.index + 1); return; }
     if (notPlayingYet()) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
       setPlaying(true);
@@ -4244,6 +4294,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     playOnDeckRef.current({ ...episode, SeriesId: episode.SeriesId ?? item.SeriesId, SeriesName: episode.SeriesName ?? item.SeriesName });
   }, [item]);
+  const chapterEndOffered = item.Type?.toLowerCase() === "audiobook" ? chapterLeft(chapters, position, playingFile?.duration || duration) : null;
+  const sleepShown = sleepRemaining ?? (chapterSleepOn ? chapterSleepLeft : null);
   const pickChapter = (chapter: Chapter) => { userSeek(chapter.start_seconds); closePanel(); };
   /** Under the buttons and in the Playback menu, one at a time. */
   const chapterStrip = <ChapterPictures session={session} chapters={chapters} current={currentChapterIndex} hideAhead={hideUnwatchedImages && item.Type === "Episode" && item.UserData?.Played !== true} previewAt={chapterPreview} previews={trickplay} previewVersion={sheetsVersion} clock={formatClock} onPick={pickChapter} />;
@@ -4577,7 +4629,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
     <div className={`player-chrome ${cleanSeek || (hud && (started || startTouched || audioOnly)) ? "visible" : ""}`} data-timeline-only={timelineOnly.current || undefined} data-raised={panel === "chapters"} data-info={infoOpen || undefined}>
       <div className="player-scrim" />
-      {sleepRemaining != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepRemaining)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepRemaining)}</span></div> : null}
+      {sleepShown != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepShown)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepShown)}</span></div> : null}
       <div className="player-overlay-block">
         {eyebrowText ? <div className="player-eyebrow">{eyebrowText}</div> : null}
         <div className="player-title-row">
@@ -4792,10 +4844,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           <div><div className="player-hud-eyebrow">Playback</div>
             {devicesOffered ? <button data-tv-focusable="true" data-hud-row="devices" className="option-row" onClick={() => openDevices(plan!.session_id)}><span>Devices</span></button> : null}
             {item.Type === "Episode" && nextUpEnabled ? <button data-tv-focusable="true" data-hud-row="auto-play" className="option-row" onClick={toggleAutoPlayNext}><span>Auto-play next episode</span><small>{autoPlayNext ? "On" : "Off"}</small></button> : null}
-            <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) }))], sleepDeadline != null ? "cancel" : "off", "sleep-timer", value => {
+            <button data-tv-focusable="true" data-hud-row="sleep-timer" className="option-row" onClick={() => presentHudPicker("Sleep timer", [...(sleepDeadline != null || chapterSleepOn ? [{ label: "Cancel timer", value: "cancel" }] : []), { label: "Off", value: "off" }, ...[15, 30, 45, 60, 90].map(minutes => ({ label: minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}` : `${minutes}m`, value: String(minutes) })), ...(chapterEndOffered != null ? [{ label: `End of chapter (${formatClock(Math.ceil(chapterEndOffered))} left)`, value: "chapter" }] : [])], sleepDeadline != null || chapterSleepOn ? "cancel" : "off", "sleep-timer", value => {
               if (value === "cancel" || value === "off") changeSleepTimer(null);
+              else if (value === "chapter") { changeSleepTimer(null); setChapterSleepOn(true); }
               else { const minutes = Number(value); if ([15, 30, 45, 60, 90].includes(minutes)) changeSleepTimer(Date.now() + minutes * 60_000); }
-            })}><span>Sleep timer</span><small>{sleepRemaining == null ? "Off" : `Sleeping in ${Math.floor(sleepRemaining / 60)}m ${sleepRemaining % 60}s`}</small></button>
+            })}><span>Sleep timer</span><small>{sleepShown == null ? "Off" : `${chapterSleepOn ? "End of chapter" : "Sleeping"} in ${Math.floor(sleepShown / 60)}m ${sleepShown % 60}s`}</small></button>
             {plan ? <button data-tv-focusable="true" data-hud-row="stats" className="option-row" onClick={() => openPlaybackView("Stats")}><span>Stats</span></button> : null}
           </div>
         </div> : null}
