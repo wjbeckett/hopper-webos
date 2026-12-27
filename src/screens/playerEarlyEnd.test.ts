@@ -243,4 +243,22 @@ describe("a stream that stops before the title does (#586)", () => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaStop", keyCode: 413, bubbles: true })); });
     expect(onBack).toHaveBeenCalledWith(600, expect.anything());
   });
+
+  it.each([
+    ["Keep Watching", async () => { await act(async () => button("Keep Watching")!.click()); }],
+    ["a seek that finds the session gone", async () => {
+      vi.mocked(replanPlaybackV3).mockReset().mockRejectedValueOnce(lost("/playback/S1/replan"));
+      await act(async () => { phone().command({ name: "seek", seconds: 300 } as never); });
+    }]
+  ])("plays at %s, whatever pause was pressed over the card", async (_name, ask) => {
+    await open("original_http");
+    await end(600);
+    await act(async () => { phone().command({ name: "pause" } as never); });
+    await ask();
+    await reopened();
+    await vi.waitFor(() => expect(starts).toBe(2));
+    play.mockClear();
+    await load();
+    expect(play).toHaveBeenCalled();
+  });
 });
