@@ -87,10 +87,13 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
         setRows(picker);
         setPersonal(mine);
       })
-      .catch(cause => {
+      // Continue Watching is in before loading ends: arriving later, above Home's rows, it
+      // would push a focused card down.
+      .catch(async cause => {
         if (!alive) return;
         setRowsError(partyErrorText(errorStatus(cause), "Couldn't load suggestions."));
-        own.then(mine => { if (alive) setPersonal(mine); });
+        const mine = await own;
+        if (alive) setPersonal(mine);
       })
       .finally(() => { if (alive) setRowsLoading(false); });
     return () => { alive = false; };
@@ -138,7 +141,11 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   useEffect(() => {
     const onKey = () => { moved.current = true; };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("mousemove", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("mousemove", onKey, true);
+    };
   }, []);
   const firstShelf = shelves[0]?.key;
   useEffect(() => {
