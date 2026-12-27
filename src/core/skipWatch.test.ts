@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IN_PLACE_RULES, NEW_STREAM_RULE, skipLanded, SkipWatch, type SkipOutcome, type SkipSample, bufferedEndAt } from "./skipWatch";
+import { HLS_JS_RECOVERY_RULE, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch, type SkipOutcome, type SkipSample, bufferedEndAt } from "./skipWatch";
 
 /** Samples every 250 ms until there is an outcome or `seconds` have passed. */
 function run(seconds: number, at: (second: number) => Partial<SkipSample>, watch = new SkipWatch(NEW_STREAM_RULE, 0)): SkipOutcome | null {
@@ -80,5 +80,43 @@ describe("bufferedEndAt", () => {
 
   it("allows for a range that starts a hair after the position", () => {
     expect(bufferedEndAt(ranges([10.04, 20]), 10)).toBe(20);
+  });
+});
+
+describe("replacementWatchRule", () => {
+  it("watches a seek's new stream in the TV's own player, as before (#416)", () => {
+    expect(replacementWatchRule({ hls: true, tvPlayer: true, seek: true, recovery: false })).toBe(NEW_STREAM_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: false, seek: true, recovery: false })).toBeNull();
+    expect(replacementWatchRule({ hls: true, tvPlayer: true, seek: false, recovery: false })).toBeNull();
+  });
+
+  it("watches a stream a recovery started, in either HLS player (#633)", () => {
+    expect(replacementWatchRule({ hls: true, tvPlayer: true, seek: false, recovery: true })).toBe(NEW_STREAM_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: false, seek: false, recovery: true })).toBe(HLS_JS_RECOVERY_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: false, seek: true, recovery: true })).toBe(HLS_JS_RECOVERY_RULE);
+  });
+
+  it("leaves a stream that isn't HLS alone: direct play, and an audio-only file's progressive MP4", () => {
+    expect(replacementWatchRule({ hls: false, tvPlayer: false, seek: true, recovery: true })).toBeNull();
+    expect(replacementWatchRule({ hls: false, tvPlayer: false, seek: false, recovery: true })).toBeNull();
+  });
+});
+
+describe("HLS_JS_RECOVERY_RULE", () => {
+  const watch = () => new SkipWatch(HLS_JS_RECOVERY_RULE, 0);
+
+  it("gives hls.js its slowest measured start on a TV", () => {
+    // webOS 22: 30 s buffered by 4.4 s, the clock moving at 8.7 s; starts took up to 11.8 s.
+    expect(run(30, s => ({ bufferedEnd: s < 4.4 ? null : 30, currentTime: Math.max(0, s - 11.8) }), watch())).toMatchObject({ kind: "moved" });
+  });
+
+  it("calls a start that buffers nothing it can play stuck, well before 40 s", () => {
+    // bufferAppendNoProgress, over and over: nothing buffered where playback is.
+    expect(run(24.5, () => ({}), watch())).toBeNull();
+    expect(run(60, () => ({}), watch())).toEqual({ kind: "stuck", reason: "nothing-buffered", afterMs: 25000 });
+  });
+
+  it("calls a start whose buffer stopped growing stuck after 20 s", () => {
+    expect(run(60, s => ({ bufferedEnd: s < 2 ? null : 4 }), watch())).toEqual({ kind: "stuck", reason: "standing", afterMs: 20000 });
   });
 });

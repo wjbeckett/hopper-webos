@@ -284,6 +284,12 @@ export function playingVersion<T extends { file_id: number }>(versions: readonly
   return same(requested?.file_id) ? requested : versions?.find(file => same(file.file_id)) ?? requested;
 }
 export const isDirectPlay = (plan: PlaybackPlan | undefined) => plan?.delivery === "original_http";
+/**
+ * A stream played over HLS, by the TV's own player or hls.js. Not one the TV opens as a file: direct
+ * play, and the progressive MP4 Silo makes of an audio-only file (#280).
+ */
+export const isHlsStream = (plan: Pick<PlaybackPlan, "stream">) =>
+  plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(plan.stream.url);
 
 /**
  * Direct play of a non-default audio track (#265). With `client_selected_audio_track_v1` on

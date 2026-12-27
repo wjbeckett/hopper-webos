@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
+import { classifyPlaybackFailure, countStreamFailure, recoveryStep } from "./playbackFailure";
 
 describe("classifyPlaybackFailure", () => {
   it("treats media errors 3 and 4 as decoder failures", () => {
@@ -35,6 +35,24 @@ describe("recoveryStep", () => {
     expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 1, dolby: false })).toBe("replan");
     expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 2, dolby: false })).toBe("give_up");
     expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 2, dolby: true })).toBe("without_dolby");
+    expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 3, dolby: true })).toBe("give_up");
+  });
+});
+
+describe("countStreamFailure", () => {
+  it("starts over after a minute between failures, once the stream played in between", () => {
+    const failures = { count: 0, at: 0 };
+    expect(countStreamFailure(failures, 1_000, false)).toBe(1);
+    expect(countStreamFailure(failures, 30_000, false)).toBe(2);
+    expect(countStreamFailure(failures, 95_000, false)).toBe(1);
+  });
+
+  it("keeps counting while a recovery's stream hasn't played, however slow each round is (#633)", () => {
+    // A replan Silo answers after 40 s, then a stream the watch gives up on after 25 s: over a minute a round.
+    const failures = { count: 0, at: 0 };
+    expect(countStreamFailure(failures, 1_000, false)).toBe(1);
+    expect(countStreamFailure(failures, 66_000, true)).toBe(2);
+    expect(countStreamFailure(failures, 131_000, true)).toBe(3);
     expect(recoveryStep({ direct: false, directGivenUp: false, attempt: 3, dolby: true })).toBe("give_up");
   });
 });

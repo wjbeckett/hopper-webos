@@ -23,6 +23,28 @@ export type SkipRule = {
 export const NEW_STREAM_RULE: SkipRule = { minMs: 12_000, stillMs: 6_000, emptyMs: 20_000 };
 
 /**
+ * A stream that hls.js starts after a recovery (#633): the TV's own player failed, or a skip or an
+ * earlier recovery never played. hls.js reports a stream that fails outright, but on webOS 22 one
+ * started part-way through a film sat on the spinner for 40 s and more, logging only
+ * `bufferAppendNoProgress`, which isn't fatal. Healthy hls.js starts on that TV moved after 5.1 to
+ * 11.8 s (docs/PERFORMANCE.md), so this waits longer than a new stream in the TV's player.
+ */
+export const HLS_JS_RECOVERY_RULE: SkipRule = { minMs: 20_000, stillMs: 6_000, emptyMs: 25_000 };
+
+/**
+ * Which rule watches a stream a replacement has just installed, or null for none. The TV's own HLS
+ * player is watched whenever a viewer's seek came with the replacement (#416), as before. A stream a
+ * recovery started is watched in either HLS player (#633): before, nothing looked at one hls.js played,
+ * so a recovery that never played stayed on the spinner. A stream that isn't HLS (direct play, the
+ * progressive MP4 of an audio-only file) isn't watched.
+ */
+export function replacementWatchRule({ hls, tvPlayer, seek, recovery }: { hls: boolean; tvPlayer: boolean; seek: boolean; recovery: boolean }): SkipRule | null {
+  if (!hls) return null;
+  if (tvPlayer) return seek || recovery ? NEW_STREAM_RULE : null;
+  return recovery ? HLS_JS_RECOVERY_RULE : null;
+}
+
+/**
  * A skip inside the stream that is playing (#425), by what said the target was there. Short, because
  * the way out is the new stream every skip used to ask for: `buffered` needs nothing fetched,
  * `seekable` needs the listed segments. `plan` is a seek the plan itself allows, possibly past what

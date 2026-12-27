@@ -11,6 +11,22 @@ const DECODER_DETAILS = new Set([
   "fragDecryptError"
 ]);
 
+/** Failures further apart than this are counted afresh: the stream played in between. */
+export const STREAM_FAILURE_WINDOW_MS = 60_000;
+
+/**
+ * Counts a stream failure into `failures` and returns the attempt it is. Failures close together
+ * count up. So does every failure while a stream a recovery started hasn't played yet
+ * (`unplayedRecovery`), however long apart (#633): a replan that takes Silo half a minute, followed by
+ * a stream that never plays, would otherwise start over at 1 every time and never reach the error.
+ */
+export function countStreamFailure(failures: { count: number; at: number }, now: number, unplayedRecovery: boolean): number {
+  if (!unplayedRecovery && now - failures.at > STREAM_FAILURE_WINDOW_MS) failures.count = 0;
+  failures.at = now;
+  failures.count += 1;
+  return failures.count;
+}
+
 /**
  * What to try after a stream failed. A direct-played file goes to HLS first, once per player: Silo
  * may keep sending the file, and nothing would end that. After that, `attempt` counts failures close
