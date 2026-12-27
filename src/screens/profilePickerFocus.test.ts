@@ -100,3 +100,31 @@ describe("Left and Right in the profile form (#636)", () => {
     expect(document.activeElement).toBe(button(to));
   });
 });
+
+describe("the PIN's Remove in the profile form (#636)", () => {
+  let uninstall: () => void;
+  beforeEach(() => {
+    uninstall = installSpatialNavigation();
+    // The form with and without the avatar picker above the name.
+    host.innerHTML = `<main class="content-screen"><div class="profile-form-body"><div class="profile-form">
+      <section class="profile-form-section"><button data-tv-focusable="true">Cow</button></section>
+      <section class="profile-form-section"><input class="profile-form-input" data-tv-focusable="true" aria-label="Profile name"></section>
+      <section class="profile-form-section"><div class="profile-form-section-head"><button data-tv-focusable="true">Remove</button></div>
+        <input class="profile-form-input" type="password" data-tv-focusable="true" aria-label="PIN"></section>
+      <button class="profile-form-switch" data-tv-focusable="true">Child Profile</button>
+    </div></div></main>`;
+  });
+  afterEach(() => uninstall());
+  const control = (label: string) => host.querySelector<HTMLElement>(`input[aria-label='${label}']`) ?? button(label);
+
+  it.each([
+    ["Profile name", "ArrowDown", "Remove"],
+    ["Remove", "ArrowDown", "PIN"],
+    ["PIN", "ArrowUp", "Remove"],
+    ["Remove", "ArrowUp", "Profile name"]
+  ])("from %s, %s goes to %s", async (from, key, to) => {
+    control(from).focus();
+    await press(key);
+    expect(document.activeElement).toBe(control(to));
+  });
+});

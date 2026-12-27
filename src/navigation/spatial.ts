@@ -1283,6 +1283,24 @@ export function installSpatialNavigation() {
       }
     }
 
+    // The profile form's "Remove" PIN button stands at the end of its heading, off the line of the
+    // controls around it, so it is given its place: between the name and the PIN (#636).
+    const removePin = document.querySelector<HTMLElement>(".profile-form-section-head button");
+    if (removePin && (direction === "up" || direction === "down")) {
+      const chain = [
+        document.querySelector<HTMLElement>(".profile-form-input:not([type='password'])"),
+        removePin,
+        removePin.closest(".profile-form-section")?.querySelector<HTMLElement>("input")
+      ];
+      const at = chain.indexOf(current);
+      const next = at < 0 ? undefined : chain[at + (direction === "down" ? 1 : -1)];
+      if (next) {
+        focusElement(next);
+        event.preventDefault();
+        return;
+      }
+    }
+
     // A row of controls marked data-nav-row (Calendar's filters and week, #152). Left and Right stay
     // in the row and stop at its ends, rather than scoring the top menu or the row below as nearer
     // than a control far along the same row. Up and Down go to the next marked row in that direction,
