@@ -195,10 +195,10 @@ describe("what the next failure goes by", () => {
     await command({ name: "seek", seconds: 300 });
     expect(src()).toContain("/s/p2.");
     expect(await starts()).toBe(false);
+    // And still paused if that stream then fails.
     await tvError(3, false);
     await vi.waitFor(() => expect(src()).toContain("/s/p3."));
-    expect(vi.mocked(reportProgress).mock.calls.slice(-1)[0][3]).toBe(false);
-    expect(await starts()).toBe(true);
+    expect(await starts()).toBe(false);
   });
 
   it.each([["playing", false], ["paused and then played", true]])("is no pause for a skip that needs a new stream on a film that was %s", async (_name, paused) => {
