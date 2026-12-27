@@ -727,6 +727,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const trickplayReadAt = useRef(0);
   // The playing file's audio tracks, for the player's own track switch on direct play (#265).
   const playingAudioTracks = useRef<AudioTrack[]>([]);
+  // And the watch detail's choice for it, so a start turns on the track the player shows (#666).
+  const playingEffectiveAudio = useRef<number | undefined>(undefined);
   const trickplayFile = useRef<number | undefined>(undefined);
   const nonceRef = useRef(0);
   const [trickplay, setTrickplay] = useState<Trickplay | null>(null);
@@ -981,11 +983,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * there is nothing to do or it was done; false when the player's tracks can't be matched to Silo's.
    */
   const enableAudioTrack = useCallback((video: HTMLVideoElement, index: number | undefined) => {
-    const list = (video as HTMLVideoElement & { audioTracks?: { length: number; [n: number]: { enabled: boolean } } }).audioTracks;
+    const list = (video as HTMLVideoElement & { audioTracks?: { length: number; [n: number]: { enabled: boolean; language?: string; label?: string } } }).audioTracks;
     if (index == null || !list || list.length < 2) return true;
-    const target = elementAudioTrack(playingAudioTracks.current, list.length, index);
+    const element: Array<{ language?: string; label?: string }> = [];
+    for (let i = 0; i < list.length; i += 1) element.push({ language: list[i].language, label: list[i].label });
+    const target = elementAudioTrack(playingAudioTracks.current, element, index);
     if (target == null) {
-      clientDiagnostic("direct play audio track not matched", { index, playerTracks: list.length, fileTracks: playingAudioTracks.current.map(track => track.codec) });
+      clientDiagnostic("direct play audio track not matched", { index, playerTracks: element.map(track => track.language || "?"), fileTracks: playingAudioTracks.current.map(track => `${track.language || "?"} ${track.codec ?? ""}`.trim()) });
       return false;
     }
     for (let i = 0; i < list.length; i += 1) list[i].enabled = i === target;
@@ -1278,13 +1282,18 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const beginNative = () => {
       awaitingStart.current = false;
       if (startAt > 0) video.currentTime = startAt;
-      // Direct play of a chosen track (#265): Silo sent the file as it is, so turn the track on here.
-      if (isDirectPlay(next.plan) && !enableAudioTrack(video, next.plan.selected_tracks.audio?.index)) {
-        const tracks = playingAudioTracks.current;
-        const chosen = next.plan.selected_tracks.audio?.index;
-        const fileDefault = Math.max(0, tracks.findIndex(track => track.default));
-        if (chosen != null && chosen !== fileDefault && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
-      }
+      // Direct play (#265): Silo sent the file as it is, so turn its track on here. Always, default
+      // included: the TV's player turns on a track of its own, not always the one the player shows
+      // (#666). The track is the one the controls show (currentAudioTrack).
+      const tracks = playingAudioTracks.current;
+      const plannedAudio = next.plan.selected_tracks.audio;
+      const planned = plannedAudio?.index ?? Number(plannedAudio?.id.match(/audio:(\d+)$/)?.[1]);
+      const shown = tracks.length ? currentAudioTrack(tracks, planned, playingEffectiveAudio.current) : undefined;
+      const chosen = shown ? shown.index ?? tracks.indexOf(shown) : undefined;
+      // Not found in the TV's list: the file's default flag doesn't say which track the TV turned on,
+      // so the file goes over HLS, where Silo picks the track (once, as any failed direct play).
+      if (isDirectPlay(next.plan) && !enableAudioTrack(video, chosen) && chosen != null
+        && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
       // Paused by the viewer while it loaded (#357): stay on the first frame, with the controls up.
       // Another device's pause or hold (#526) leaves them as they are.
       if (pausedBeforeStart.current) {
@@ -4453,6 +4462,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     || (item.Type?.toLowerCase() === "audiobook" ? "Audiobook" : isAudioOnly(item.Type, playingFile) ? "Music" : "");
   const audioTracks = playingFile?.audio_tracks ?? [];
   playingAudioTracks.current = audioTracks;
+  playingEffectiveAudio.current = playingFile?.effective_audio_track_index;
   const plannedAudioIndex = Number(plan?.selected_tracks.audio?.id.match(/audio:(\d+)$/)?.[1]);
   // Silo chooses the track; see currentAudioTrack (#127, #321).
   const selectedAudioTrack = currentAudioTrack(audioTracks, plannedAudioIndex, playingFile?.effective_audio_track_index);

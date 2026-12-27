@@ -15,6 +15,7 @@ import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEst
 import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
 import { soundOutput, soundOutputReady, type SoundbarCodec } from "../platform/soundOutput";
 import type { SubtitleTrackSignature } from "../core/autoSubtitle";
+import { subtitleLanguageKey } from "../core/languageKey";
 
 export type AudioTrack = { index?: number; codec?: string; channels?: number; layout?: string; language?: string; title?: string; embedded_title?: string; default?: boolean };
 export type SubtitleTrack = { index?: number; codec?: string; language?: string; title?: string; embedded_title?: string; forced?: boolean; hearing_impaired?: boolean; default?: boolean; external?: boolean; source?: string; file_name?: string };
@@ -299,18 +300,78 @@ export const isHlsStream = (plan: Pick<PlaybackPlan, "stream">) =>
  */
 export const CLIENT_SELECTED_AUDIO_CLAIM = "client_selected_audio_track_v1";
 
+/** What the TV player's `audioTracks` says about one track. It gives no codec or channel count. */
+export type ElementAudioTrack = { language?: string | null; label?: string | null };
+
 /**
- * The TV player's audio track for Silo's track `index`, or null when it can't be told. webOS 22
- * lists only the tracks it can decode (a TrueHD track is left out), so when the counts differ the
- * player's list is matched against Silo's direct-play codecs in order. Anything else is ambiguous.
+ * The TV player's audio track for Silo's track `index` (a track's `index`, else its place in the
+ * list, as `currentAudioTrack` reads it), or null when it can't be told. The player's order is not
+ * Silo's: webOS 22 listed a file's Polish, Turkish, English tracks as en, pl, tr (#666). So tracks
+ * are matched by language (ISO 639-1 and 639-2 alike). Several tracks in one language are told
+ * apart by the player's label against Silo's title, then by the codec (webOS 22 lists only the
+ * tracks it can decode, so a TrueHD track is left out), then by their order within that language;
+ * tracks with no language (or "und") count as one language of their own. When that finds nothing,
+ * the lists are matched by position (Silo's every track, else the ones the TV can decode) if the
+ * counts agree and every language given on both sides agrees track for track, as with a player
+ * that gives no languages. One track on each side is the same track whatever the languages say.
+ * Anything else is ambiguous: a start plays over HLS and a pick replans.
  */
-export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "codec">>, elementCount: number, index: number): number | null {
-  if (!Number.isInteger(index) || index < 0 || index >= tracks.length) return null;
-  if (elementCount === tracks.length) return index;
-  const playable = tracks.map((track, i) => ({ codec: (track.codec ?? "").toLowerCase(), i })).filter(track => DIRECT_PLAY_AUDIO.includes(track.codec) || (track.codec === "dts" && dtsDirectPlay())).map(track => track.i);
-  if (playable.length !== elementCount) return null;
-  const at = playable.indexOf(index);
-  return at >= 0 ? at : null;
+export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "index" | "codec" | "language" | "title" | "embedded_title">>, element: readonly ElementAudioTrack[], index: number): number | null {
+  if (!Number.isInteger(index)) return null;
+  const position = tracks.findIndex((track, i) => (track.index ?? i) === index);
+  if (position < 0) return null;
+  const playable = (track: Pick<AudioTrack, "codec">) => { const codec = (track.codec ?? "").toLowerCase(); return DIRECT_PLAY_AUDIO.includes(codec) || (codec === "dts" && dtsDirectPlay()); };
+  const all = tracks.map((track, i) => ({ track, i }));
+  const decodable = all.filter(({ track }) => playable(track));
+  if (element.length === 1) {
+    if (tracks.length === 1) return 0;
+    return decodable.length === 1 && decodable[0].i === position ? 0 : null;
+  }
+  const elementKeys = element.map(track => subtitleLanguageKey(track.language));
+  const fileKeys = tracks.map(track => subtitleLanguageKey(track.language));
+  const byPosition = () => {
+    for (const list of [all, decodable]) {
+      if (list.length !== element.length) continue;
+      if (!list.every(({ i }, at) => fileKeys[i] == null || elementKeys[at] == null || fileKeys[i] === elementKeys[at])) continue;
+      const at = list.findIndex(({ i }) => i === position);
+      return at >= 0 ? at : null;
+    }
+    return null;
+  };
+  if (elementKeys.every(key => key == null)) return byPosition();
+  return byLanguage(tracks, element, elementKeys, fileKeys, position, playable) ?? byPosition();
+}
+
+/** `elementAudioTrack`'s match by language, label and order within a language; null when unsure. */
+function byLanguage(tracks: Array<Pick<AudioTrack, "codec" | "title" | "embedded_title">>, element: readonly ElementAudioTrack[], elementKeys: Array<string | null>, fileKeys: Array<string | null>, position: number, playable: (track: Pick<AudioTrack, "codec">) => boolean): number | null {
+  const key = fileKeys[position];
+  const candidates = elementKeys.map((elementKey, i) => ({ elementKey, i })).filter(({ elementKey }) => elementKey === key).map(({ i }) => i);
+  const sameLanguage = tracks.map((track, i) => ({ track, i })).filter(({ i }) => fileKeys[i] === key);
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1 && sameLanguage.length === 1) return candidates[0];
+  // A label that names one track and no other track in its language pairs the two, for every
+  // track of the language, so the order below never hands a labelled player track to another.
+  const text = (value?: string | null) => value?.trim().toLowerCase() ?? "";
+  const names = (track: Pick<AudioTrack, "title" | "embedded_title">) => [text(track.title), text(track.embedded_title)].filter(Boolean);
+  const labelledFor = (at: number) => {
+    const own = names(tracks[at]);
+    const labelled = candidates.filter(i => { const label = text(element[i].label); return label && own.includes(label) && sameLanguage.every(other => other.i === at || !names(other.track).includes(label)); });
+    return labelled.length === 1 ? labelled[0] : null;
+  };
+  const paired = new Map<number, number>();
+  for (const { i } of sameLanguage) { const match = labelledFor(i); if (match != null) paired.set(i, match); }
+  const mine = paired.get(position);
+  if (mine != null) return mine;
+  const taken = new Set(paired.values());
+  const open = candidates.filter(i => !taken.has(i));
+  const unpaired = sameLanguage.filter(({ i }) => !paired.has(i));
+  // By order within the language, among what labels left: of every track, else of the ones the TV can decode.
+  for (const list of [unpaired, unpaired.filter(({ track }) => playable(track))]) {
+    if (list.length !== open.length) continue;
+    const at = list.findIndex(({ i }) => i === position);
+    return at >= 0 ? open[at] : null;
+  }
+  return null;
 }
 export const isDolbyAudio = (codec?: string) => /^(e?-?ac-?3|ec-3)$/i.test(codec ?? "");
 
