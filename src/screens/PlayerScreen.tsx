@@ -35,7 +35,8 @@ import { getEffectiveSettings, getSubtitleBrightness, putScopedSetting, putSubti
 import { brightnessChoices, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_RANGE_LABELS, subtitleRangeForPlan, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
 import { displayHdrEvidence, displaySupportsHdr } from "../platform/displayHdr";
 import { detectedDolbyVisionProfiles } from "../platform/dolbyVision";
-import { artUrl, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
+import { artUrl, getEditableProfiles, getHomeRails, getShuffle, skipShuffle } from "../api/silo";
+import { noPlayableFileText } from "../core/profileAccess";
 import { cachedHomeRails, storeHomeRails } from "../core/homeRailsCache";
 import { withoutRemovedSince } from "../core/homeDismissal";
 import { stripPlaylistToken, withPlaylistToken } from "../core/hlsPlaylistToken";
@@ -1754,7 +1755,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const fixedFileId = party?.fileId ?? remote?.fileId;
       const selectedVersion = fixedFileId != null ? watch.versions.find(candidate => Number(candidate.file_id) === fixedFileId) : selectPlaybackVersion(watch, choices);
       if (party && !selectedVersion) clientDiagnostic("watch party file not among the title's versions", { fileId: party.fileId, versions: watch.versions.map(candidate => candidate.file_id), contentId: watch.content_id, libraryId: item.LibraryId ?? null });
-      if (!selectedVersion) throw new PlainError(party ? "The Watch Party's version of this title isn't available to this profile." : "There's no file to play for this title.");
+      if (!selectedVersion) {
+        if (party) throw new PlainError("The Watch Party's version of this title isn't available to this profile.");
+        // No file at all: the profile's quality limit may be why, and /watch doesn't say (#635).
+        const cap = watch.versions.length ? null : await getEditableProfiles(session)
+          .then(profiles => profiles.find(profile => profile.id === session.profileId)?.maxPlaybackQuality ?? null)
+          .catch(() => null);
+        throw new PlainError(noPlayableFileText(cap));
+      }
       setDetail(watch);
       const saved = watch.user_data?.position_seconds;
       const resumePosition = startPosition ?? (resumeSaved ? savedStart(item, saved, watch.versions.find(candidate => candidate.duration)?.duration) : saved);
