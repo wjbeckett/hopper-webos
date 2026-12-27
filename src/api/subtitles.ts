@@ -54,11 +54,23 @@ export const getAiStatus = (session: Session) => requestV2<AiStatus>(session, "/
 export const getAiQuota = (session: Session) => requestV2<AiQuota>(session, "/subtitles/ai/quota");
 export const getAiJob = (session: Session, jobId: string) => requestV2<{ job: AiJob }>(session, `/subtitles/ai/jobs/${encodeURIComponent(jobId)}`);
 export const cancelAiJob = (session: Session, jobId: string) => requestV2<void>(session, `/subtitles/ai/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
-export function startAiTranslate(session: Session, body: { mediaFileId: number | string; kind: AiKind; sourceIndex: number; sourceLanguage: string; targetLanguage: string; startPosition: number }) {
-  return requestV2<{ job: AiJob; live_delivery_attached: boolean }>(session, "/subtitles/ai/translate", {
+/**
+ * `sessionId`: the playback session that is to get the lines as they are made (#593). A server that
+ * refuses it (one that doesn't know the field, has lost the session or can't stream) is asked again
+ * without, and `live_delivery_attached` is then false.
+ */
+export async function startAiTranslate(session: Session, body: { mediaFileId: number | string; kind: AiKind; sourceIndex: number; sourceLanguage: string; targetLanguage: string; startPosition: number; sessionId?: string }) {
+  const request = (sessionId?: string) => requestV2<{ job: AiJob; live_delivery_attached: boolean }>(session, "/subtitles/ai/translate", {
     method: "POST",
-    body: JSON.stringify({ media_file_id: String(body.mediaFileId), kind: body.kind, source_index: body.sourceIndex, source_language: body.sourceLanguage, target_language: body.targetLanguage, start_position: body.startPosition })
+    body: JSON.stringify({ media_file_id: String(body.mediaFileId), kind: body.kind, source_index: body.sourceIndex, source_language: body.sourceLanguage, target_language: body.targetLanguage, start_position: body.startPosition, ...(sessionId ? { session_id: sessionId } : {}) })
   });
+  if (!body.sessionId) return request();
+  try {
+    return await request(body.sessionId);
+  } catch (reason) {
+    if (![400, 404, 422, 503].includes(errorStatus(reason) ?? 0)) throw reason;
+    return request();
+  }
 }
 
 /** What to show when a subtitle job is refused: the server's reason (a quota, say), else a plain one. */
