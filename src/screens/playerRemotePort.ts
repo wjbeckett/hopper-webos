@@ -19,6 +19,8 @@ export type RemotePortHost = {
   position(video: HTMLVideoElement): number;
   /** A seek or a new stream is on its way, so the clock says nothing yet. */
   moving(): boolean;
+  /** A lost session is being replaced (#514): a seek waits for the new one rather than failing. */
+  renewing(): boolean;
   /** Whether a command may act: not in a Watch Party, not after a failure, with a stream. */
   usable(): boolean;
   party(): boolean;
@@ -225,9 +227,10 @@ function createControl(remote: RemoteStartRequest | undefined, host: () => Remot
         if (!host().seek(target, () => mine.finish({ kind: "failed" }), byViewer, correction)) { mine.finish({ kind: "failed" }); return; }
         timer = window.setInterval(() => {
           const element = host().video();
-          if (!element || !acts()) { mine.finish({ kind: "failed" }); return; }
+          const renewing = host().renewing();
+          if (!element || !acts() && !renewing) { mine.finish({ kind: "failed" }); return; }
           const result = landing.sample({
-            busy: !ready || element.seeking || host().moving(),
+            busy: renewing || !ready || element.seeking || host().moving(),
             paused: element.paused,
             readyState: element.readyState,
             currentTime: element.currentTime,
