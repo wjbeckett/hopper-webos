@@ -1577,6 +1577,10 @@ textarea:hover:not(:focus) {
 .player-next-up-scope svg { width: 32px; height: 32px; fill: currentColor; }
 .player-next-up-pick { align-self: flex-start; min-width: 520px; }
 .player-next-up-error { margin: 0; color: #ffb4ab; font-size: var(--player-text-31); }
+/* A card that says what went wrong (#586, #587) closes its rows up, so a shuffle's fits, and keeps
+   the failed start's line clear of the description above it. */
+.player-next-up-panel.has-note { gap: var(--space-16); }
+.player-next-up-panel.has-note .player-next-up-error { margin-top: 16px; }
 /* Why the stream stopped before the title did (#586). */
 .player-next-up-early { color: #ffb4ab; font-size: var(--player-text-31); }
 .player-next-up-early strong, .player-next-up-early span { display: block; }

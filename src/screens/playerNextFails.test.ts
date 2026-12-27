@@ -194,6 +194,29 @@ describe("the returned card after an early end, and the player that plays on (#5
   });
 });
 
+describe("the picture in the card's frame (#587)", () => {
+  it("follows the frame when the card grows and re-centres", async () => {
+    let grew = () => undefined as void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { grew = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    let top = 367;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const at = this.classList.contains("player-next-up-pane") ? top : 0;
+      return { left: 160, top: at, width: 616, height: 347, right: 776, bottom: at + 347, x: 160, y: at, toJSON() { return this; } } as DOMRect;
+    });
+    await render({ item: finished, nextFailed: { next: second, reason: "", onRetry } });
+    await wait(100);
+    expect(video().style.top).toBe("367px");
+    // On Deck arrives under the card, and it moves up.
+    top = 170;
+    await act(async () => grew());
+    expect(video().style.top).toBe("170px");
+  });
+});
+
 describe("what the card says", () => {
   const card = { shuffled: false, onDeck: true };
   it("gives the reason once, and names On Deck only when there is one", () => {

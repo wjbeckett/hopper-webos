@@ -1,6 +1,6 @@
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice } from "../platform/captions";
 import { interruptThemeMusic } from "../core/themeMusic";
-import { useCallback, useEffect, useRef, useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useContext, useMemo, useState, useSyncExternalStore, useLayoutEffect } from "react";
 import { connectionStatus, holdConnectionDialog, NetworkError, onceReachable, reportNetworkFailure, subscribeConnection } from "../api/connection";
 import type Hls from "hls.js";
 import { answeredWith, PlainError } from "../api/errors";
@@ -1345,15 +1345,23 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return stopped;
   }, [session, sourcePosition, bufferQuality.controller]);
 
-  useEffect(() => {
+  // The video is drawn over the card's empty pane, so it follows the pane. The card re-centres as
+  // what is in it and under it arrives (On Deck, a failure's line), not only when it opens.
+  useLayoutEffect(() => {
     if (!upNextCard && filmEnding.page !== "playing") { setUpNextRect(null); return; }
     const measure = () => {
       const rect = upNextPane.current?.getBoundingClientRect();
-      if (rect && rect.width > 0) setUpNextRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+      if (!rect || rect.width <= 0) return;
+      const { left, top, width, height } = rect;
+      setUpNextRect(at => at && at.left === left && at.top === top && at.width === width && at.height === height ? at : { left, top, width, height });
     };
     measure();
+    // The card and the space it is centred in: the pane moves when either changes height.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const card = upNextPane.current?.parentElement;
+    for (const element of [card, card?.parentElement]) if (element) observer?.observe(element);
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, [upNextCard != null, filmEnding.page]);
 
   const advanceToNext = useCallback((nextCount: number) => {
@@ -4531,7 +4539,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       {nextUpBackdrop ? <img className="player-next-up-backdrop" src={nextUpBackdrop} alt="" /> : null}
       <div className="player-next-up-main"><div className="player-next-up-card">
         <div ref={upNextPane} className="player-next-up-pane" />
-        <div className="player-next-up-panel">
+        <div className={earlyEnd || nextFailed ? "player-next-up-panel has-note" : "player-next-up-panel"}>
           {shuffle && shuffleScope ? <div className="player-next-up-scope"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" /></svg><span>Shuffling {shuffleScope}</span></div> : null}
           <div className="player-next-up-eyebrow">{upNextHeading({ hasNext: upNext != null, shuffled: shuffle != null, videoEnded: upNextCard.videoEnded, counting: upNextCountdown != null })}</div>
           {earlyEnd ? <div className="player-next-up-early" role="status"><strong>Connection lost</strong><span>Lost connection to the server before {item.Type === "Episode" ? "the episode" : "it"} finished.</span></div> : null}
