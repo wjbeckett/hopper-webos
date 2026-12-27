@@ -14,7 +14,33 @@ export function playable(item: SiloItem): boolean {
   return PLAYABLE.has(item.Type ?? "");
 }
 
-export type PickerShelfKey = "together" | "resume" | "watchlist" | "results";
+export type PickerShelfKey = "together" | "resume" | "watchlist" | "results" | `home-${string}` | "movies" | "series";
+
+/**
+ * Home rows the picker skips, Android's list: personal rows are covered by the group's rows or
+ * would show one member's history to the room, and recently added rows give way to the picker's own.
+ */
+const SKIPPED_SECTIONS = new Set([
+  "recently_added", "recently_released", "new_to_library", "continue_watching", "in_progress", "next_up",
+  "next_in_series", "watchlist", "favorites", "requested_by_you", "profile_activity_feed", "because_you_watched",
+  "recommended_for_you", "similar_users_liked", "taste_match", "forgotten_favorites"
+]);
+const MAX_DISCOVERY_ROWS = 4;
+
+export const discoverySection = (sectionType: string) => !SKIPPED_SECTIONS.has(sectionType.toLowerCase());
+
+export type PickerSection = { id: string; title: string; items: SiloItem[] };
+
+/** The picker's own rows, under the group's. */
+export type PickerHome = { discovery: PickerSection[]; movies: SiloItem[]; series: SiloItem[] };
+
+/** Home's discovery rows with only movies and series, the first four that have any. */
+export function discoveryRows(sections: PickerSection[]): PickerSection[] {
+  return sections
+    .map(section => ({ ...section, items: section.items.filter(item => item.Type === "Movie" || item.Type === "Series") }))
+    .filter(section => section.items.length > 0)
+    .slice(0, MAX_DISCOVERY_ROWS);
+}
 
 export type PickerShelf = {
   key: PickerShelfKey;
@@ -66,11 +92,13 @@ export function personalVisible(item: SiloItem, together: PickerEntry[], hiddenP
 }
 
 /** The picker's shelves, in Android's order; empty shelves are left out. */
-export function pickerShelves({ picker, personal, query, results }: {
+export function pickerShelves({ picker, personal, home, query, results }: {
   picker: RoomPicker | null;
   personal: SiloItem[];
   query: string;
   results: SiloItem[];
+  /** Absent until it and the group's rows are in: a row arriving above must not push these down. */
+  home?: PickerHome | null;
 }): PickerShelf[] {
   const searching = query.trim().length > 0;
   if (searching) {
@@ -102,6 +130,14 @@ export function pickerShelves({ picker, personal, query, results }: {
       entries: new Map(watchlist.map(entry => [entry.item.Id, entry]))
     }
   ];
+  if (home) {
+    const plain = (key: PickerShelfKey, title: string, items: SiloItem[]): PickerShelf => ({ key, title, items, wide: false, entries: new Map() });
+    shelves.push(
+      ...home.discovery.map(section => plain(`home-${section.id}`, section.title, section.items)),
+      plain("movies", "Recently Added Movies", home.movies.filter(item => item.Type === "Movie")),
+      plain("series", "Recently Added Series", home.series.filter(item => item.Type === "Series"))
+    );
+  }
   return shelves.filter(shelf => shelf.items.length > 0);
 }
 

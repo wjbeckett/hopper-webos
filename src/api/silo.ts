@@ -1146,6 +1146,34 @@ export async function getContinueWatchingCards(session: Session): Promise<SiloIt
   return inLibrary(sectionCards(response), section.library_id);
 }
 
+/**
+ * The Watch Party picker's rows from Home (#520): the sections `wanted` picks by type, each with
+ * its cards, in Home's order. A section whose read fails is left out.
+ */
+export async function getPickerSections(session: Session, wanted: (sectionType: string) => boolean): Promise<Array<{ id: string; title: string; items: SiloItem[] }>> {
+  const [layout, artwork] = await Promise.all([
+    requestV2<NativeHomeLayout>(session, "/home/layout"),
+    wideCardArtworkQuery(session)
+  ]);
+  const sections = (layout.sections ?? []).filter(section => wanted(section.section_type ?? ""));
+  const results = await Promise.allSettled(sections.map(section =>
+    requestV2<NativeHomeSectionResponse>(session, `/home/sections/${encodeURIComponent(String(section.id))}/items${artwork}`)));
+  return sections.map((section, index) => {
+    const result = results[index];
+    // Not `sectionCards`: a party can't play a row of collections.
+    const items = result.status === "fulfilled" ? (result.value.items ?? []).map(toItem).filter(item => item.Id) : [];
+    return { id: String(section.id), title: section.title ?? section.section_type ?? "Silo", items: inLibrary(items, section.library_id) };
+  });
+}
+
+/** The newest movies or series on the server, for the Watch Party picker (#520). */
+export async function getNewestTitles(session: Session, type: "movie" | "series", limit = 24): Promise<SiloItem[]> {
+  const params = new URLSearchParams({ source: "query", type, sort: "-added_at", limit: String(limit), skip_total: "true" });
+  for (const [name, value] of await browseArtworkParams(session)) params.set(name, value);
+  const page = await requestV2<NativeCatalogPage>(session, `/catalog?${params}`);
+  return (page.items ?? []).map(toItem).filter(item => item.Id);
+}
+
 /** Rails MediaRail draws as wide 16:9 cards (Continue Watching and featured rows). */
 function isWideSection(section: { title?: string; section_type?: string; featured?: boolean }) {
   const type = section.section_type ?? "";
