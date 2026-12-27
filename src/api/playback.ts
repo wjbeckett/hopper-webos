@@ -1067,6 +1067,11 @@ function nextSequence(id: string) {
 }
 /** The last position a stop carries: the session's final sample, so it needs no progress report first (#255). */
 export type FinalSample = { position: number; paused: boolean };
+/**
+ * The single-use credential for one connection of a session's control socket (#515). The session
+ * was started through v2, so the installation that started it goes with the request.
+ */
+export const mintPlaybackControlTicket = async (session: Session, id: string) => requestV2<{ ticket?: string; protocol?: string; max_connection_seconds?: number }>(session, `/playback/sessions/${encodeURIComponent(id)}/control/ws-ticket`, { method: "POST", body: JSON.stringify({ installation_id: cachedInstallationId(session) }) });
 const stopBody = (session: Session, id: string, final?: FinalSample) => JSON.stringify({
   installation_id: cachedInstallationId(session),
   stop_id: randomUuid(),
