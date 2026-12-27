@@ -309,26 +309,44 @@ export type ElementAudioTrack = { language?: string | null; label?: string | nul
  * Silo's: webOS 22 listed a file's Polish, Turkish, English tracks as en, pl, tr (#666). So tracks
  * are matched by language (ISO 639-1 and 639-2 alike). Several tracks in one language are told
  * apart by the player's label against Silo's title, then by the codec (webOS 22 lists only the
- * tracks it can decode, so a TrueHD track is left out), then by their order within that language.
- * Only a player that gives no languages at all is matched by order: index for index when the counts
- * agree, else against Silo's direct-play codecs. Anything else is ambiguous, and Silo replans.
+ * tracks it can decode, so a TrueHD track is left out), then by their order within that language;
+ * tracks with no language (or "und") count as one language of their own. When that finds nothing,
+ * the lists are matched by position (Silo's every track, else the ones the TV can decode) if the
+ * counts agree and every language given on both sides agrees track for track, as with a player
+ * that gives no languages. One track on each side is the same track whatever the languages say.
+ * Anything else is ambiguous: a start plays over HLS and a pick replans.
  */
 export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "index" | "codec" | "language" | "title" | "embedded_title">>, element: readonly ElementAudioTrack[], index: number): number | null {
   if (!Number.isInteger(index)) return null;
   const position = tracks.findIndex((track, i) => (track.index ?? i) === index);
   if (position < 0) return null;
   const playable = (track: Pick<AudioTrack, "codec">) => { const codec = (track.codec ?? "").toLowerCase(); return DIRECT_PLAY_AUDIO.includes(codec) || (codec === "dts" && dtsDirectPlay()); };
-  const elementKeys = element.map(track => subtitleLanguageKey(track.language));
-  if (elementKeys.every(key => key == null)) {
-    if (element.length === tracks.length) return position;
-    const decodable = tracks.map((track, i) => ({ track, i })).filter(({ track }) => playable(track)).map(({ i }) => i);
-    if (decodable.length !== element.length) return null;
-    const at = decodable.indexOf(position);
-    return at >= 0 ? at : null;
+  const all = tracks.map((track, i) => ({ track, i }));
+  const decodable = all.filter(({ track }) => playable(track));
+  if (element.length === 1) {
+    if (tracks.length === 1) return 0;
+    return decodable.length === 1 && decodable[0].i === position ? 0 : null;
   }
-  const key = subtitleLanguageKey(tracks[position].language);
+  const elementKeys = element.map(track => subtitleLanguageKey(track.language));
+  const fileKeys = tracks.map(track => subtitleLanguageKey(track.language));
+  const byPosition = () => {
+    for (const list of [all, decodable]) {
+      if (list.length !== element.length) continue;
+      if (!list.every(({ i }, at) => fileKeys[i] == null || elementKeys[at] == null || fileKeys[i] === elementKeys[at])) continue;
+      const at = list.findIndex(({ i }) => i === position);
+      return at >= 0 ? at : null;
+    }
+    return null;
+  };
+  if (elementKeys.every(key => key == null)) return byPosition();
+  return byLanguage(tracks, element, elementKeys, fileKeys, position, playable) ?? byPosition();
+}
+
+/** `elementAudioTrack`'s match by language, label and order within a language; null when unsure. */
+function byLanguage(tracks: Array<Pick<AudioTrack, "codec" | "title" | "embedded_title">>, element: readonly ElementAudioTrack[], elementKeys: Array<string | null>, fileKeys: Array<string | null>, position: number, playable: (track: Pick<AudioTrack, "codec">) => boolean): number | null {
+  const key = fileKeys[position];
   const candidates = elementKeys.map((elementKey, i) => ({ elementKey, i })).filter(({ elementKey }) => elementKey === key).map(({ i }) => i);
-  const sameLanguage = tracks.map((track, i) => ({ track, i })).filter(({ track }) => subtitleLanguageKey(track.language) === key);
+  const sameLanguage = tracks.map((track, i) => ({ track, i })).filter(({ i }) => fileKeys[i] === key);
   if (candidates.length === 0) return null;
   if (candidates.length === 1 && sameLanguage.length === 1) return candidates[0];
   // A label that names one track and no other track in its language pairs the two, for every

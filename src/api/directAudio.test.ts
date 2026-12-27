@@ -123,6 +123,35 @@ describe("elementAudioTrack by language (#666)", () => {
     expect(elementAudioTrack(mixed, langs("und", "en"), 0)).toBe(1);
   });
 
+  it("takes the only track whatever the languages say", () => {
+    expect(elementAudioTrack([{ codec: "aac", language: "und" }], langs("en"), 0)).toBe(0);
+    expect(elementAudioTrack([{ codec: "aac", language: "eng" }], langs("und"), 0)).toBe(0);
+    expect(elementAudioTrack([{ codec: "aac", language: "eng" }], langs(""), 0)).toBe(0);
+    expect(elementAudioTrack([{ codec: "aac" }], langs(""), 0)).toBe(0);
+    expect(elementAudioTrack([{ codec: "ac3", language: "eng" }], langs("fr"), 0)).toBe(0);
+    // One the TV can decode, beside one it left out.
+    const two = [{ codec: "truehd", language: "eng" }, { codec: "ac3", language: "eng" }];
+    expect(elementAudioTrack(two, langs("und"), 1)).toBe(0);
+    expect(elementAudioTrack(two, langs("und"), 0)).toBeNull();
+  });
+
+  it("lines tracks up by position when a language is missing on one side and the rest agree", () => {
+    const fileUnd = [{ codec: "ac3", language: "eng" }, { codec: "ac3", language: "und" }];
+    expect(elementAudioTrack(fileUnd, langs("en", "fr"), 1)).toBe(1);
+    expect(elementAudioTrack(fileUnd, langs("en", "fr"), 0)).toBe(0);
+    const tvUnd = [{ codec: "ac3", language: "eng" }, { codec: "ac3", language: "fre" }];
+    expect(elementAudioTrack(tvUnd, langs("und", "fr"), 0)).toBe(0);
+    expect(elementAudioTrack(tvUnd, langs("und", "fr"), 1)).toBe(1);
+    // Where a language given on both sides disagrees, position isn't trusted.
+    expect(elementAudioTrack(tvUnd, langs("fr", "und"), 0)).toBeNull();
+  });
+
+  it("matches tracks without a language among themselves when the player reorders", () => {
+    const file2 = [{ codec: "ac3", language: "und" }, { codec: "ac3", language: "eng" }];
+    expect(elementAudioTrack(file2, langs("en", ""), 0)).toBe(1);
+    expect(elementAudioTrack(file2, langs("en", ""), 1)).toBe(0);
+  });
+
   it("never matches by order alone once the player gives languages", () => {
     // Same count, but the player's languages say the order differs: no index-for-index guess.
     expect(elementAudioTrack(file, langs("en", "pl", "tr"), 2)).not.toBe(2);
