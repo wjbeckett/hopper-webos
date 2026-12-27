@@ -35,7 +35,7 @@ async function play(limit: string | undefined) {
 describe("a title with no file for the profile (#635)", () => {
   it("names the profile's quality limit", async () => {
     await play("1080p");
-    expect(host.textContent).toContain("This profile is limited to 1080p, so higher-quality files are hidden from it.");
+    expect(host.textContent).toContain("This profile is limited to 1080p, so higher-quality files are hidden.");
   });
 
   it("says nothing about limits for a profile without one", async () => {

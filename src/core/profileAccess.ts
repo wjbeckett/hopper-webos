@@ -97,7 +97,7 @@ export function noPlayableFileText(qualityCap: string | null): string {
   const cap = qualityCap?.trim().toLowerCase() ?? "";
   const limit = ["standard", "480p", "720p", "1080p"].includes(cap) ? "1080p" : ["4k", "uhd", "2160p", "4320p"].includes(cap) ? "4K" : null;
   const text = "There's no file to play for this title.";
-  return limit ? `${text} This profile is limited to ${limit}, so higher-quality files are hidden from it.` : text;
+  return limit ? `${text} This profile is limited to ${limit}, so higher-quality files are hidden.` : text;
 }
 
 export function withChild(access: AccessLimits, child: boolean): AccessLimits {
