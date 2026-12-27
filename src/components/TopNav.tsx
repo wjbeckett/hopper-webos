@@ -225,8 +225,10 @@ export function TopNav({
 
   const liveView = useLiveTvView();
   function chooseLiveView(view: LiveTvView) {
+    const open = active === "liveTv" && view === liveView;
     chooseLiveTvView(view);
     selectSection("liveTv");
+    if (open) returnToOpenPage();
   }
 
   function selectSection(section: AppSection, libraryId?: number, landing: LibraryLanding = "recommended") {
@@ -402,7 +404,7 @@ export function TopNav({
               {openMenu === item.id && item.id === "forYou" ? (
                 <div className="nav-callout" role="menu" aria-label="For You">
                   <div data-nav-callout-group>
-                    <CalloutButton icon="sparkles" onClick={() => selectSection("forYou")}>Recommendations</CalloutButton>
+                    <CalloutButton icon="sparkles" onClick={() => { const open = active === "forYou"; selectSection("forYou"); if (open) returnToOpenPage(); }}>Recommendations</CalloutButton>
                     <CalloutButton icon="heart" onClick={() => selectSection("favorites")}>Favorites</CalloutButton>
                     <CalloutButton icon="bookmark" onClick={() => selectSection("watchlist")}>Watchlist</CalloutButton>
                     {picksOffered ? <CalloutButton icon="film" onClick={() => { setOpenMenu(null); onPickForUs(); }}>Pick Something for Us</CalloutButton> : null}
@@ -615,4 +617,5 @@ import { fitPins, groupedLibraries, libraryKind, libraryViews, openingView, pinn
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
 import { chooseLiveTvView, useLiveTvView, type LiveTvView } from "../core/liveTvView";
 import { serverRegistry } from "../core/serverRegistry";
+import { returnToOpenPage } from "../navigation/spatial";
 import type { Session, SiloLibrary } from "../types";

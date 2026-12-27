@@ -4907,6 +4907,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
               if (channel.onResume()) return;
               userSeek(channelLive());
+              // tvOS's goToLiveChannelPoint plays as well, so a paused channel joins the live point (#667).
+              if (viewerPaused()) playVideo();
             }} aria-label="Go to live"><TransportGlyph name="upNext" /><span>Go to live</span></button> : null}
             {channel ? <button className="transport-button labeled" onClick={() => channel.onList()} aria-label="Channels"><TransportGlyph name="channels" /><span>Channels</span></button> : null}
             {upNext ? <button className="transport-button labeled" onClick={() => commitApproachingEnd(false)} aria-label="Up Next"><TransportGlyph name="upNext" /><span>Up next</span></button> : null}

@@ -8,7 +8,7 @@ import { childsApp } from "../core/childProfile";
 import { guideSpot, rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
 import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
 import { guideTime, topRowFor } from "../core/tvGuide";
-import { contentMayTakeFocus, focusTopNavigation } from "../navigation/spatial";
+import { contentMayTakeFocus, focusTopNavigation, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
 
 const RETRY_MS = 30_000;
@@ -135,6 +135,13 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
     ownsFocus.current = true;
     focusCard();
   }, [total]);
+
+  // The top menu chose On Now while it was open (#667): back to the card it was on.
+  useEffect(() => {
+    const reentered = () => { if (!total) return; ownsFocus.current = true; focusCard(); };
+    window.addEventListener(PAGE_REENTERED, reentered);
+    return () => window.removeEventListener(PAGE_REENTERED, reentered);
+  });
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => { ownsFocus.current = Boolean(grid.current?.contains(event.target as Node)); };

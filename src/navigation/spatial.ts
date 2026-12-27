@@ -445,6 +445,26 @@ export function focusFirstContentCard() {
   if (contentMayTakeFocus()) attemptFirstContentFocus(1);
 }
 
+/** Sent when the top menu chose the page already open; a page with a place of its own focuses it. */
+export const PAGE_REENTERED = "silo:page-reentered";
+
+/**
+ * The top menu chose the page already open (#667): nothing new mounts to take focus, and the menu
+ * item that had it is gone. Focus goes into the page, to its own place if it keeps one, else to its
+ * first card or control, as arriving there does.
+ */
+export function returnToOpenPage() {
+  const lost = () => {
+    const active = document.activeElement;
+    return !(active instanceof HTMLElement) || active === document.body || !active.isConnected;
+  };
+  requestAnimationFrame(() => {
+    if (!lost()) return;
+    window.dispatchEvent(new Event(PAGE_REENTERED));
+    if (lost()) focusFirstContentCard();
+  });
+}
+
 /** Back to a grid: focus on its card at `index`, centred at once, else on the screen's first card or control. */
 export function focusReturnedCard(index: number) {
   if (!contentMayTakeFocus()) return;
