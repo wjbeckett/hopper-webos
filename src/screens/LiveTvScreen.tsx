@@ -10,7 +10,7 @@ import {
   CHUNK_MS, HALF_HOUR, NOW_PLACE, PAGE_SIZE, VIEW_MS, cellAt, cellSpan, chunksFor, fillGaps, guideDay, guideTime,
   mergeCells, shiftView, stepAlong, timeOf, topRowFor, viewStartOf
 } from "../core/tvGuide";
-import { contentMayTakeFocus } from "../navigation/spatial";
+import { contentMayTakeFocus, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
 
 /** A read of the guide is asked for again after this long. */
@@ -206,6 +206,13 @@ export function LiveTvScreen({ session, docked = false, onWatch }: { session: Se
     ownsFocus.current = true;
     focusTarget();
   }, [guide.loaded, total]);
+
+  // The top menu chose Full Guide while it was open (#667): back to the channel and time it was on.
+  useEffect(() => {
+    const reentered = () => { if (!guide.loaded || !total) return; ownsFocus.current = true; focusTarget(); };
+    window.addEventListener(PAGE_REENTERED, reentered);
+    return () => window.removeEventListener(PAGE_REENTERED, reentered);
+  });
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => { ownsFocus.current = Boolean(rows.current?.contains(event.target as Node)); };

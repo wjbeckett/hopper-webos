@@ -151,6 +151,22 @@ describe("Go to live (#583)", () => {
     await act(async () => live.click());
     expect(document.activeElement).toBe(host.querySelector("button.primary"));
   });
+
+  it("plays a paused channel from the live point, as tvOS does (#667)", async () => {
+    await show();
+    await playing();
+    let paused = true;
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => paused);
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    play.mockClear();
+    await act(async () => host.querySelector<HTMLElement>("button[aria-label='Go to live']")!.click());
+    expect(play).toHaveBeenCalledTimes(1);
+    // Playing already, it only moves to the live point.
+    paused = false;
+    play.mockClear();
+    await act(async () => host.querySelector<HTMLElement>("button[aria-label='Go to live']")?.click());
+    expect(play).not.toHaveBeenCalled();
+  });
 });
 
 describe("a channel in the corner of the guide (#662)", () => {
