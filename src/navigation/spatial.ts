@@ -1,4 +1,4 @@
-import { gridColumns } from "./gridWindow";
+import { gridColumns, showInPaintWindow } from "./gridWindow";
 import { focusFromPointer } from "./pointer";
 import { motionReduced, scrollBehavior } from "../core/reduceMotion";
 export type Direction = "left" | "right" | "up" | "down";
@@ -299,6 +299,8 @@ export function pickerStep(picker: HTMLElement, active: HTMLElement | null, dire
 }
 
 function focusElement(element: HTMLElement) {
+  // A grid card outside the TV's paint window is hidden, and a hidden element refuses focus (#670).
+  showInPaintWindow(element);
   element.focus({ preventScroll: true });
   const row = element.closest<HTMLElement>(RAIL_SELECTOR);
   if (row && !row.closest(".home-rails")) lastInRow.set(row, element);

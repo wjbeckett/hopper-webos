@@ -72,6 +72,17 @@ export function applyGridPaintWindow(grid: HTMLElement, focused?: Element | null
   watchChildren(grid);
 }
 
+/**
+ * Moves the paint window to a card about to take focus. A hidden card (`visibility: hidden`) can't
+ * take focus: Back to a library on a TV left the top menu focused when the opened card was more than
+ * six rows down, because the window had been set while the menu had focus (#670). Does nothing for
+ * a card that is already painted.
+ */
+export function showInPaintWindow(element: Element) {
+  const grid = element.closest(".library-grid > .grid-far")?.parentElement;
+  if (grid) applyGridPaintWindow(grid, element);
+}
+
 /** Applies the paint window to whichever grid gains focus, on every screen. Returns the remover. */
 export function installGridPaintWindow() {
   const onFocus = (event: FocusEvent) => {
