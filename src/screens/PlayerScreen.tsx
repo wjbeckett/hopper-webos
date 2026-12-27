@@ -511,7 +511,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const sessionRenewed = useRef(false);
   /** A lost session is being replaced: until its stream is in, or nothing is left to try. */
   const renewingSession = useRef(false);
-  /** The session being asked about because its stream failed. */
+  /** The plan whose stream failed and whose session is being asked about. */
   const checkingSession = useRef<string | null>(null);
   /** True when `reason` says `sessionId` is gone and a new session is being started for it (#514). */
   const renewLostSession = useRef<(reason: unknown, sessionId: string, byViewer?: boolean) => boolean>(() => false);
@@ -3319,6 +3319,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     else void resumeAfterOutage(sourcePosition());
   }
 
+  /** Before a failed stream is started again: a viewer who had paused stays paused on the new one. */
+  function keepPause() {
+    if (viewerPaused()) pausedBeforeStart.current = true;
+  }
+
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
@@ -3331,6 +3336,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       clientDiagnostic("the TV's HLS player failed; starting again with hls.js", { reason });
       if (!session.temporary) notePlaybackEvent(`TV HLS player failed, hls.js instead: ${String(reason)}`);
       allowNativeHls(false);
+      keepPause();
       clearError();
       if (remotePort.unstarted()) {
         // The same plan in the other player: the server has nothing to do with it (#575).
@@ -3347,6 +3353,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!session.temporary) notePlaybackEvent(`direct play failed, HLS instead: ${String(reason)}`);
       allowDirectPlay(false);
       directGivenUp.current = true;
+      keepPause();
       clearError();
       startOverAfter(active, failure);
       return true;
@@ -3358,6 +3365,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     failures.count += 1;
     const step = recoveryStep({ direct: isDirectPlay(active.plan), directGivenUp: directGivenUp.current, attempt: failures.count, dolby: isDolbyAudio(active.plan.claims?.audio?.codec) });
     if (step === "give_up") return false;
+    keepPause();
     const withoutDolby = step === "without_dolby";
     clientDiagnostic("recovering the stream after a playback failure", { reason, classification: failure.classification, attempt: failures.count, withoutDolby });
     if (!session.temporary) notePlaybackEvent(`stream failed (${failure.classification}), restart ${failures.count}${withoutDolby ? " without Dolby audio" : ""}: ${String(reason)}`);
@@ -3448,12 +3456,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const id = active.plan.session_id;
     const planId = active.plan.plan_id;
     // The errors of a stream that is closed or being replaced say nothing.
-    if (closedSessions.current.has(id) || restartId.current || checkingSession.current === id) return;
-    checkingSession.current = id;
+    if (closedSessions.current.has(id) || restartId.current || checkingSession.current === planId) return;
+    checkingSession.current = planId;
     const report = reportProgress(session, id, sourcePosition(), viewerPaused()).then(() => null, (reason: unknown) => reason);
     const late = new Promise<null>(resolve => window.setTimeout(() => resolve(null), SESSION_CHECK_MS));
     void Promise.race([report, late]).then(reason => {
-      checkingSession.current = null;
+      // A newer plan's check may be under way by now, and stays.
+      if (checkingSession.current === planId) checkingSession.current = null;
       // A seek or a pick that found out first has its new session on the way.
       if (unmounted.current || stateRef.current?.plan.session_id !== id || closedSessions.current.has(id) || restartId.current) return;
       if (reason && (serverEnded.current(reason) || renewLostSession.current(reason, id))) return;
