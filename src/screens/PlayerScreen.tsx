@@ -21,7 +21,10 @@ import { SkipArc, TransportGlyph } from "../components/player/TransportGlyph";
 import { formatClock } from "../core/clock";
 import { remotePicker, remotePickerOpen, subscribeRemotePicker } from "../core/remotePicker";
 import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
-import { currentParty, requestSourceFallback } from "../core/watchParty";
+import { currentParty, leaveParty, requestSourceFallback } from "../core/watchParty";
+import type { ControlCommand, ControlReply } from "../api/playbackControlSocket";
+import { commandAction, transportNotice } from "../core/playbackCommands";
+import { usePlayerControlSocket } from "./playerControlSocket";
 import type { RoomSnapshot } from "../api/watchParty";
 import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions";
 import { classifyPlaybackFailure, recoveryStep } from "./playbackFailure";
@@ -3137,7 +3140,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // The room left this selection (#329): back to the lobby, out of an ended party, or on to the
   // room's new title or file, which the route plays in a new player.
   partyExit.current = (exit: PartyExit) => {
-    if (unmounted.current) return;
+    // Also when a command's stop leaves the party (#515): that leaving is already under way.
+    if (unmounted.current || leftForServerEnd.current) return;
     if (exit.kind === "selection") {
       // Nothing starts the outgoing title again: a restart on its way is stopped when it answers.
       outageWait.current?.();
@@ -4204,6 +4208,51 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // Every range is marked on the timeline (Android TV #933, #934).
   const bandRanges = markerRanges(markers).map(range => ({ kind: range.kind, key: rangeKey(range), segment: { start_seconds: range.start, end_seconds: range.end } }));
 
+  /**
+   * A command on the session's control socket (#515), mostly an administrator's: through the same
+   * paths as a phone's, but never counted as the viewer watching. In a Watch Party the room decides,
+   * and a stop leaves it, as on Android TV.
+   */
+  function controlCommand(command: ControlCommand): ControlReply {
+    const action = commandAction(command);
+    const done: ControlReply = { status: "completed" };
+    const refused: ControlReply = { status: "rejected" };
+    if (action.kind === "reject") return refused;
+    if (action.kind === "ignore") return done;
+    if (action.kind === "message") return { ...done, apply: () => control.showNotice(action.notice) };
+    if (action.kind === "stop") return { ...done, apply: () => {
+      if (leftForServerEnd.current || unmounted.current) return;
+      // The server ends the session on this answer, so progress soon says 410: don't leave twice.
+      leftForServerEnd.current = true;
+      clientDiagnostic("a command stopped this playback session; leaving", { name: command.name });
+      if (partyRef.current) leaveParty();
+      exitPlayer(action.notice);
+    } };
+    // Nothing left to move: the failure dialog, or the card after the end.
+    if (failedAt.current != null || !stateRef.current || endedOnNextUp(ui.current.upNextOpen, atTitleEnd())) return refused;
+    const pause = action.kind === "pause" || action.kind === "play_pause" && !viewerPaused();
+    const notify = () => {
+      const notice = transportNotice(command, action, pause);
+      if (notice) control.showNotice(notice);
+    };
+    if (partyRef.current) {
+      const binding = partyPlayback.binding.current;
+      const sent = action.kind === "seek" ? binding?.requestSeek(action.position) : binding?.requestPlayPause(pause);
+      if (sent === "sent" && pause) partyPauseAsked.current = performance.now();
+      return sent === "sent" ? done : refused;
+    }
+    return { ...done, apply: () => {
+      if (action.kind === "seek") userSeek(ui.current.duration > 0 ? Math.min(action.position, ui.current.duration) : action.position);
+      else if (pause) { if (!groupPress("pause")) pauseVideo(); }
+      else if (!groupPress("play") && viewerPaused()) playVideo();
+      notify();
+    } };
+  }
+  const control = usePlayerControlSocket(session, plan?.session_id, {
+    onCommand: controlCommand,
+    onPausedTimeout: reason => { serverEnded.current(reason); }
+  });
+
   // Phone remote control (#155): what the phone sees, and its commands, through the same paths as
   // the remote's own presses. Audio tracks are numbered by the server's index and subtitles by
   // their combined index, the numbers a phone sends a Roku-type TV.
@@ -4354,7 +4403,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     menu: Boolean(panel || hudPicker || subtitleSearch || aiDialog || partyLobby),
     upNext: upNextCard != null || filmEnding.page != null,
     trouble: Boolean(error) || connectionLost || busy || buffering,
-    pill: pill?.secondsRemaining != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null || filmEnding.offered,
+    pill: pill?.secondsRemaining != null || control.notice != null || bufferQuality.notice != null || bufferQuality.pill.kind !== "hidden" || offeredQuality != null || filmEnding.offered,
     seeking: cleanSeek != null || scrubPreview != null || tapPreview != null || skipFeedback != null
   });
   const pauseShown = usePauseScreen(pauseAllowed);
@@ -4524,10 +4573,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         controls are hidden (#67). */}
     {/* Watch Party quality offer (Android TV): bottom left, clear of the skip pill. */}
     {qualityOfferVisible && offeredQuality ? <div className="party-quality-offer" role="status" onClick={takeQualityOffer}>{lowerQualityOfferText(offeredQuality.preserves_source ? "Original" : offeredQuality.label)}</div> : null}
-    {/* Buffering quality (Android TvPlayerNoticeOverlay): top left, a notice over the pill. */}
-    {!panel && (bufferQuality.notice || bufferQuality.pill.kind !== "hidden") ? <div className="buffering-overlay">
-      {bufferQuality.notice ? <div className="buffering-notice" role="status">{bufferQuality.notice === "lowered" ? BUFFERING_COPY.lowered : BUFFERING_COPY.cantLower}</div> : null}
-      {bufferQuality.pill.kind !== "hidden" ? <div className="buffering-pill" ref={bufferingPillRef} role="group" aria-label={bufferQuality.pill.kind === "prompt" ? BUFFERING_COPY.promptTitle : BUFFERING_COPY.lowered}>
+    {/* Android TvPlayerNoticeOverlay: top left. An administrator's notice (#515) shows over menus too;
+        under it, buffering quality's notice over its pill. */}
+    {control.notice || !panel && (bufferQuality.notice || bufferQuality.pill.kind !== "hidden") ? <div className="buffering-overlay">
+      {control.notice ? <div className="buffering-notice control-notice" role="status"><strong>{control.notice.title}</strong><span>{control.notice.text}</span></div> : null}
+      {!panel && bufferQuality.notice ? <div className="buffering-notice" role="status">{bufferQuality.notice === "lowered" ? BUFFERING_COPY.lowered : BUFFERING_COPY.cantLower}</div> : null}
+      {!panel && bufferQuality.pill.kind !== "hidden" ? <div className="buffering-pill" ref={bufferingPillRef} role="group" aria-label={bufferQuality.pill.kind === "prompt" ? BUFFERING_COPY.promptTitle : BUFFERING_COPY.lowered}>
         <b className="buffering-pill-fill" style={{ width: `${(bufferQuality.pill.secondsRemaining / PROMPT_SECONDS) * 100}%` }} />
         {bufferQuality.pill.kind === "prompt" ? <strong>{BUFFERING_COPY.promptTitle}</strong> : <small>{BUFFERING_COPY.lowered}</small>}
         <div className="buffering-pill-actions">
