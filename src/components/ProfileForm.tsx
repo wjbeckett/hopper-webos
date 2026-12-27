@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AvatarPicture } from "./AvatarPicture";
 import type { AssignableLibrary } from "../api/silo";
 import { isTvHiddenMediaType } from "../core/tvMediaTypes";
 import { presetRef, profileAvatarText, profileAvatarUrl, shownCategory, type AvatarCategory } from "../core/profileAvatars";
-import { ADVISORY_AGES, playbackQualityOptions, ratingCeilingCaption, TV_CONTENT_RATINGS, type AccessLimits, type AdvisoryAgeSupport } from "../core/profileAccess";
+import { ADVISORY_AGES, playbackQualityOptions, contentRatingLabel, contentRatingOptions, ratingCeilingCaption, type AccessLimits, type AdvisoryAgeSupport } from "../core/profileAccess";
 
 /** Assignable libraries as the form shows them (Android AssignableLibraries). */
 export type LibrariesState =
@@ -108,8 +108,8 @@ function LibraryChoices({ state, callbacks }: { state: ProfileFormState; callbac
   );
 }
 
-/** No limit, or 1 to 21, all on screen at once. It opens on the age in use. */
-function AgeDialog({ age, onSelect, onClose }: { age: number | null; onSelect: (age: number | null) => void; onClose: () => void }) {
+/** A list or grid of choices over the form. It opens on the choice in use, and Back closes it. */
+function ChoiceDialog({ title, className, onClose, children }: { title: string; className: string; onClose: () => void; children: ReactNode }) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -122,27 +122,28 @@ function AgeDialog({ age, onSelect, onClose }: { age: number | null; onSelect: (
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-  const choice = (value: number | null, label: string) => (
+  return (
+    <div className="details-more-scrim" data-modal="true" onClick={onClose}>
+      <div className={`details-more ${className}`} role="dialog" aria-label={title} onClick={event => event.stopPropagation()}>
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Choice({ label, selected, onSelect }: { label: string; selected: boolean; onSelect: () => void }) {
+  return (
     <button
-      key={label}
       type="button"
       data-tv-focusable="true"
-      autoFocus={value === age}
-      aria-pressed={value === age}
-      className={`profile-form-segment ${value === age ? "selected" : ""}`}
-      onClick={() => onSelect(value)}
+      autoFocus={selected}
+      aria-pressed={selected}
+      className={`profile-form-segment ${selected ? "selected" : ""}`}
+      onClick={onSelect}
     >
       {label}
     </button>
-  );
-  return (
-    <div className="details-more-scrim" data-modal="true" onClick={onClose}>
-      <div className="details-more profile-age-dialog" role="dialog" aria-label="Maximum advisory age" onClick={event => event.stopPropagation()}>
-        <h2>Maximum advisory age</h2>
-        {choice(null, "No limit")}
-        <div className="profile-age-grid">{ADVISORY_AGES.map(value => choice(value, String(value)))}</div>
-      </div>
-    </div>
   );
 }
 
@@ -151,7 +152,8 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
   const preview = profileAvatarUrl(state.serverUrl, state.selectedAvatar, state.selectedAvatarUrl);
   const category = shownCategory(state.avatarCategories, state.browsedCategory, state.initialAvatar);
   const access = state.access;
-  const [choosingAge, setChoosingAge] = useState(false);
+  const [choosing, setChoosing] = useState<"rating" | "age" | null>(null);
+  const ratingRef = useRef<HTMLButtonElement>(null);
   const ageRef = useRef<HTMLButtonElement>(null);
   const allowancesRef = useRef<HTMLButtonElement>(null);
 
@@ -164,9 +166,10 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  function closeAgeDialog() {
-    setChoosingAge(false);
-    requestAnimationFrame(() => ageRef.current?.focus());
+  function closeDialog() {
+    const row = choosing === "rating" ? ratingRef : ageRef;
+    setChoosing(null);
+    requestAnimationFrame(() => row.current?.focus());
   }
 
   return (
@@ -301,30 +304,17 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
           </button>
 
           <section className="profile-form-panel">
-            <h3>Maximum rating</h3>
-            <div className="profile-form-ladder">
-              {[...TV_CONTENT_RATINGS, null].map(rating => {
-                const selected = rating === access.maxContentRating;
-                return (
-                  <button
-                    key={rating ?? "any"}
-                    type="button"
-                    data-tv-focusable="true"
-                    aria-pressed={selected}
-                    className={`profile-form-segment ${selected ? "selected" : ""}`}
-                    onClick={() => callbacks.onContentRatingSelected(rating)}
-                  >
-                    {rating ?? "Any"}
-                  </button>
-                );
-              })}
-            </div>
+            <h3>Content rating</h3>
+            <button ref={ratingRef} type="button" data-tv-focusable="true" className="profile-form-switch" onClick={() => setChoosing("rating")}>
+              <span><strong>Maximum rating</strong></span>
+              <span>{contentRatingLabel(access.maxContentRating)}</span>
+            </button>
             <small className="profile-form-caption">{ratingCeilingCaption(access.maxContentRating)}</small>
 
             {state.advisoryAgeSupport !== "none" ? (
               <>
                 <h3>Advisory age</h3>
-                <button ref={ageRef} type="button" data-tv-focusable="true" className="profile-form-switch" onClick={() => setChoosingAge(true)}>
+                <button ref={ageRef} type="button" data-tv-focusable="true" className="profile-form-switch" onClick={() => setChoosing("age")}>
                   <span><strong>Maximum advisory age</strong></span>
                   <span>{access.maxAdvisoryAge ?? "No limit"}</span>
                 </button>
@@ -427,8 +417,24 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
           </button>
         </div>
       </div>
-      {choosingAge ? (
-        <AgeDialog age={access.maxAdvisoryAge} onSelect={age => { callbacks.onAdvisoryAgeSelected(age); closeAgeDialog(); }} onClose={closeAgeDialog} />
+      {choosing === "rating" ? (
+        <ChoiceDialog title="Maximum rating" className="profile-rating-dialog" onClose={closeDialog}>
+          {contentRatingOptions(access.maxContentRating).map(option => (
+            <Choice key={option.label} label={option.label} selected={option.value === access.maxContentRating}
+              onSelect={() => { callbacks.onContentRatingSelected(option.value); closeDialog(); }} />
+          ))}
+        </ChoiceDialog>
+      ) : null}
+      {choosing === "age" ? (
+        <ChoiceDialog title="Maximum advisory age" className="profile-age-dialog" onClose={closeDialog}>
+          <Choice label="No limit" selected={access.maxAdvisoryAge === null} onSelect={() => { callbacks.onAdvisoryAgeSelected(null); closeDialog(); }} />
+          <div className="profile-age-grid">
+            {ADVISORY_AGES.map(age => (
+              <Choice key={age} label={String(age)} selected={access.maxAdvisoryAge === age}
+                onSelect={() => { callbacks.onAdvisoryAgeSelected(age); closeDialog(); }} />
+            ))}
+          </div>
+        </ChoiceDialog>
       ) : null}
     </main>
   );
