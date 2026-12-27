@@ -6622,3 +6622,45 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .remote-picker button:focus .remote-picker-check b { border-color: #000; }
 .remote-picker button:focus .remote-picker-check.is-on b { color: var(--white); background: #000; }
 .remote-picker button:focus .remote-picker-check i { border-color: rgba(0,0,0,.2); border-top-color: #000; }
+
+/* Live TV guide (#583). Rows are placed by --live-row and cells by time, as percentages of the view;
+   nothing scrolls or animates, so a press redraws only the rows on screen. */
+.live-screen { --live-row: 5rem; --live-channel: 16.25rem; padding: 8px var(--edge) 0; }
+.live-hero { display: flex; height: 16rem; overflow: hidden; }
+.live-hero-text { flex: 1; min-width: 0; }
+.live-hero-line { display: flex; align-items: center; color: var(--text-soft); font-size: 1.25rem; white-space: nowrap; overflow: hidden; }
+.live-hero-line > span { margin-right: 20px; }
+.live-badge { padding: 0 10px; border-radius: var(--radius-8, 8px); background: #c92139; color: var(--white); font-weight: var(--font-weight-bold-ui); }
+.live-hero h1 { margin: 6px 0 4px; font-size: 2.625rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-hero-facts { font-size: 1.25rem; line-height: 1.6; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-hero p { margin: 6px 0 0; max-width: 1060px; font-size: 1.5rem; line-height: 1.4; color: var(--text-soft); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.live-hero-art { flex-shrink: 0; width: 400px; height: 225px; margin-left: 40px; object-fit: cover; border-radius: var(--radius-16, 16px); }
+.live-tools { display: flex; }
+.live-tools .library-view-tab { margin-right: 12px; }
+.live-ruler { display: flex; align-items: flex-end; height: 3rem; margin-bottom: 4px; font-size: 1.25rem; color: var(--text-dim); }
+.live-day { flex-shrink: 0; width: var(--live-channel); white-space: nowrap; overflow: hidden; color: var(--text-strong); }
+.live-ticks { flex: 1; display: flex; }
+.live-ticks span { flex: 1; min-width: 0; padding-left: 8px; border-left: 1px solid rgba(255,255,255,.2); white-space: nowrap; }
+.live-rows { position: relative; height: calc(100vh - 31rem); }
+.live-row { position: absolute; left: 0; right: 0; height: var(--live-row); display: flex; padding-bottom: 6px; }
+.live-channel, .live-cell { border: 0; border-radius: var(--radius-12, 12px); background: var(--surface); color: var(--foreground); text-align: left; cursor: pointer; }
+.live-channel { flex-shrink: 0; display: flex; align-items: center; width: calc(var(--live-channel) - 6px); margin-right: 6px; padding: 0 12px; font-size: 1.25rem; }
+.live-channel > span:last-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-mark { position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 4rem; height: 3rem; margin-right: 12px; }
+.live-mark img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: var(--surface); }
+.live-cells { position: relative; flex: 1; min-width: 0; }
+.live-cell { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 12px; overflow: hidden; border-left: 3px solid var(--background); border-right: 3px solid var(--background); background-clip: padding-box; }
+.live-cell strong, .live-cell small { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-cell strong { font-size: 1.375rem; font-weight: calc(600 + var(--font-weight-boost)); }
+.live-cell small { font-size: 1.25rem; color: var(--text-dim); }
+.live-cell.on-air { background: var(--secondary); }
+.live-cell.empty strong { color: var(--text-faint); }
+.live-channel:focus, .live-cell:focus { outline: none; background: var(--primary); color: var(--primary-foreground); z-index: 2; }
+.live-cell:focus small, .live-cell.empty:focus strong { color: inherit; }
+.live-channel:focus .live-mark img { background: transparent; }
+.live-now-track { position: absolute; top: 0; left: var(--live-channel); right: 0; pointer-events: none; z-index: 3; }
+.live-now-track i { position: absolute; top: 0; bottom: 0; width: 2px; background: #ff4556; }
+.live-details { width: 900px; max-width: 80vw; padding: 36px; display: grid; }
+.live-details h2 { margin: 0 0 12px; font-size: var(--text-42); line-height: 1.2; }
+.live-details p { margin: 12px 0 0; font-size: 1.5rem; line-height: 1.5; color: var(--text-soft); }
+.live-details .settings-confirm-actions { margin-top: 8px; }

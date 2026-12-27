@@ -1,11 +1,11 @@
-export type AppSection = "home" | "forYou" | "calendar" | "requests" | "library" | "collections" | "movies" | "series" | "music" | "audiobooks" | "pinned" | "search" | "favorites" | "watchlist" | "history" | "profiles" | "settings";
+export type AppSection = "home" | "liveTv" | "forYou" | "calendar" | "requests" | "library" | "collections" | "movies" | "series" | "music" | "audiobooks" | "pinned" | "search" | "favorites" | "watchlist" | "history" | "profiles" | "settings";
 export type LibraryLanding = "recommended" | "browse" | "collections" | "authors" | "series" | "alphabet" | "genres";
 
 import { HopperLockup } from "./HopperMark";
 import { Clock } from "./Clock";
 import { SignOutDialog } from "./ConfirmDialog";
 
-type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "forYou" | "calendar" | "search";
+type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "liveTv" | "forYou" | "calendar" | "search";
 /** A pinned library's own item, and the menu of those that don't fit (#621). */
 type NavId = PrimaryNavId | `library-${number}` | "more";
 type CalloutIconName = "sparkles" | "grid" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
@@ -26,6 +26,7 @@ export function TopNav({
   libraries,
   libraryChoices = {},
   requestsAvailable,
+  liveTvAvailable,
   username,
   session,
   onSelect,
@@ -46,6 +47,8 @@ export function TopNav({
   /** Which libraries have their own item, and the view each such item opens (#621). */
   libraryChoices?: LibraryChoices;
   requestsAvailable?: boolean;
+  /** The server has Live TV for this profile (#583). */
+  liveTvAvailable?: boolean;
   username: string;
   session: Session;
   onSelect: (section: AppSection, libraryId?: number, landing?: LibraryLanding) => void;
@@ -104,6 +107,7 @@ export function TopNav({
     ...(audiobookLibraries.length ? [{ id: "audiobooks" as const, label: "Audiobooks" }] : []),
     ...pins.slice(0, pins.length - overflow.length).map(library => ({ id: `library-${library.id}` as const, label: library.name, library })),
     ...(overflow.length ? [{ id: "more" as const, label: "More" }] : []),
+    ...(liveTvAvailable ? [{ id: "liveTv" as const, label: "Live TV" }] : []),
     { id: "forYou", label: "For You" },
     ...(childsApp(session) ? [] : [{ id: "calendar" as const, label: "Calendar" }])
   ];

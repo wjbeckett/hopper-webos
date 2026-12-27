@@ -101,6 +101,7 @@ Deliberate differences from the official TV apps (Android TV unless an entry say
 - A library can have its own item in the top menu, and that item a choice of the view it opens (#621; Settings → General → Libraries in the Top Menu, per profile, kept on the TV). Android TV and Apple TV group libraries by type only, and open Recommended. A pinned library leaves its type's tab (a mixed one leaves both Movies and Series, and its own page shows films and series together). Pins that don't fit on the menu are listed under More. The view choice is for those items only: the type tabs and their library rows open as before. Asked for by the maintainer for v1.6.
 - Calendar starts on All until a filter is chosen (the choice is then kept on the TV, #519). Android TV starts on Following. Decided by the maintainer on 2026-12-27.
 - When `/watch` lists no file and the profile has a quality limit, the player's error names the limit: "There's no file to play for this title. This profile is limited to 1080p, so higher-quality files are hidden." Android TV says "No playable versions available" and gives no reason. Decided by the maintainer on 2026-12-27 (#635).
+- Live TV covers the channels the server makes from its own library. Tuner and playlist channels come later (#585). Decided by the maintainer on 2026-12-26 (#583).
 
 ## Not planned
 
