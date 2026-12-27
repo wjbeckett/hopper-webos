@@ -14,10 +14,6 @@ const THREE_LETTER: Record<string, string> = {
   msa: "Malay", hin: "Hindi", tam: "Tamil", tel: "Telugu", ben: "Bengali", per: "Persian", fas: "Persian"
 };
 
-export const languageOptions: Array<{ code: string; name: string }> = Object.entries(TWO_LETTER)
-  .map(([code, name]) => ({ code, name }))
-  .sort((a, b) => a.name.localeCompare(b.name));
-
 /** Regions and scripts Silo's language tags carry. `Intl.DisplayNames` needs Chrome 81, newer than webOS 6. */
 const REGIONS: Record<string, string> = {
   "419": "Latin America", ar: "Argentina", at: "Austria", au: "Australia", be: "Belgium", br: "Brazil", ca: "Canada",
@@ -55,6 +51,54 @@ export function languageDisplayName(code?: string | null) {
   return regions.length ? `${name} (${regions.join(", ")})` : name;
 }
 
-export function languageSearchCode(code?: string | null) {
-  return languageBase(code) ?? "en";
+export type LanguageOption = { code: string; name: string };
+
+/**
+ * The regional and written variants of the settings contract's subtitle languages (revision 8).
+ * AI subtitles can write all of them. Subtitle providers file some under the base language, which
+ * the server passes to them unchanged, so search leaves those out (silo-android#1431).
+ */
+const VARIANTS = ["en-US", "en-GB", "es-419", "es-ES", "fr-CA", "pt-BR", "pt-PT", "zh-Hans", "zh-Hant"];
+const NOT_SEARCHABLE = ["en-US", "en-GB", "es-419", "es-ES", "fr-CA"];
+
+const options = (codes: string[]): LanguageOption[] => codes
+  .map(code => ({ code, name: languageDisplayName(code) }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
+/** The languages AI can write subtitles in. */
+export const translationLanguages = options([...Object.keys(TWO_LETTER), ...VARIANTS]);
+/** The languages to search subtitles in. */
+export const searchLanguages = options([...Object.keys(TWO_LETTER), ...VARIANTS.filter(code => !NOT_SEARCHABLE.includes(code))]);
+
+const CHINESE_SCRIPTS: Record<string, string> = { hans: "hans", cn: "hans", sg: "hans", hant: "hant", tw: "hant", hk: "hant", mo: "hant" };
+
+/**
+ * A tag's regional or written variant, however it is spelled: "pt-BR", "pt_br" and "por-BR" are one.
+ * A Chinese region counts as the script it writes, since the pickers offer the script and files
+ * often name the region. `primary` is the caller's two-letter code for the language.
+ */
+export function languageVariant(primary: string, code: string) {
+  const { rest } = tagParts(code);
+  const script = primary === "zh" ? rest.map(part => CHINESE_SCRIPTS[part]).find(Boolean) : undefined;
+  return [primary, ...(script ? [script] : rest)].join("-");
 }
+
+/** The entry of `list` for a tag: its variant if listed, else its base language, else English. */
+function listedCode(list: LanguageOption[], code?: string | null) {
+  // Bokmål and Nynorsk are Norwegian here.
+  const base = languageBase(code?.replace(/^\s*(nb|nn|nob|nno)\b/i, "no"));
+  if (!base) return "en";
+  const variant = languageVariant(base, code!);
+  return list.find(option => languageVariant(base, option.code) === variant && languageBase(option.code) === base)?.code ?? base;
+}
+
+/**
+ * Variants the server's SubSource provider can't search: it maps only `pt`, `pt-BR` and `zh`, so
+ * these are sent as the base language.
+ */
+const SENT_AS_BASE: Record<string, string> = { "pt-PT": "pt", "zh-Hans": "zh", "zh-Hant": "zh" };
+/** The code a search sends for a picker's language. */
+export const providerSearchCode = (code: string) => SENT_AS_BASE[code] ?? code;
+
+export const languageSearchCode = (code?: string | null) => listedCode(searchLanguages, code);
+export const languageTranslationCode = (code?: string | null) => listedCode(translationLanguages, code);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AiTranslateStore } from "../core/aiTranslateJob";
-import { languageBase, languageDisplayName, languageOptions } from "../core/languageNames";
+import { languageBase, languageDisplayName, languageTranslationCode, translationLanguages } from "../core/languageNames";
 import type { AiStatus } from "../api/subtitles";
 
 export type AiSource = { label: string; index: number; language: string };
@@ -22,7 +22,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
   const [mode, setMode] = useState<"subtitles" | "audio">(subtitlesAvailable ? "subtitles" : "audio");
   const [subtitlePos, setSubtitlePos] = useState(0);
   const [audioPos, setAudioPos] = useState(0);
-  const [targetPos, setTargetPos] = useState(Math.max(0, languageOptions.findIndex(option => option.code === defaultTargetLanguage)));
+  const [targetPos, setTargetPos] = useState(() => Math.max(0, translationLanguages.findIndex(option => option.code === languageTranslationCode(defaultTargetLanguage))));
   const root = useRef<HTMLElement>(null);
   const submitted = useRef(false);
   const initialNonce = useRef(completedNonce);
@@ -71,7 +71,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
   cyclers.current = {
     mode: () => setMode(current => current === "subtitles" ? "audio" : "subtitles"),
     source: step => mode === "subtitles" ? setSubtitlePos(wrap(subtitleIndex, step, subtitleSources.length)) : setAudioPos(wrap(audioIndex, step, audioSources.length)),
-    target: step => setTargetPos(wrap(targetPos, step, languageOptions.length))
+    target: step => setTargetPos(wrap(targetPos, step, translationLanguages.length))
   };
   const cycler = (key: string, title: string, value: string) => <button key={key} data-tv-focusable="true" data-cycler={key} className="option-row" onClick={() => cyclers.current[key](1)}><span>{title}</span><small>‹ {value} ›</small></button>;
 
@@ -79,7 +79,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
   function submit() {
     store.clearError();
     submitted.current = true;
-    const targetLanguage = languageOptions[targetPos].code;
+    const targetLanguage = translationLanguages[targetPos].code;
     if (mode === "subtitles") {
       const source = subtitleSources[subtitleIndex];
       void store.submit({ kind: "translate", sourceIndex: source.index, sourceLanguage: source.language, targetLanguage });
@@ -87,7 +87,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
     }
     const source = audioSources[audioIndex];
     if (!canTranslateTranscript) { void store.submit({ kind: "transcribe", sourceIndex: source.index, sourceLanguage: source.language, targetLanguage: "" }); return; }
-    const same = languageBase(source.language) === targetLanguage;
+    const same = languageBase(source.language) === languageBase(targetLanguage);
     void store.submit({ kind: same ? "transcribe" : "transcribe_translate", sourceIndex: source.index, sourceLanguage: source.language, targetLanguage });
   }
 
@@ -105,7 +105,7 @@ export function AiTranslateDialog({ store, status, subtitleSources, audioSources
     </> : <>
       {subtitlesAvailable && audioAvailable ? cycler("mode", "Mode", mode === "subtitles" ? "From subtitles" : "From audio") : null}
       {mode === "subtitles" ? cycler("source", "Source subtitle", subtitleSources[subtitleIndex].label) : cycler("source", "Source audio", audioSources[audioIndex].label)}
-      {mode === "subtitles" || canTranslateTranscript ? cycler("target", "Target language", languageDisplayName(languageOptions[targetPos].code)) : <div className="ai-translate-message">Subtitles are written in the spoken language. AI translation is turned off on this server.</div>}
+      {mode === "subtitles" || canTranslateTranscript ? cycler("target", "Target language", languageDisplayName(translationLanguages[targetPos].code)) : <div className="ai-translate-message">Subtitles are written in the spoken language. AI translation is turned off on this server.</div>}
       {mode === "audio" && quota?.limited ? <div className="ai-translate-message" style={quotaExhausted ? { color: "#F59E0B" } : undefined}>{quotaExhausted ? `Transcription quota exhausted (${quota.used} of ${quota.limit} used ${quotaPeriodText(quota.period)})` : `${quota.remaining} of ${quota.limit} transcriptions left ${quotaPeriodText(quota.period)}`}</div> : null}
       {phase.kind === "failed" ? <div className="subtitle-search-error">{phase.message}</div> : null}
       <button data-tv-focusable="true" className="option-row" aria-disabled={quotaExhausted} onClick={() => { if (!quotaExhausted) submit(); }}><span>{mode === "subtitles" ? "Translate" : "Transcribe"}</span></button>

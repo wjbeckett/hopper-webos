@@ -69,7 +69,6 @@ import { FilmEnding, FilmEndingOffer } from "../components/player/FilmEnding";
 import { useFilmEnding } from "../components/player/useFilmEnding";
 import { useSkipBackSubtitles } from "../components/player/useSkipBackSubtitles";
 import { SubtitleSearchDialog } from "../components/SubtitleSearchDialog";
-import { languageSearchCode } from "../core/languageNames";
 import { subtitleTitleText, trackLanguageName } from "../core/trackNames";
 import { AiTranslateDialog, type AiSource } from "../components/AiTranslateDialog";
 import { createAiTranslateStore, type AiTranslateStore } from "../core/aiTranslateJob";
@@ -2776,7 +2775,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   async function preferredSubtitleLanguage() {
     let language = plan?.subtitle.inventory.find(track => track.track_id === plan.selected_tracks.subtitle?.id)?.language;
     try { const value = (await getEffectiveSettings(session, ["playback.subtitle_language"])).get("playback.subtitle_language")?.value; if (typeof value === "string" && value) language = value; } catch { /* keep fallback */ }
-    return languageSearchCode(language);
+    return language ?? "";
   }
   async function openSubtitleSearch() {
     const fileId = aiFileId;

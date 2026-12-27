@@ -189,3 +189,32 @@ describe("the audio a start will play", () => {
     expect(startAudioLanguage({})).toBeUndefined();
   });
 });
+
+describe("regional variants (silo-android#1432)", () => {
+  const track = (selectionIndex: number, language: string, more: Partial<AutoSubtitleCandidate> = {}): AutoSubtitleCandidate =>
+    ({ selectionIndex, language, codec: "subrip", source: "embedded", ...more });
+  const pick = (preferredLanguage: string, tracks: AutoSubtitleCandidate[], more: Partial<AutoSubtitleContext> = {}) =>
+    resolveAutoSubtitle(tracks, { preferredLanguage, mode: "always", showForced: true, ...more })?.selectionIndex;
+  const european = track(0, "pt-PT");
+  const brazilian = track(1, "por-BR", { source: "external" });
+
+  it("takes the wanted variant over one listed first and embedded", () => {
+    expect(pick("pt-BR", [european, brazilian])).toBe(1);
+    expect(pick("pt-PT", [brazilian, european])).toBe(0);
+  });
+  it("takes any variant over none, and full dialogue over the right variant's forced track", () => {
+    expect(pick("pt-BR", [european])).toBe(0);
+    expect(pick("pt-BR", [european, { ...brazilian, forced: true }])).toBe(0);
+  });
+  it("reads a Chinese region as its script", () => {
+    const simplified = track(0, "zh-CN"), traditional = track(1, "zh-TW");
+    expect(pick("zh-Hant", [simplified, traditional])).toBe(1);
+    expect(pick("zh-Hans", [traditional, simplified])).toBe(0);
+  });
+  it("prefers the variant among forced tracks too", () =>
+    expect(pick("pt-BR", [{ ...european, forced: true }, { ...brazilian, forced: true }], { mode: "auto", audioLanguage: "pt" })).toBe(1));
+  it("prefers the remembered variant where two tracks fit the series' signature", () => {
+    const signature = { source: "embedded", language: "pt-BR", codec: "subrip" };
+    expect(pick("en", [european, track(1, "pt-BR")], { signature })).toBe(1);
+  });
+});

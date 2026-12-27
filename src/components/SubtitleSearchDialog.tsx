@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiErrorMessage, downloadSubtitle, searchSubtitles, type SubtitleSearchResult } from "../api/subtitles";
-import { languageDisplayName, languageOptions } from "../core/languageNames";
+import { languageDisplayName, languageSearchCode, providerSearchCode, searchLanguages } from "../core/languageNames";
 import type { Session } from "../types";
 
 const scoreColor = (score: number) => score >= 70 ? "#22C55E" : score >= 40 ? "#EAB308" : "#EF4444";
@@ -19,7 +19,7 @@ export function SubtitleSearchDialog({ session, mediaFileId, defaultLanguage, on
   onClose: () => void;
   onDownloaded: (subtitleId: string) => Promise<boolean>;
 }) {
-  const [language, setLanguage] = useState(defaultLanguage);
+  const [language, setLanguage] = useState(() => languageSearchCode(defaultLanguage));
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [results, setResults] = useState<SubtitleSearchResult[]>([]);
@@ -37,8 +37,8 @@ export function SubtitleSearchDialog({ session, mediaFileId, defaultLanguage, on
   }, []);
 
   function cycleLanguage(step: number) {
-    const index = languageOptions.findIndex(option => option.code === live.current.language);
-    const next = languageOptions[(Math.max(0, index) + step + languageOptions.length) % languageOptions.length];
+    const index = searchLanguages.findIndex(option => option.code === live.current.language);
+    const next = searchLanguages[(Math.max(0, index) + step + searchLanguages.length) % searchLanguages.length];
     setLanguage(next.code);
   }
 
@@ -47,7 +47,7 @@ export function SubtitleSearchDialog({ session, mediaFileId, defaultLanguage, on
     setSearching(true); setError(""); setWarnings([]);
     const mine = ++generation.current;
     try {
-      const response = await searchSubtitles(session, mediaFileId, live.current.language);
+      const response = await searchSubtitles(session, mediaFileId, providerSearchCode(live.current.language));
       if (mine !== generation.current) return;
       setResults(response.results ?? []); setWarnings(response.warnings ?? []); setSearched(true);
     } catch (reason) {
