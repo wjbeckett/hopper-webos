@@ -5,7 +5,7 @@ import type { ThemeSelection } from "../core/themeMusic";
 import { childsApp, posterSizeFor } from "../core/childProfile";
 import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, SiloCalendarDay, SiloBoxSet, SiloCalendarItem, SiloCollection, SiloItem, SiloLibrary, SiloMediaRequest, SiloProfile, SiloRequestResult } from "../types";
 import { serverRegistry } from "../core/serverRegistry";
-import { pickerCategories, savedProfileAvatar, type AvatarCategory } from "../core/profileAvatars";
+import { pickerCategories, rememberAvatarLink, savedProfileAvatar, type AvatarCategory } from "../core/profileAvatars";
 import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
@@ -713,9 +713,15 @@ export async function getProfileLimits(session: Session): Promise<{ count: numbe
   return { count: (data.items ?? []).length, maxProfiles: typeof data.max_profiles === "number" ? data.max_profiles : undefined };
 }
 
+/** Keeps the signed picture links a profile list came with (#524). */
+function keepAvatarLinks(session: Session, profiles: NativeProfile[]) {
+  for (const profile of profiles) rememberAvatarLink(session.serverUrl, profile.avatar ?? profile.avatar_emoji, profile.avatar_url);
+}
+
 export async function getProfiles(session: Session): Promise<SiloProfile[]> {
   const data = await requestV2<{ items?: NativeProfile[] }>(session, "/profiles");
   const profiles = data.items ?? [];
+  keepAvatarLinks(session, profiles);
   return profiles.map((profile) => ({
     id: String(profile.id),
     name: profile.name ?? "Profile",
@@ -729,6 +735,7 @@ export async function getProfiles(session: Session): Promise<SiloProfile[]> {
 
 export async function getHouseholdProfiles(session: Session): Promise<SiloProfile[]> {
   const data = await requestApi<{ items?: NativeProfile[] }>(session, "/profiles", {}, "v2", false);
+  keepAvatarLinks(session, data.items ?? []);
   return (data.items ?? []).map(profile => ({
     id: String(profile.id),
     name: profile.name ?? "Profile",
@@ -803,6 +810,7 @@ export async function getEditableProfileList(session: Session): Promise<{ profil
     library_restrictions_enabled?: boolean;
     allowed_library_ids?: Array<string | number>;
   }> }>(session, "/profiles", {}, "v2", false);
+  keepAvatarLinks(session, data.items ?? []);
   const profiles = (data.items ?? []).map(profile => ({
     id: String(profile.id),
     name: profile.name ?? "Profile",
@@ -828,7 +836,7 @@ export async function getEditableProfileList(session: Session): Promise<{ profil
 
 /** `GET /api/v2/profiles/avatar-catalog`: the avatars a profile can pick, by category (#323). */
 export async function getAvatarCatalog(session: Session): Promise<AvatarCategory[]> {
-  return pickerCategories(await requestApi<unknown>(session, "/profiles/avatar-catalog", {}, "v2", false));
+  return pickerCategories(await requestApi<unknown>(session, "/profiles/avatar-catalog", {}, "v2", false), session.serverUrl);
 }
 
 /** Android listAssignableLibraries: the account's libraries, read with no profile headers. */

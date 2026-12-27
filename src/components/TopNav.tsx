@@ -519,9 +519,20 @@ function CalloutIcon({ name }: { name: CalloutIconName }) {
 
 export function ProfileAvatar({ session }: { session: Session }) {
   const value = session.profileAvatar?.trim() ?? "";
-  const source = profileAvatarUrl(session.serverUrl, value);
+  // A farm or uploaded picture waits for its signed link (#524), so nothing public is asked for first.
+  const waiting = needsAvatarLink(session.serverUrl, value);
+  const [, setAnswered] = useState(0);
+  const source = waiting ? "" : profileAvatarUrl(session.serverUrl, value);
   const [image, setImage] = useState("");
   const fallback = profileAvatarText(value, session.username);
+
+  useEffect(() => {
+    if (!waiting) return;
+    let active = true;
+    void askAvatarLink(session.serverUrl, value, () => getHouseholdProfiles(session))
+      .then(() => { if (active) setAnswered(count => count + 1); });
+    return () => { active = false; };
+  }, [waiting, value, session.serverUrl]);
 
   useEffect(() => {
     setImage("");
@@ -566,14 +577,14 @@ export function ProfileAvatar({ session }: { session: Session }) {
   );
 }
 
-/** A picture read through the API with the sign-in; the server's farm avatars are plain public files. */
+/** A picture read through the API with the sign-in; the server's farm avatars load as they are. */
 function isSiloAsset(value: string) {
   return Boolean(value) && !/^(https?:|data:image\/|preset:|\/profile-avatars\/)/i.test(value);
 }
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ensureAccessToken, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
+import { ensureAccessToken, getHouseholdProfiles, getLibraryCollectionSections, getProfileLimits } from "../api/silo";
 import { mediaHeaders } from "../api/credentials";
-import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
+import { askAvatarLink, needsAvatarLink, profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
 import { childsApp } from "../core/childProfile";
 import { fitPins, groupedLibraries, libraryKind, libraryViews, openingView, pinnedLibraries, type LibraryChoices, type LibraryGroup, type LibraryKind } from "../core/libraryMenu";
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
