@@ -87,6 +87,9 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
   const confirmedSwitches = useRef(new Map<HomeSwitchKey, boolean>());
   const switchEdits = useRef(new Map<HomeSwitchKey, number>());
   const switchSaves = useRef(Promise.resolve());
+  const switchesUnsaved = useRef(0);
+  /** Counts the reads of Home after a switch was saved: only the newest one is kept. */
+  const homeReads = useRef(0);
   useEffect(() => {
     let current = true;
     loadHomeSwitches(session).then(next => {
@@ -103,18 +106,30 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
     const edit = (switchEdits.current.get(key) ?? 0) + 1;
     switchEdits.current.set(key, edit);
     const show = (value: boolean) => setSwitches(now => now.map(entry => entry.key === key ? { ...entry, on: value } : entry));
+    leaving.current = null;
+    setWaiting(false);
     setNotice("");
     show(on);
+    switchesUnsaved.current += 1;
     switchSaves.current = switchSaves.current.then(async () => {
       const result = await saveHomeSwitch(session, key, on);
       if (result.on != null) confirmedSwitches.current.set(key, result.on);
-      // The server builds the rows with the choice applied, so Home's copy is read again.
-      if (result.saved && cachedHomeRails(session)) await getHomeRails(session).then(rails => { storeHomeRails(session, rails); }).catch(() => undefined);
+      switchesUnsaved.current -= 1;
+      // Not awaited: the next switch must not wait for Home to be read.
+      if (result.saved) readHomeAgain();
+      if (!alive.current) return;
       // A later press on this switch has the last word.
-      if (result.saved || !alive.current || switchEdits.current.get(key) !== edit) return;
+      if (result.saved || switchEdits.current.get(key) !== edit) { finishLeaving(); return; }
       show(confirmedSwitches.current.get(key)!);
-      setNotice(SWITCH_FAILED);
+      stay(SWITCH_FAILED);
     });
+  }
+
+  /** The server builds Home's rows with the switches applied, so the TV's copy is read again. */
+  function readHomeAgain() {
+    if (!cachedHomeRails(session)) return;
+    const read = ++homeReads.current;
+    getHomeRails(session).then(rails => { if (read === homeReads.current) storeHomeRails(session, rails); }).catch(() => undefined);
   }
 
   async function saveAll(from: HomeLayout) {
@@ -140,15 +155,28 @@ export function HomeSectionsEditor({ session, onClose }: EditorProps) {
     saving.current = false;
     if (!alive.current) return;
     setRows(confirmed.current);
+    if (problem) stay(problem);
+    else finishLeaving();
+  }
+
+  /** A save was refused: the editor stays open and says so. */
+  function stay(problem: string) {
+    leaving.current = null;
+    setWaiting(false);
+    setNotice(problem);
+  }
+
+  /** Leaves, if that was asked for, once no row or switch is still being saved. */
+  function finishLeaving() {
+    if (saving.current || switchesUnsaved.current) return;
     setWaiting(false);
     const leave = leaving.current;
     leaving.current = null;
-    if (problem) setNotice(problem);
-    else leave?.();
+    leave?.();
   }
 
   function leave(next: () => void) {
-    if (!saving.current) { next(); return; }
+    if (!saving.current && !switchesUnsaved.current) { next(); return; }
     leaving.current = next;
     setWaiting(true);
   }

@@ -4,14 +4,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadHomeLayout, resetHomeLayout, saveHomeLayout } from "../api/homeLayout";
 import { loadHomeSwitches, saveHomeSwitch } from "../api/homeSwitches";
+import { dropHomeRails, storeHomeRails } from "../core/homeRailsCache";
 import { installSpatialNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
 import { HomeSectionsEditor } from "./HomeSectionsEditor";
 
 vi.mock("../api/homeLayout", () => ({ loadHomeLayout: vi.fn(), saveHomeLayout: vi.fn(), resetHomeLayout: vi.fn(), newRowId: () => "new" }));
 vi.mock("../api/homeSwitches", () => ({ loadHomeSwitches: vi.fn(async () => []), saveHomeSwitch: vi.fn() }));
+const getHomeRails = vi.hoisted(() => vi.fn(async (): Promise<unknown[]> => []));
 vi.mock("../api/silo", () => ({
-  getHomeRails: async () => [], getLibraries: async () => [{ id: 1, name: "Movies", type: "movies" }],
+  getHomeRails, getLibraries: async () => [{ id: 1, name: "Movies", type: "movies" }],
   serverImageUrl: () => "", requestV2: async () => ({ categories: [{ recipes: [{ type: "random", presets: [{ key: "a", display_name: "A" }] }] }] }),
   getCollections: async () => [], getLibraryCollectionSections: async () => []
 }));
@@ -25,9 +27,9 @@ const row = (id: string, custom = false) => ({ id, title: id, hidden: false, cus
 const frames = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
 const button = (label: string) => [...host.querySelectorAll("button")].find(item => (item.getAttribute("aria-label") ?? item.textContent) === label)!;
 const press = async (label: string) => { await act(async () => button(label).click()); await frames(); };
-const show = async (rows: ReturnType<typeof row>[]) => {
+const show = async (rows: ReturnType<typeof row>[], onClose: () => void = () => undefined) => {
   vi.mocked(loadHomeLayout).mockResolvedValue({ rows, scoped: true });
-  await act(async () => { root.render(createElement(HomeSectionsEditor, { session, onClose: () => undefined })); });
+  await act(async () => { root.render(createElement(HomeSectionsEditor, { session, onClose })); });
   await frames();
 };
 
@@ -120,6 +122,34 @@ describe("Home's switches (#518)", () => {
     await frames();
     expect(state()).toBe("Off");
     expect(host.textContent).not.toContain("Couldn't save that setting.");
+  });
+
+  it("sends the second switch while Home is still being read after the first", async () => {
+    const releases = { key: "ui.next_up_new_releases_first", label: "New Releases First", description: "d", on: false } as const;
+    vi.mocked(loadHomeSwitches).mockResolvedValue([{ ...releases }, { ...hide }]);
+    vi.mocked(saveHomeSwitch).mockResolvedValue({ saved: true, on: true });
+    storeHomeRails(session, []);
+    getHomeRails.mockReturnValueOnce(new Promise(() => undefined));
+    await show([row("a")]);
+    await press("New Releases First, Off");
+    await press("Hide Watched Items, Off");
+    expect(saveHomeSwitch).toHaveBeenCalledTimes(2);
+    dropHomeRails(session);
+  });
+
+  it.each([true, false])("waits for the save on Done (saved: %s)", async saved => {
+    let answer: (result: { saved: boolean; on: boolean }) => void = () => undefined;
+    vi.mocked(saveHomeSwitch).mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const onClose = vi.fn();
+    await show([row("a")], onClose);
+    await press("Hide Watched Items, Off");
+    await press("Done");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Saving...");
+    await act(async () => answer({ saved, on: saved }));
+    await frames();
+    expect(onClose).toHaveBeenCalledTimes(saved ? 1 : 0);
+    expect(host.textContent!.includes("Couldn't save that setting.")).toBe(!saved);
   });
 
   it("offers none on a library's page", async () => {
