@@ -1420,6 +1420,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       upNextPendingEnd.current = null;
       setUpNextCountdown(null);
       setUpNextCard(null);
+      if (slept.current) wakeFromSleep();
       reopenEarlyEnd.current();
       return;
     }
@@ -2077,7 +2078,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       aheadSeconds,
       remainingSeconds: Number.isFinite(video.duration) ? video.duration - video.currentTime : 0
     });
-    const state = atTitleEnd() ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
+    const state = video.ended ? "ended" as const : video.readyState >= 3 && !frozen && !filling ? "ready" as const : "buffering" as const;
     return {
       sessionId: active.plan.session_id,
       selectionRevision: revision,
@@ -3110,6 +3111,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!session.temporary) notePlaybackEvent(`stream ended early: ${step}`);
     if (step === "reopen") {
       clearError();
+      startingAt.current = position;
       void resumeAfterOutage(position);
       return true;
     }
@@ -3130,7 +3132,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   };
   reopenEarlyEnd.current = () => {
     clearError();
-    void resumeAfterOutage(sourcePosition());
+    startingAt.current = sourcePosition();
+    void resumeAfterOutage(startingAt.current);
   };
 
   /** The lost session gets no stop, and the one that replaces it starts as this one stands. */
