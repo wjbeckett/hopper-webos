@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { connectionStatus, subscribeConnection } from "../api/connection";
 import { errorStatus } from "../api/errors";
 import { getTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/tv";
@@ -8,6 +8,7 @@ import { showAppNotice } from "../core/appNotice";
 import { ChannelTuner, livePosition, type OnAir, type TunerState } from "../core/channelTuner";
 import { rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
 import { guideTime } from "../core/tvGuide";
+import { SleepCarryContext } from "../core/sleepCarry";
 import { channelKeyStep } from "../navigation/channelKeys";
 import type { Session } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
@@ -34,17 +35,38 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
   // Never the channel before's answer: a new player for it would play the wrong channel.
   const state: TunerState = tuned?.channelId === channel.id ? tuned.state : { status: "tuning" };
   if (state.status === "on_air") tune.current = state.tune;
+  const onAirNow = state.status === "on_air";
+  const playerUp = useRef(false);
+  playerUp.current = onAirNow;
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+  const sleep = useContext(SleepCarryContext);
+
+  // The sleep timer can run out between programs, with no player to hear it.
+  useEffect(() => {
+    if (onAirNow) return;
+    const check = () => { if (sleep?.deadline != null && sleep.deadline <= Date.now()) leave.current(); };
+    check();
+    const timer = window.setInterval(check, 1000);
+    return () => window.clearInterval(timer);
+  }, [onAirNow, sleep]);
 
   useEffect(() => {
+    // Nothing starts while the app is hidden: a player mounted then would play behind it.
+    if (document.hidden) { leave.current(); return; }
     const next = new ChannelTuner(
       () => tuneTvChannel(session, channel.id),
-      update => setTuned({ channelId: channel.id, state: update }),
+      update => {
+        if (document.hidden) leave.current();
+        else setTuned({ channelId: channel.id, state: update });
+      },
       cause => errorStatus(cause) === 404
     );
     tuner.current = next;
     next.start();
-    const onVisible = () => { if (!document.hidden) next.retune(); };
-    document.addEventListener("visibilitychange", onVisible);
+    // A player that is up leaves by itself (PlayerScreen); the card has to be left here.
+    const onHidden = () => { if (document.hidden && !playerUp.current) leave.current(); };
+    document.addEventListener("visibilitychange", onHidden);
     // A slot may have ended while the server was away.
     let was = connectionStatus();
     const unsubscribe = subscribeConnection(() => {
@@ -52,7 +74,7 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
       if (status === "reachable" && was !== status) next.retune();
       was = status;
     });
-    return () => { unsubscribe(); document.removeEventListener("visibilitychange", onVisible); next.stop(); };
+    return () => { unsubscribe(); document.removeEventListener("visibilitychange", onHidden); next.stop(); };
   }, [session, channel.id]);
 
   const loadChannels = () => {
@@ -66,6 +88,8 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
     closeList();
     if (item.channel.id === channel.id) return;
     rememberWatchedRow(session, index);
+    // Choosing a channel is asking to watch: a sleep timer that has run out is done with.
+    if (sleep?.deadline != null && sleep.deadline <= Date.now()) sleep.deadline = null;
     onChannel(item.channel);
   }
 

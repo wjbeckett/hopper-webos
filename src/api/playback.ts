@@ -754,6 +754,22 @@ export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "us
   return autoFile(edition.versions, cap, edition.serverOrdered);
 }
 
+/**
+ * The file to start for a Live TV slot (#583, Silo's docs/tv-api.md, "Playing a tuned channel"). The
+ * schedule's file only fixes the slot's length: among the single files of its edition within 5 s of
+ * that length, Version Auto picks by the profile's Resolution, and the schedule's file is played when
+ * none fits. `tuned` is the schedule's own file; undefined when the title doesn't list it.
+ */
+export function channelVersion(detail: Pick<WatchDetail, "versions" | "playback_variants">, fileId: number): { tuned: FileVersion; version: FileVersion } | undefined {
+  const tuned = detail.versions.find(candidate => Number(candidate.file_id) === fileId);
+  if (!tuned) return undefined;
+  const edition = playbackEditions(detail.versions, detail.playback_variants).find(entry => entry.fileIds.some(id => Number(id) === fileId));
+  const fits = (edition?.versions ?? []).filter(candidate =>
+    (candidate.presentation_part_index == null || candidate.presentation_part_total === 1)
+    && candidate.duration != null && tuned.duration != null && Math.abs(candidate.duration - tuned.duration) <= 5);
+  return { tuned, version: autoFile(fits, autoCap(), edition?.serverOrdered) ?? tuned };
+}
+
 /** Silo answered a start or replan with a terminal decision: its words, and its reason code. */
 export class PlaybackRefused extends PlainError {
   constructor(message: string, readonly reason?: string) {
