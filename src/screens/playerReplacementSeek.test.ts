@@ -36,6 +36,8 @@ const real = vi.hoisted(() => ({ replan: undefined as unknown }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
   ...(real.replan = (await original<typeof import("../api/playback")>()).replanPlaybackV3, {}),
+  // A failed stream asks whether its session is still there (#514): it is.
+  reportProgress: vi.fn(() => Promise.resolve()),
   startPlaybackV3: vi.fn((...args: unknown[]) => {
     const position = Number(args[6] ?? 0);
     const count = server.starts.push(position);

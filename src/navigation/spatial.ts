@@ -1192,13 +1192,15 @@ export function installSpatialNavigation() {
       }
     }
 
-    // A profile's limits are one row under another, as on Android TV (#597): Up and Down take the
-    // next row, onto a ladder's selected choice, where geometry would skip a full-width row for a
-    // nearer segment. Off the panel's ends, geometry below takes over.
-    const limits = current.closest<HTMLElement>(".profile-form-panel");
-    if (limits && (direction === "up" || direction === "down")) {
-      const stops = Array.from(limits.querySelectorAll<HTMLElement>(".profile-form-ladder, .profile-form-panel > button, .profile-form-libraries > button, .profile-form-retry > button"));
-      const next = stops[stops.findIndex(stop => stop.contains(current)) + (direction === "down" ? 1 : -1)];
+    // The profile form from the Child switch down is one row under another, as on Android TV (#597):
+    // Up and Down take the next row, onto a ladder's selected choice, where geometry would skip a
+    // full-width row for a nearer segment or button. Past the first and last rows, and on the
+    // fields and avatars above, geometry below takes over.
+    const form = current.closest<HTMLElement>(".profile-form-body .profile-form");
+    if (form && (direction === "up" || direction === "down")) {
+      const rows = Array.from(form.querySelectorAll<HTMLElement>(".profile-form > .profile-form-switch, .profile-form-panel > .profile-form-ladder, .profile-form-panel > button, .profile-form-libraries > button, .profile-form-retry > button, .profile-form-submit:not([disabled])"));
+      const at = rows.findIndex(row => row.contains(current));
+      const next = at < 0 ? undefined : rows[at + (direction === "down" ? 1 : -1)];
       if (next) {
         focusElement(next.matches(".profile-form-ladder") ? next.querySelector<HTMLElement>("[aria-pressed='true']") ?? next.querySelector<HTMLElement>("button")! : next);
         event.preventDefault();
@@ -1271,6 +1273,23 @@ export function installSpatialNavigation() {
           event.preventDefault();
           return;
         }
+      }
+    }
+
+    // Try Again under a grid (#604): Up goes to the grid's last row, to the card nearest sideways.
+    // Scored by distance, a top-menu item beat a short last row's cards, which are far to the side
+    // while the full row above has scrolled off the top.
+    const grid = direction === "up" ? current.closest(".browse-load-more")?.previousElementSibling : null;
+    if (grid) {
+      const cards = allFocusables.filter(item => grid.contains(item)).map(item => ({ item, rect: item.getBoundingClientRect() }));
+      const lastTop = Math.max(...cards.map(card => card.rect.top));
+      const x = center(current.getBoundingClientRect()).x;
+      const nearest = cards.filter(card => card.rect.top > lastTop - 1)
+        .sort((a, b) => Math.abs(center(a.rect).x - x) - Math.abs(center(b.rect).x - x))[0];
+      if (nearest) {
+        focusElement(nearest.item);
+        event.preventDefault();
+        return;
       }
     }
 
