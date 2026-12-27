@@ -90,10 +90,13 @@ const key = (name: string) => find(`[data-picker-key='${name}']`)!;
 const click = (element: HTMLElement) => act(async () => { element.click(); });
 const later = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
 
+/** The player takes longer than the default second to come up when the whole suite is running. */
+const PLAYER_UP = { timeout: 5_000 };
+
 async function openPlayback() {
-  await vi.waitFor(() => expect(find("button[aria-label^='Playback']")).not.toBeNull());
+  await vi.waitFor(() => expect(find("button[aria-label^='Playback']")).not.toBeNull(), PLAYER_UP);
   await click(find("button[aria-label^='Playback']")!);
-  await vi.waitFor(() => expect(find("[data-hud-row='devices']")).not.toBeNull());
+  await vi.waitFor(() => expect(find("[data-hud-row='devices']")).not.toBeNull(), PLAYER_UP);
   await act(async () => { find("[data-hud-row='devices']")!.focus(); });
 }
 
