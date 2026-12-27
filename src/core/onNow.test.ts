@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TvCell, TvOnNow } from "../api/tv";
 import { chooseLiveTvView, liveTvView } from "./liveTvView";
-import { onNowColumns, onNowRefreshAt, slotProgress, stepCard, timeLeft } from "./onNow";
+import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "./onNow";
 
 const MIN = 60_000;
 
@@ -48,6 +48,27 @@ describe("On Now's cards", () => {
     expect(onNowRefreshAt([on(now + 20 * MIN), on(now + 2 * MIN), { channel: { id: "x", name: "X" } }], now)).toBe(now + 2 * MIN + 1000);
     expect(onNowRefreshAt([on(now + 20 * MIN)], now)).toBe(now + 5 * MIN);
     expect(onNowRefreshAt([on(now - MIN)], now)).toBe(now + 5 * MIN);
+  });
+});
+
+describe("a card's programs", () => {
+  const now = Date.parse("2026-12-28T18:00:00Z");
+  const cell = (start: number, end: number) => ({ start, end, title: "P" }) as TvCell;
+  const channel = { id: "c1", name: "One" };
+
+  it("show what is on until it ends, and what is next until a minute after it starts", () => {
+    const item: TvOnNow = { channel, now: cell(now - 30 * MIN, now + 30 * MIN), next: cell(now + 30 * MIN, now + 60 * MIN) };
+    expect(cardSlots(item, now)).toEqual({ program: item.now, next: item.next });
+    expect(cardSlots(item, now + 30 * MIN)).toEqual({ program: undefined, next: item.next });
+    expect(cardSlots(item, now + 31 * MIN + 1)).toEqual({ program: undefined, next: undefined });
+    expect(cardSlots({ channel }, now)).toEqual({ program: undefined, next: undefined });
+  });
+
+  it("of the channel in the corner are its own card's (#662)", () => {
+    const items: TvOnNow[] = [{ channel }, { channel: { id: "c2", name: "Two" } }];
+    expect(playingCard(items, "c2")).toBe(items[1]);
+    expect(playingCard(items, "gone")).toBeUndefined();
+    expect(playingCard(items, undefined)).toBeUndefined();
   });
 });
 

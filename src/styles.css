@@ -6695,6 +6695,18 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-corner-on_now .live-corner-title { width: 516px; margin-top: 12px; font-size: 1.5rem; }
 .live-corner-slot { flex-shrink: 0; width: 456px; margin-left: 40px; }
 .live-onnow.docked .live-onnow-grid { margin-right: 620px; }
+/* The playing channel's card under On Now's corner (#662), as tvOS's: no picture and no focus stop.
+   It keeps to the corner's column, clear of the cards, at every text size. */
+.live-onnow-card.live-onnow-playing { position: fixed; top: 420px; right: var(--edge); z-index: 31; width: 588px; max-height: calc(100vh - 460px); margin: 0; padding: 0; overflow: hidden; cursor: default; }
+.live-onnow-playing .live-onnow-text { padding: 0; }
+.live-onnow-playing .live-onnow-channel time { flex-shrink: 0; margin-left: 12px; }
+.live-onnow-playing .live-onnow-text strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; margin-top: 10px; white-space: normal; font-size: var(--text-42); line-height: 1.15; font-weight: calc(700 + var(--font-weight-boost)); }
+.live-onnow-elapsed { display: flex; align-items: center; margin-top: 12px; }
+.live-onnow-playing .live-onnow-progress { position: relative; flex: 1; height: 6px; }
+.live-onnow-elapsed small { flex-shrink: 0; margin-left: 12px; }
+.live-onnow-playing .live-onnow-text small { margin-top: 8px; font-size: var(--text-24); }
+.live-onnow-playing .live-onnow-elapsed small { margin-top: 0; }
+.live-onnow-playing p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; margin: 10px 0 0; overflow: hidden; color: var(--text-soft); font-size: var(--text-24); line-height: 1.35; }
 .channel-list-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 120; display: flex; }
 .channel-list { width: 36rem; max-width: 50vw; height: 100%; padding: 48px 32px; background: rgba(12,13,15,.94); color: var(--foreground); overflow: hidden; }
 .channel-list h2 { margin: 0 0 20px; font-size: 2rem; }
@@ -6723,7 +6735,7 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-onnow-text { display: block; padding: 8px 8px 0; }
 .live-onnow-channel { display: flex; align-items: center; font-size: 1.25rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; }
 .live-onnow-channel .live-mark { width: 2.5rem; height: 1.75rem; margin-right: 8px; font-size: 1.25rem; }
-.live-onnow-channel > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-onnow-channel > .live-mark + span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .live-onnow-text strong, .live-onnow-text small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .live-onnow-text strong { margin-top: 4px; font-size: 1.375rem; font-weight: calc(600 + var(--font-weight-boost)); }
 .live-onnow-text small { font-size: 1.25rem; color: var(--text-dim); }

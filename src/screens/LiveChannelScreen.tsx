@@ -232,8 +232,9 @@ function focusPage(view: "guide" | "on_now", toGrid = false) {
 
 /**
  * The corner's controls over the picture (tvOS's LiveTVDock): the picture itself, which goes full
- * screen, and a close button beside it at the screen's edge, which stops the channel. The program's
- * title goes under it. The player's own text never shows in the corner.
+ * screen, and a close button beside it at the screen's edge, which stops the channel. In the guide the
+ * program's title goes under it; On Now puts the channel's card there (LiveOnNowScreen). The
+ * player's own text never shows in the corner.
  */
 function CornerDock({ view, line, title, paused, onExpand, onClose }: {
   view: "guide" | "on_now";
@@ -263,7 +264,8 @@ function CornerDock({ view, line, title, paused, onExpand, onClose }: {
       </button>
       <button type="button" className="live-corner-close" data-tv-focusable="true" data-live-corner="close" aria-label="Stop watching"
         onClick={() => { focusPage(view, true); onClose(); }} onKeyDown={event => onKeyDown(event, "close")}>✕</button>
-      {title ? <div className="live-corner-title">{title}</div> : null}
+      {/* On Now draws the channel's whole card under the picture instead (#662). */}
+      {title && view === "guide" ? <div className="live-corner-title">{title}</div> : null}
     </div>
   );
 }
