@@ -6,7 +6,7 @@ import { MediaCard } from "../components/MediaCard";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 import { ShuffleButton, useShuffle, type OnShuffle, type ShuffleTarget } from "../components/ShuffleButton";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
 import { filterTvVisibleTypes, matchesLibraryMediaScope } from "../core/tvMediaTypes";
 import type { OpenItem, Session, SiloItem } from "../types";
 
@@ -82,6 +82,9 @@ export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
   const [reloadToken, setReloadToken] = useState(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadingRef = useRef(false);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  /** Where a retried page starts, when Try Again held focus: its first card takes it. */
+  const focusIndex = useRef<number | null>(null);
   const argsKey = sectionBrowseKey(args);
   // A shuffle has no media type, so a Movies or Series view of a mixed library's row would draw
   // titles the page leaves out: it offers none.
@@ -125,9 +128,10 @@ export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
     if (!nextCursor || loadingRef.current) return;
     loadingRef.current = true;
     setLoadingMore(true);
-    setLoadMoreError("");
     try {
       const page = await loadSectionPage(session, args, nextCursor);
+      if (retryRef.current && document.activeElement === retryRef.current) focusIndex.current = items.length;
+      setLoadMoreError("");
       setItems(current => {
         const seen = new Set(current.map(item => item.Id));
         return [...current, ...page.added.filter(item => !seen.has(item.Id))];
@@ -139,7 +143,17 @@ export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
       loadingRef.current = false;
       setLoadingMore(false);
     }
-  }, [args, nextCursor, session]);
+  }, [args, nextCursor, session, items.length]);
+
+  // Try Again goes away once its page is in; focus moves to the first new card, else the last one.
+  useEffect(() => {
+    const index = focusIndex.current;
+    if (index == null) return;
+    focusIndex.current = null;
+    const cards = document.querySelectorAll<HTMLElement>(".library-grid [data-tv-focusable='true']");
+    const card = cards[Math.min(index, cards.length - 1)];
+    if (card) focusNavigationTarget(card);
+  }, [items, nextCursor, loadMoreError]);
 
   useEffect(() => {
     const target = sentinelRef.current;
@@ -217,8 +231,9 @@ export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
               />
             ))}
           </div>
-          <div ref={sentinelRef} className="browse-load-more" aria-hidden="true">
-            {loadingMore ? "Loading more…" : loadMoreError ? <button type="button" data-tv-focusable="true" className="browse-dropdown-trigger" onClick={() => void loadMore()}><span>Try Again</span></button> : null}
+          <div ref={sentinelRef} className="browse-load-more" aria-hidden={loadMoreError ? undefined : true}>
+            {/* aria-disabled, not disabled, so focus stays on it while the page loads. */}
+            {loadMoreError ? <button ref={retryRef} type="button" data-tv-focusable="true" className="tv-button secondary" aria-disabled={loadingMore} onClick={() => void loadMore()}><span>{loadingMore ? "Loading more…" : "Try Again"}</span></button> : loadingMore ? "Loading more…" : null}
           </div>
         </>
       ) : (

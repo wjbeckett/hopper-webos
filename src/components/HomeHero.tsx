@@ -3,7 +3,7 @@ import { backdropUrl, mediaLogoUrl } from "../api/silo";
 import { isResumable, ResumeProgress } from "./ResumeProgress";
 import type { HomeRail, Session, SiloItem } from "../types";
 import { childsApp } from "../core/childProfile";
-import { homeRating } from "../core/heroMetadata";
+import { homeRating, runtimeText } from "../core/heroMetadata";
 import { RatingEntry } from "./HeroFacts";
 import { cornerGradient, renderCornerWash, thumbhashCorners, type Corners } from "../core/cornerWash";
 import { episodeLabel } from "../core/episodeLabel";
@@ -470,6 +470,7 @@ function FeaturedCopy({
   const position = (item.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000;
   const duration = (item.RunTimeTicks ?? 0) / 10_000_000;
   const resumable = item.UserData?.Played !== true && isResumable(position, duration);
+  const runtime = isEpisode ? runtimeText(item.RuntimeMinutes) : "";
 
   return (
     <div className={`home-featured-copy ${className}`} aria-hidden={className.includes("previous")}>
@@ -489,14 +490,15 @@ function FeaturedCopy({
           </>
         ) : <h1 className="home-featured-title">{title}</h1>}
       </div>
-      <div className="home-featured-metadata">
+      <div className={`home-featured-metadata ${isEpisode ? "episode" : ""}`}>
         {item.ContentRating ? <span className="home-featured-rating">{item.ContentRating.toUpperCase()}</span> : null}
         {isEpisode ? (
           <>
             {item.ParentIndexNumber != null && item.IndexNumber != null
               ? <span>{episodeLabel(item.EpisodeLabels, item.AirDate, `S${String(item.ParentIndexNumber).padStart(2, "0")} · E${String(item.IndexNumber).padStart(2, "0")}`)}</span>
               : null}
-            {item.Name !== item.SeriesName ? <span>{item.Name}</span> : null}
+            {item.Name !== item.SeriesName ? <span className="home-featured-episode-name">{item.Name}</span> : null}
+            {runtime ? <span>{runtime}</span> : null}
           </>
         ) : (
           <>
