@@ -45,6 +45,7 @@ import { RowReturn } from "./navigation/rowReturn";
 import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
+import { publishTvChange } from "./core/tvChanges";
 import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
 import { keptWatching } from "./core/nextStart";
 import { loadCardOverlays } from "./core/cardOverlayStore";
@@ -431,7 +432,7 @@ export default function App() {
 
   useEffect(() => {
     if (!session) return;
-    return connectEventsSocket(session, publishRailsChanged);
+    return connectEventsSocket(session, publishRailsChanged, publishTvChange);
   }, [session]);
 
   // Phone remote control (#155): a Silo phone app on the same network can control playback and

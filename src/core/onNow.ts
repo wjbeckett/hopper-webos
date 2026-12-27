@@ -30,12 +30,15 @@ export function stepCard(index: number, key: string, columns: number, total: num
   }
 }
 
-/** What a card shows: the program on now until it ends, and the next one until a minute after it starts. */
+/**
+ * What a card shows: the program on now until it ends, and the next one until it starts, when it
+ * is on now (#671), as tvOS's On Now does. Nothing may be on between the two, and the read after
+ * one of them ends can be a few seconds late.
+ */
 export function cardSlots(item: TvOnNow, now: number): { program?: TvCell; next?: TvCell } {
-  return {
-    program: item.now && item.now.end > now ? item.now : undefined,
-    next: item.next && item.next.start >= now - 60_000 ? item.next : undefined
-  };
+  const next = item.next && item.next.start <= now && now < item.next.end ? item.next : undefined;
+  const program = item.now && item.now.end > now ? item.now : next;
+  return { program, next: item.next && item.next.start > now ? item.next : undefined };
 }
 
 /** The card of the channel in the corner (#662), which tvOS's On Now shows under the picture. */
@@ -61,14 +64,16 @@ export function slotProgress(start: number, end: number, now: number): number {
 export const ON_NOW_STALE_MS = 5 * 60_000;
 
 /**
- * When On Now is read again: when the first program on screen ends (a little after, so the
- * server has moved on too), and at least every five minutes.
+ * When On Now is read again: when the first program on screen ends, or the first program a card
+ * with nothing on waits for starts (#671, as tvOS), a little after so the server has moved on too,
+ * and at least every five minutes.
  */
 export function onNowRefreshAt(items: TvOnNow[], now: number): number {
   let at = now + ON_NOW_STALE_MS;
   for (const item of items) {
-    const end = item.now?.end;
-    if (end != null && end > now && end + 1000 < at) at = end + 1000;
+    for (const change of [item.now?.end, item.next?.start, item.next?.end]) {
+      if (change != null && change > now && change + 1000 < at) at = change + 1000;
+    }
   }
   return Math.max(now + 1000, at);
 }

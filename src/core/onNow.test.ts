@@ -49,6 +49,17 @@ describe("On Now's cards", () => {
     expect(onNowRefreshAt([on(now + 20 * MIN)], now)).toBe(now + 5 * MIN);
     expect(onNowRefreshAt([on(now - MIN)], now)).toBe(now + 5 * MIN);
   });
+
+  it("are read again when the program a card with nothing on waits for starts (#671)", () => {
+    const now = Date.parse("2026-12-27T18:00:00Z");
+    const waiting: TvOnNow = { channel: { id: "w", name: "W" }, next: { start: now + 3 * MIN, end: now + 6 * MIN } as TvCell };
+    expect(onNowRefreshAt([waiting], now)).toBe(now + 3 * MIN + 1000);
+    // Once it is on, when it ends.
+    expect(onNowRefreshAt([waiting], now + 4 * MIN)).toBe(now + 6 * MIN + 1000);
+    // A program on air ends first.
+    const on: TvOnNow = { channel: { id: "o", name: "O" }, now: { start: now - MIN, end: now + 2 * MIN } as TvCell, next: { start: now + 2 * MIN, end: now + 30 * MIN } as TvCell };
+    expect(onNowRefreshAt([waiting, on], now)).toBe(now + 2 * MIN + 1000);
+  });
 });
 
 describe("a card's programs", () => {
@@ -56,12 +67,18 @@ describe("a card's programs", () => {
   const cell = (start: number, end: number) => ({ start, end, title: "P" }) as TvCell;
   const channel = { id: "c1", name: "One" };
 
-  it("show what is on until it ends, and what is next until a minute after it starts", () => {
+  it("show what is on until it ends, and what is next until it starts, when it is on (#671)", () => {
     const item: TvOnNow = { channel, now: cell(now - 30 * MIN, now + 30 * MIN), next: cell(now + 30 * MIN, now + 60 * MIN) };
     expect(cardSlots(item, now)).toEqual({ program: item.now, next: item.next });
-    expect(cardSlots(item, now + 30 * MIN)).toEqual({ program: undefined, next: item.next });
-    expect(cardSlots(item, now + 31 * MIN + 1)).toEqual({ program: undefined, next: undefined });
+    expect(cardSlots(item, now + 30 * MIN)).toEqual({ program: item.next, next: undefined });
+    expect(cardSlots(item, now + 60 * MIN)).toEqual({ program: undefined, next: undefined });
     expect(cardSlots({ channel }, now)).toEqual({ program: undefined, next: undefined });
+  });
+
+  it("put the next program on a card with nothing on once it starts (#671)", () => {
+    const item: TvOnNow = { channel, next: cell(now + 5 * MIN, now + 50 * MIN) };
+    expect(cardSlots(item, now)).toEqual({ program: undefined, next: item.next });
+    expect(cardSlots(item, now + 5 * MIN)).toEqual({ program: item.next, next: undefined });
   });
 
   it("of the channel in the corner are its own card's (#662)", () => {

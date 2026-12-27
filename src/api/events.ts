@@ -2,7 +2,10 @@ import { eventsSocketUrl, mintEventsTicket } from "./silo";
 import type { Session } from "../types";
 
 const PROTOCOL = "silo.events.v2";
-const CHANNELS = ["user_state", "catalog"];
+/** `tv` is Live TV's (#671). A server without it refuses that channel alone and keeps the others. */
+const CHANNELS = ["user_state", "catalog", "tv"];
+/** The `tv` events that say the guide may have changed. `tv.session_ended` is a live session's, which Hopper doesn't start. */
+const TV_CHANGES = ["tv.guide_changed", "tv.collections_changed"];
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 
@@ -16,10 +19,16 @@ export type RealtimeSignal = (kind: SignalKind) => void;
 type SocketFrame = {
   type?: string;
   channel?: string;
+  event?: string;
   data?: { profile_id?: string } | null;
 };
 
-export function connectEventsSocket(session: Session, onSignal: RealtimeSignal): () => void {
+/**
+ * `onTvChange` hears the `tv` channel (#671): its snapshot on every connection, since the snapshot
+ * can't say whether a schedule changed while the socket was away, and each change to the guide.
+ * None of it reaches `onSignal`, so Home doesn't reload for Live TV.
+ */
+export function connectEventsSocket(session: Session, onSignal: RealtimeSignal, onTvChange?: () => void): () => void {
   let disposed = false;
   let socket: WebSocket | undefined;
   let retryTimer: number | undefined;
@@ -107,6 +116,10 @@ export function connectEventsSocket(session: Session, onSignal: RealtimeSignal):
       try {
         frame = JSON.parse(String(event.data)) as SocketFrame;
       } catch {
+        return;
+      }
+      if (frame.channel === "tv") {
+        if (frame.type === "snapshot" || TV_CHANGES.includes(frame.event ?? "")) onTvChange?.();
         return;
       }
       if (frame.type === "subscribed" || frame.type === "snapshot") {

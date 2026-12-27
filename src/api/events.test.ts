@@ -80,6 +80,23 @@ describe("the events socket (#193)", () => {
     stop();
   });
 
+  it("passes Live TV's changes and snapshots on, and never to Home (#671)", async () => {
+    const onSignal = vi.fn();
+    const onTv = vi.fn();
+    const stop = connectEventsSocket(session, onSignal, onTv);
+    await flush();
+    const socket = FakeSocket.all[0];
+    socket.onopen?.();
+    socket.onmessage?.({ data: JSON.stringify({ type: "snapshot", channel: "tv", data: { lineup_revision: "r1" } }) });
+    socket.onmessage?.({ data: JSON.stringify({ type: "event", channel: "tv", event: "tv.guide_changed", data: { lineup_revision: "r1" } }) });
+    socket.onmessage?.({ data: JSON.stringify({ type: "event", channel: "tv", event: "tv.collections_changed", data: null }) });
+    socket.onmessage?.({ data: JSON.stringify({ type: "event", channel: "tv", event: "tv.session_ended", data: { session_id: "s" } }) });
+    vi.advanceTimersByTime(5_000);
+    expect(onTv).toHaveBeenCalledTimes(3);
+    expect(onSignal).not.toHaveBeenCalled();
+    stop();
+  });
+
   it("reports a change, not a catch-up, when one arrives with the reconnect (#217)", async () => {
     const onSignal = vi.fn();
     const stop = connectEventsSocket(session, onSignal);

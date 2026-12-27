@@ -7,6 +7,7 @@ import { LoadingState } from "../components/LoadingState";
 import { childsApp } from "../core/childProfile";
 import { guideSpot, rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
 import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
+import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime, topRowFor } from "../core/tvGuide";
 import { contentMayTakeFocus, focusTopNavigation, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
@@ -71,6 +72,9 @@ function useOnNow(session: Session) {
     document.addEventListener("visibilitychange", onVisible);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [read]);
+
+  // The server changed the guide (#671): a channel added or edited, or a schedule rebuilt.
+  useEffect(() => subscribeTvChanges(() => setDue(value => value + 1)), []);
 
   return { read, failure: read ? null : failure, retry: () => { setFailure(null); setAttempt(value => value + 1); } };
 }

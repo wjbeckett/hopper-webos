@@ -7,6 +7,7 @@ import { TvButton } from "../components/TvButton";
 import { showAppNotice } from "../core/appNotice";
 import { ChannelTuner, heldState, livePosition, type OnAir, type TunerState } from "../core/channelTuner";
 import { rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
+import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime } from "../core/tvGuide";
 import { cornerKey, waitingBack, type CornerControl } from "../core/liveCorner";
 import { SleepCarryContext } from "../core/sleepCarry";
@@ -129,7 +130,9 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
       if (status === "reachable" && was !== status) next.retune();
       was = status;
     });
-    return () => { unsubscribe(); document.removeEventListener("visibilitychange", onHidden); next.stop(); };
+    // The server changed the guide (#671): the same program plays on; a new one starts.
+    const unsubscribeTv = subscribeTvChanges(() => next.retune());
+    return () => { unsubscribe(); unsubscribeTv(); document.removeEventListener("visibilitychange", onHidden); next.stop(); };
   }, [session, channel.id]);
 
   const loadChannels = () => {
