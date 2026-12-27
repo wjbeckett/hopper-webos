@@ -56,7 +56,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, rating limits and library access.
 
 **Browsing**
-- Home and per-library rows set by the server. Each row has a large hero backdrop, with the screen's corners tinted in the colours of the art, and an "Explore all" page.
+- Home and per-library rows set by the server. Each row has a large hero backdrop, with the screen's corners tinted in the colours of the art, and an "Explore all" page. Under Settings → Appearance → Home Sections a profile can hide and move rows, add rows of its own (ready-made ones or a collection), delete the ones it added, and go back to the server's layout.
 - Continue Watching with a time-left ring. It updates live when you watch on another device.
 - Movies, TV, music and audiobook libraries, each opened on its own from the top menu (pick the library, then Recommended, Browse, Collections and so on), with sorting, filters, an A–Z jump bar, collections and shuffle. Music libraries can also be browsed by genre.
 - Details pages with cast and crew, trailers and extras, facts, related titles and theme music. The line under the title gives the rating, year, runtime, IMDb and TMDB scores (and any other source your server shows), then the genres. An episode on a series page shows its own scores, where the server has them. Settings → Appearance → Show Advisory Age adds a suggested viewer age (such as "Common Sense 13+") beside the rating, where the server has one. When the server has AI translation set up, a description in another language can be translated, on Details and Series pages and, automatically, for episodes.
