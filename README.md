@@ -91,7 +91,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - The player's controls dim over HDR and Dolby Vision, so they don't glare in a dark room.
 - Info in the player shows the title, what is playing and why, and the cast with photos and characters, along the bottom of the picture.
 - Pause a title and its name, cast, overview and time left appear beside the picture as the controls hide.
-- Sleep timer in the player. It keeps running when you go on to another episode or film from the player. When it runs out, playback pauses and Up Next stops counting down, so the next episode doesn't start. HDR and Dolby Vision are switched on or off in Settings → Playback → Advanced.
+- Sleep timer in the player. It keeps running when you go on to another episode or film from the player. When it runs out, playback pauses and Up Next stops counting down, so the next episode doesn't start. An audiobook with chapters can also stop at the end of the chapter playing. HDR and Dolby Vision are switched on or off in Settings → Playback → Advanced.
 - Dolby Digital and Dolby Digital Plus audio is sent to the TV untouched, so the TV can pass it to a soundbar or receiver. Surround sound the TV can't play, such as DTS or TrueHD, is converted to Dolby 5.1 for a soundbar on HDMI eARC that takes it, on recent Silo servers and with the TV's Digital Sound Output on Pass Through or Auto; otherwise it is converted to AAC. If the stream fails, playback starts again where it stopped, and the server converts the audio if it fails a second time. When nothing helps, the player says so in plain words and offers Try Again, which carries on from the same position.
 
 **Built for the TV**
