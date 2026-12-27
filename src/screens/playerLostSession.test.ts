@@ -228,4 +228,39 @@ describe("a session the server no longer has (#514)", () => {
     await wait(500);
     expect(result).toBeUndefined();
   });
+
+  it("handles the failure of a new plan while an older plan's check is still out", async () => {
+    let answer!: () => void;
+    vi.mocked(reportProgress).mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve(undefined); }));
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state, operation) => operation === "failure_recovery"
+      ? new Promise(() => undefined) as never
+      : ({ ...state, plan: { ...planFor("S1"), plan_id: "picked", stream: { url: "/s/picked.mp4", protocol: "http" } } }) as never);
+    await mediaError(4);
+    const phone = vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer;
+    await act(async () => { phone.command({ name: "set_quality", value: "720p" } as never); });
+    await wait(100);
+    await mediaError(4);
+    await act(async () => answer());
+    await wait(100);
+    expect(vi.mocked(replanPlaybackV3).mock.calls.map(call => [call[2], call[1].plan.plan_id])).toEqual([["quality_change", "plan-S1"], ["failure_recovery", "picked"]]);
+  });
+
+  it("keeps a paused film paused through a failure recovery", async () => {
+    await press("MediaPause", 19);
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor("S1"), plan_id: "recovered", stream: { url: "/s/recovered.mp4", protocol: "http" } } }) as never);
+    await mediaError(3);
+    expect(vi.mocked(replanPlaybackV3).mock.calls[0]?.[2]).toBe("failure_recovery");
+    expect(video().getAttribute("src")).toContain("/s/recovered.mp4");
+    play.mockClear();
+    await load();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("plays on after a failure recovery when the film was playing", async () => {
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor("S1"), plan_id: "recovered", stream: { url: "/s/recovered.mp4", protocol: "http" } } }) as never);
+    await mediaError(3);
+    play.mockClear();
+    await load();
+    expect(play).toHaveBeenCalledTimes(1);
+  });
 });
