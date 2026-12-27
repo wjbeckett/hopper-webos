@@ -38,6 +38,8 @@ function keptGuide(session: Session): Kept {
  */
 function useGuide(session: Session, chunks: number[], pages: number[], now: number) {
   const guide = keptGuide(session);
+  // A read that failed on an earlier visit is asked for at once on this one.
+  useState(() => { for (const [key, entry] of guide.entries) if (entry.failedAt) guide.entries.delete(key); });
   const [, setVersion] = useState(0);
   const [failure, setFailure] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
