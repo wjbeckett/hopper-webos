@@ -20,7 +20,7 @@ import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecia
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
 import type { PlaybackConnection } from "../api/playbackConnection";
 import { getDeviceId } from "../platform/device";
-import { requestV2 } from "../api/silo";
+import { getLibraries, getLibraryCollectionSections, requestV2 } from "../api/silo";
 import { profileLaunchChoices, readProfileLaunchBehavior, writeProfileLaunchBehavior } from "../core/profileLaunch";
 import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
@@ -38,12 +38,13 @@ import { ConfirmDialog, SignOutDialog } from "../components/ConfirmDialog";
 import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
-import type { Account, ServerEntry, Session } from "../types";
+import type { Account, ServerEntry, Session, SiloLibrary } from "../types";
 import { LOCAL_SETTINGS_STORAGE, localSubtitlesAfterSkipBack, setLocalSubtitlesAfterSkipBack } from "../core/playerSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
-import { audiobooksShown, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
+import { audiobooksShown, menuLibraries, SHOW_AUDIOBOOKS_KEY } from "../core/audiobooksShown";
+import { libraryKind, libraryViews, openingView, readLibraryChoices, writeLibraryChoice } from "../core/libraryMenu";
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
@@ -496,6 +497,12 @@ export function SettingsScreen({
   const [confirmReset, setConfirmReset] = useState(false);
   /** Playback → Advanced is open in the pane (#334). */
   const [playbackAdvanced, setPlaybackAdvanced] = useState(false);
+  /** General → Libraries in the Top Menu is open in the pane (#621). */
+  const [librariesPage, setLibrariesPage] = useState(false);
+  /** The libraries that page lists (null until read), and those without collections. */
+  const [menuList, setMenuList] = useState<SiloLibrary[] | null | "failed">(null);
+  const [bare, setBare] = useState<ReadonlySet<number>>(() => new Set());
+  const [libraryChoices, setLibraryChoices] = useState(() => readLibraryChoices(session));
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
   const [posterSource, setPosterSource] = useState("");
@@ -642,6 +649,38 @@ export function SettingsScreen({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [playbackAdvanced]);
+
+  useEffect(() => {
+    if (!librariesPage) return;
+    let alive = true;
+    setMenuList(null);
+    setBare(new Set());
+    getLibraries(session).then(all => {
+      if (!alive) return;
+      const listed = menuLibraries(all).filter(library => libraryKind(library));
+      setMenuList(listed);
+      // Collections is offered until the library answers that it has none, as in the top menu.
+      for (const library of listed) {
+        getLibraryCollectionSections(session, library.id)
+          .then(sections => { if (alive && !sections.length) setBare(current => new Set(current).add(library.id)); })
+          .catch(() => undefined);
+      }
+    }).catch(() => { if (alive) setMenuList("failed"); });
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='libraries-back']")?.focus());
+    const onKey = (event: KeyboardEvent) => {
+      if (!isBackKey(event) || document.querySelector('[data-modal="true"]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeLibrariesPage();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => { alive = false; window.removeEventListener("keydown", onKey, true); };
+  }, [librariesPage, session]);
+
+  function closeLibrariesPage() {
+    setLibrariesPage(false);
+    refocus("menu-libraries");
+  }
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
@@ -939,6 +978,51 @@ export function SettingsScreen({
           {options.map((option, at) => <span key={option.value} data-segment={at} className={at === index ? "is-selected" : undefined}>{option.label}</span>)}
         </span>
       </button>
+    );
+  }
+
+  /** General → Libraries in the Top Menu (#621): each library's own item, and the view that item opens. */
+  function renderLibrariesPage() {
+    return (
+      <>
+        <section className="settings-group">
+          <h3>Libraries in the Top Menu</h3>
+          {valueRow("libraries-back", "General", "", closeLibrariesPage)}
+          {menuList === "failed" ? <p className="settings-footer" role="alert">Silo couldn't load your libraries. Go back and open this again.</p>
+            : !menuList ? <LoadingState />
+            : !menuList.length ? <p className="settings-footer">There are no libraries to arrange.</p> : null}
+        </section>
+        {Array.isArray(menuList) ? menuList.map(library => {
+          const pinned = libraryChoices[library.id]?.pinned === true;
+          const views = libraryViews(libraryKind(library)!, !bare.has(library.id));
+          // Only a library with its own item has an Opens choice.
+          const opens = openingView(libraryChoices, library, !bare.has(library.id));
+          const save = (change: Parameters<typeof writeLibraryChoice>[2]) => setLibraryChoices(writeLibraryChoice(session, library.id, change));
+          const key = `library-opens-${library.id}`;
+          const options = views.map(view => ({ label: view.label, value: view.id }));
+          return (
+            <section className="settings-group" key={library.id}>
+              <h3>{library.name}</h3>
+              {toggleRow(`library-pin-${library.id}`, "Own Menu Item", pinned, () => save({ pinned: !pinned }))}
+              {!pinned ? null : options.length <= 4
+                ? segmentedRow(key, "Opens", options, opens, value => save({ opens: value }))
+                : valueRow(key, "Opens", views.find(view => view.id === opens)!.label, () => setPicker({
+                  title: `${library.name} Opens`, choices: options, current: opens, returnKey: key,
+                  onPick: value => { save({ opens: value as typeof opens }); setPicker(null); refocus(key); }
+                }))}
+            </section>
+          );
+        }) : null}
+      </>
+    );
+  }
+
+  function renderMenuSettings() {
+    return (
+      <section className="settings-group">
+        <h3>Top Menu</h3>
+        {valueRow("menu-libraries", "Libraries in the Top Menu", "", () => setLibrariesPage(true))}
+      </section>
     );
   }
 
@@ -1665,12 +1749,16 @@ export function SettingsScreen({
     if (key === "subtitle-appearance-reset") return "Restores font, color, background, position, and brightness to defaults.";
     if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
     if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
+    if (key.startsWith("library-pin-")) return "Gives this library its own item in the top menu, out of Movies, Series, Music or Audiobooks. Kept on this TV.";
+    if (key.startsWith("library-opens-")) return "The view OK on this library's menu item opens. Its other views stay in the menu below it. Kept on this TV.";
     if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
     if (key.startsWith("child-pin")) return "Asked for before leaving a child's profile, or opening Settings on one. Kept on this TV only. The Home button still leaves Hopper.";
     if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
     if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
     if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
     switch (key) {
+      case "menu-libraries": return "Give a library its own item, and choose the view it opens.";
+      case "libraries-back": return "Back to General. The Back button does the same.";
       case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
       case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
       case "home-sections": return "Choose which rows Home and each library's Recommended page show, and their order.";
@@ -1749,7 +1837,7 @@ export function SettingsScreen({
   } else if (category === "subtitles") {
     pane = <>{renderGroups(keysByCategory.subtitles)}{renderSkipBackSubtitles()}{renderSubtitleAppearance()}</>;
   } else if (category === "general") {
-    pane = <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderScreensaver()}</>;
+    pane = librariesPage ? renderLibrariesPage() : <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderMenuSettings()}{renderScreensaver()}</>;
   } else if (category === "appearance") {
     pane = <>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
@@ -1793,7 +1881,7 @@ export function SettingsScreen({
             data-settings-category={entry.id}
             aria-current={category === entry.id ? "true" : undefined}
             className="settings-category"
-            onFocus={() => { setCategory(entry.id); setFocusedKey(null); setPlaybackAdvanced(false); }}
+            onFocus={() => { setCategory(entry.id); setFocusedKey(null); setPlaybackAdvanced(false); setLibrariesPage(false); }}
             onClick={() => document.querySelector<HTMLElement>(".settings-pane [data-tv-focusable='true']")?.focus()}
           >
             <SettingsGlyph name={entry.id} />
