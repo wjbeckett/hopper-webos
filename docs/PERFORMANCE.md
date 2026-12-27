@@ -51,7 +51,7 @@ What each measure is:
 | Back to Home | Back on that page | The frame after focus is back on a Home card |
 | Play to first frame | OK on Play (on Details) or on the episode (on Series) | The first video frame presented after the `playing` event (`requestVideoFrameCallback`), or, where that never fires, the clock moving while playing, read every frame. The output says which (`rvfc` or `clock`) |
 | Seek | A Fast Forward key press (a skip forward) | Playback moving again after the stream jumped (the video seeking, or its clock moving more than a second further than the time that passed) |
-| Held Down, held Right | The first key down, then a repeat every 80 ms for 3 s | Frames dropped per second, against the frame interval measured just before, up to 500 ms after the last focus move. Down runs from Home's first card; Right along the first row with ten cards or more (`--row`) |
+| Held Down, held Right | The first key down, then a repeat every 80 ms for 3 s | Frames dropped per second, against the frame interval measured just before, up to 500 ms after the last focus move made while the key is down (since #582; the move to the row built on release no longer counts). The page is focused through the inspector for the run, and a hold with no focus event fails rather than reading 0. Down runs from Home's first card; Right along the first row with ten cards or more (`--row`) |
 
 It measures only with the page's own events and timers. The Network domain, tracing and the profiler are left off, because they slow the TV down (see "Playback start").
 
@@ -68,7 +68,7 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 | Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below); since #352, 3.4 to 5.8 s through the TV's own player, timed the same way ("The TV's own HLS player") |
 | Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place, not built yet (#355) |
 | Seek, HLS | 8.0 s | 4.8 s (1.8 to 7.4 s, 15 skips), through the TV's own player, measured later ("HLS seeks") |
-| Held Down on Home, dropped frames per second | 40 | 21.1 (18 to 39, five runs, 2026-12-22): about 40 frames a second. It was 50.6 and 51.2 before #353 |
+| Held Down on Home, dropped frames per second | 40 | 21.1 (18 to 39, five runs, 2026-12-22): about 40 frames a second. It was 50.6 and 51.2 before #353. Counted before #582 changed the window, so it may read low (see "webOS 6") |
 | Held Right along a row, dropped frames per second | 25 | 15.6 and 17.1 (15 to 18) |
 
 ### First TV run
@@ -101,6 +101,13 @@ LG OLED65C1PTB (webOS 6.5.3, Chrome 79), 2026-12-22, `main` after 1.4.0 RC 2 wit
 | Seek, HLS | 3.5 s (2.5 and 4.4 s) | 8.0 s |
 | Held Down on Home, dropped frames per second | 17.6 (15.6 to 18.9) | 40 |
 | Held Right along a row, dropped frames per second | 19.3 (18.2 to 21.1) | 25 |
+
+The held-Down figure above isn't comparable with later runs: the script then counted the focus move when the key was let go, which stretched the window over the idle wait before it. Measured again on the same TV on 2026-12-28 (#582), the two builds read the same:
+
+- **No slowdown since that run.** `a0237de`, the build of this run, and `main` at `72516ec`, measured the same way back to back, dropped 30 to 52 and 36 to 55 frames per held Down (median 40 and 43) and 17 to 27 frames a second holding Right (median 23.2 and 18.9). Held Down read 32.4 and 30.8 frames a second.
+- **Why it read 17.6, then 32.7.** The raw runs from 2026-12-22 weren't kept, so this is the likely reading, not a proven one, but every run kept since 2026-12-25 shows it. Home on this server has 11 rows, so a held Down reaches the last one in under a second. The first hold after a launch stops on a row that isn't built yet; letting go builds it and moves focus from its stand-in to its card, and that move pushed the window's end out to the key-up, 3.4 s, over about 2 s of idle frames. Later holds stop on a row already built, so the window was about 1.2 s. The same 40-odd dropped frames read 17 a second on the first hold and 30 to 40 on the others. The script now counts only moves made while the key is down: with that, all three holds after a launch read 1.2 s windows and 34.9 frames a second (34.4 to 41.6).
+- **A page without focus reads as perfect.** When the app's window isn't focused, focus moves fire no events, so Home builds nothing and holds dropped 0 frames a second. One batch on 2026-12-28 ran that way from the start, and another lost focus part-way through. The script now turns on the inspector's focus emulation and fails a hold that moved focus without a focus event.
+- So, held Down on the C1 is about 31 to 35 dropped frames a second while focus is moving (about 25 to 30 frames drawn), under the 40 budget. Each hold had 310 to 870 ms of long tasks on both builds.
 
 ### HLS seeks
 
