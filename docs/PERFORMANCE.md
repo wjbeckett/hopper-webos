@@ -68,7 +68,7 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 | Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below); since #352, 3.4 to 5.8 s through the TV's own player, timed the same way ("The TV's own HLS player") |
 | Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place, not built yet (#355) |
 | Seek, HLS | 8.0 s | 4.8 s (1.8 to 7.4 s, 15 skips), through the TV's own player, measured later ("HLS seeks") |
-| Held Down on Home, dropped frames per second | 40 | 21.1 (18 to 39, five runs, 2026-12-22): about 40 frames a second. It was 50.6 and 51.2 before #353. Counted before #582 changed the window, so it read low. Counted the new way: 36.0 (34.9 to 36.6), see "webOS 22 again" |
+| Held Down on Home, dropped frames per second | 40 | 21.1 (18 to 39, five runs, 2026-12-22): about 40 frames a second, counted over a window that took in idle frames after focus stopped, so not comparable with the about 30 drawn while moving counted since. It was 50.6 and 51.2 before #353. Counted before #582 changed the window, so it read low. Counted the new way: 36.0 (34.9 to 36.6), see "webOS 22 again" |
 | Held Right along a row, dropped frames per second | 25 | 15.6 and 17.1 (15 to 18) |
 
 ### First TV run
