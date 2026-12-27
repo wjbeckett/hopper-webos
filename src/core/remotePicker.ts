@@ -302,12 +302,15 @@ export function createRemotePicker(deps: PickerDeps) {
     send(
       { id, action: next.action, source_id: leader.id, session_id: leader.session_id, ...(next.action === "seek" ? { position: next.position } : {}) },
       () => undefined,
-      refusal => { waiting = []; release(); fail(refusal.reason); }
+      // One already settled or given up on says nothing about the presses made since.
+      refusal => { if (sent !== entry) return; waiting = []; release(); fail(refusal.reason); }
     );
   }
 
   /** `position` for a seek. */
   function steer(source: RemoteDevice, action: GroupAction, position?: number) {
+    // A new press: what went wrong with the last one is over.
+    failure = null;
     const local = here(source);
     const port = remotePlayerPort();
     if (local && port) {

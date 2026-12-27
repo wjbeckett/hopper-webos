@@ -101,6 +101,8 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
   // A layer that opens takes focus; one that closes gives it back.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
+      // A dialog about a screen that has gone closes by itself, even under a question.
+      if (askedOverPicker(document.activeElement)) return;
       (layer ? first() : byKey(opener.current) ?? first())?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
@@ -108,7 +110,7 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
 
   // A row that went away (a group removed, a screen gone) leaves focus nowhere.
   useEffect(() => {
-    if (root.current && !root.current.contains(document.activeElement)) (byKey(last.current) ?? first())?.focus({ preventScroll: true });
+    if (root.current && !root.current.contains(document.activeElement) && !askedOverPicker(document.activeElement)) (byKey(last.current) ?? first())?.focus({ preventScroll: true });
   });
 
   useEffect(() => {
@@ -146,7 +148,7 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
   if (layer?.kind === "room") {
     const room = view.rooms.find(entry => entry.device.id === layer.id);
     content = room ? (
-      <Dialog title={roomName(room)}>
+      <Dialog title={roomLabel(room)}>
         <Row pickerKey="only" first onClick={() => { picker.only(room.device.id); setLayer(null); }}>{onlyText(view, room)}</Row>
         {view.canGroup ? (
           <Row pickerKey="turn" onClick={() => { picker.turn(room.device.id); setLayer(null); }}>{on.includes(room.device.id) ? "Remove" : "Add"}</Row>
@@ -195,7 +197,7 @@ function Picker({ picker, state }: { picker: RemotePicker; state: PickerState })
               const holds = !elsewhere && !(checked && on.length === 1);
               return (
                 <RoomRow key={room.device.id} pickerKey={`room:${room.device.id}`} first={room.device.id === target}
-                  name={[roomName(room), room.suffix].filter(Boolean).join(" · ")} status={roomStatus(room, view, state.paused)}
+                  name={roomLabel(room)} status={roomStatus(room, view, state.paused)}
                   on={elsewhere ? null : checked} joining={room.status === "joining"} failed={Boolean(room.failure)}
                   onHold={holds ? () => open({ kind: "room", id: room.device.id }, `room:${room.device.id}`) : undefined}
                   onClick={() => { if (!picker.turn(room.device.id)) setRefusals(count => count + 1); }} />
@@ -360,7 +362,7 @@ function Editor({ view, editor, onChange, onSave }: {
           placeholder="Group name" maxLength={MAX_GROUP_NAME} value={editor.name} onChange={event => onChange({ ...editor, name: event.target.value })} />
         {view.rooms.map(room => {
           const checked = editor.rooms.includes(room.device.id);
-          return <RoomRow key={room.device.id} pickerKey={`pick:${room.device.id}`} name={roomName(room)} on={checked}
+          return <RoomRow key={room.device.id} pickerKey={`pick:${room.device.id}`} name={roomLabel(room)} on={checked}
             onClick={() => onChange({ ...editor, rooms: checked ? editor.rooms.filter(id => id !== room.device.id) : [...editor.rooms, room.device.id] })} />;
         })}
         <div className="remote-picker-actions" data-picker-row>
@@ -372,6 +374,8 @@ function Editor({ view, editor, onChange, onSave }: {
 }
 
 const roomName = (room: Room) => room.here ? "This device" : room.device.name;
+/** The name with what tells two screens of the same name apart. */
+const roomLabel = (room: Room) => [roomName(room), room.suffix].filter(Boolean).join(" · ");
 
 /** The quiet line under a screen's name (Android's `Room.statusText`). */
 function roomStatus(room: Room, view: RoomsView, paused: boolean): string | undefined {

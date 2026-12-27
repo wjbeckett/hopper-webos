@@ -18,6 +18,7 @@ function setup(devices = [playing("tv"), idle("bedroom")]) {
     support: () => ({ devices: true, move: true, group: true, launch: false, sampleTime: true }),
     operate: async request => {
       sent.push(request);
+      if (refuse instanceof Promise) return refuse;
       if (refuse) throw refuse;
       // As the server answers: with the request listed.
       snapshot = { ...snapshot, revision: snapshot.revision + 1, operations: [...snapshot.operations, { id: request.id, action: request.action, status: "pending" }] };
@@ -119,6 +120,41 @@ describe("devices picker", () => {
     await settle();
     expect(sent).toHaveLength(2);
     expect(sent[1]).toMatchObject({ action: "seek", position: 150 });
+  });
+
+  const group = () => setup([idle("tv"), playing("bedroom", { group_id: "g", leader: true }), playing("kitchen", { group_id: "g" })]);
+  const refused = () => new ApiError({ status: 409, path: "/playback/remote/operations" });
+
+  it("drops the last refusal when the next press is made", async () => {
+    const { picker, refuse } = group();
+    picker.open("s-bedroom", { back: 10, forward: 30 });
+    refuse(refused());
+    picker.jump(30);
+    await settle();
+    expect(picker.state()?.failure).toBeTruthy();
+    refuse(undefined);
+    picker.jump(30);
+    expect(picker.state()?.failure).toBeNull();
+  });
+
+  it("ignores a late refusal of a control the server has already settled", async () => {
+    let reject: (cause: unknown) => void = () => undefined;
+    const { picker, sent, publish, refuse } = group();
+    picker.open("s-bedroom", { back: 10, forward: 30 });
+    refuse(new Promise((_done, no) => { reject = no; }));
+    picker.jump(30);
+    refuse(undefined);
+    picker.jump(30);
+    publish({ operations: [{ id: sent[0].id, action: "seek", status: "completed" }] });
+    await settle();
+    expect(sent).toHaveLength(2);
+    picker.jump(30);
+    reject(refused());
+    await settle();
+    expect(picker.state()?.failure).toBeNull();
+    publish({ operations: [{ id: sent[1].id, action: "seek", status: "completed" }] });
+    await settle();
+    expect(sent).toHaveLength(3);
   });
 
   it("closes a moment after nothing plays", async () => {
