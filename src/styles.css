@@ -5856,6 +5856,10 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
   font-size: var(--player-text-34);
   line-height: 48px;
 }
+/* An administrator's pause, resume or message (#515): its title above its text. */
+.control-notice { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.control-notice strong { font-weight: 700; }
+.control-notice span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .buffering-pill {
   position: relative;
   max-width: 1120px;

@@ -92,5 +92,13 @@ function listedCode(list: LanguageOption[], code?: string | null) {
   return list.find(option => languageVariant(base, option.code) === variant && languageBase(option.code) === base)?.code ?? base;
 }
 
+/**
+ * Variants the server's SubSource provider can't search: it maps only `pt`, `pt-BR` and `zh`, so
+ * these are sent as the base language.
+ */
+const SENT_AS_BASE: Record<string, string> = { "pt-PT": "pt", "zh-Hans": "zh", "zh-Hant": "zh" };
+/** The code a search sends for a picker's language. */
+export const providerSearchCode = (code: string) => SENT_AS_BASE[code] ?? code;
+
 export const languageSearchCode = (code?: string | null) => listedCode(searchLanguages, code);
 export const languageTranslationCode = (code?: string | null) => listedCode(translationLanguages, code);

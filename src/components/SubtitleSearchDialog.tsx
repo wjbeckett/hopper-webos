@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiErrorMessage, downloadSubtitle, searchSubtitles, type SubtitleSearchResult } from "../api/subtitles";
-import { languageDisplayName, languageSearchCode, searchLanguages } from "../core/languageNames";
+import { languageDisplayName, languageSearchCode, providerSearchCode, searchLanguages } from "../core/languageNames";
 import type { Session } from "../types";
 
 const scoreColor = (score: number) => score >= 70 ? "#22C55E" : score >= 40 ? "#EAB308" : "#EF4444";
@@ -47,7 +47,7 @@ export function SubtitleSearchDialog({ session, mediaFileId, defaultLanguage, on
     setSearching(true); setError(""); setWarnings([]);
     const mine = ++generation.current;
     try {
-      const response = await searchSubtitles(session, mediaFileId, live.current.language);
+      const response = await searchSubtitles(session, mediaFileId, providerSearchCode(live.current.language));
       if (mine !== generation.current) return;
       setResults(response.results ?? []); setWarnings(response.warnings ?? []); setSearched(true);
     } catch (reason) {

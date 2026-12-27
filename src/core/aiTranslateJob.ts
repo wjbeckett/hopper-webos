@@ -11,7 +11,18 @@ export type AiSubmit = { kind: AiKind; sourceIndex: number; sourceLanguage: stri
 
 const POLL_MS = 1000;
 
-export function createAiTranslateStore(session: Session, mediaFileId: number, position: () => number, onCompleted: () => Promise<boolean>) {
+/** The player's live lines (#593), told how the job goes. */
+export type AiLive = {
+  sessionId(): string | undefined;
+  begin(mediaFileId: number): void;
+  accepted(jobId: string, live: boolean): void;
+  /** False when the finished track is only to be listed: the viewer chose another meanwhile. */
+  finished(): boolean;
+  ended(): void;
+  failed(message: string): void;
+};
+
+export function createAiTranslateStore(session: Session, mediaFileId: number, position: () => number, onCompleted: (select: boolean) => Promise<boolean>, live: AiLive) {
   let state: AiState = { phase: { kind: "idle" }, quota: null, completedNonce: 0 };
   const listeners = new Set<() => void>();
   let generation = 0;
@@ -29,15 +40,20 @@ export function createAiTranslateStore(session: Session, mediaFileId: number, po
     const mine = ++generation;
     set({ phase: { kind: "submitting" } });
     let jobId: string;
+    const startPosition = position();
+    const sessionId = live.sessionId();
+    live.begin(mediaFileId);
     try {
-      const response = await startAiTranslate(session, { mediaFileId, ...request, startPosition: position() });
+      const response = await startAiTranslate(session, { mediaFileId, ...request, startPosition, sessionId });
       if (disposed || mine !== generation) return;
+      live.accepted(response.job.id, response.live_delivery_attached);
       jobId = response.job.id;
       activeJob = jobId;
       set({ phase: { kind: "running", progress: response.job.progress, message: response.job.progress_message || (response.live_delivery_attached ? "" : "Processing in background") } });
     } catch (reason) {
       if (disposed || mine !== generation) return;
       if (apiErrorStatus(reason) === 429) void refreshQuota();
+      live.ended();
       set({ phase: { kind: "failed", message: apiErrorMessage(reason, "Translation failed") } });
       return;
     }
@@ -46,28 +62,35 @@ export function createAiTranslateStore(session: Session, mediaFileId: number, po
       if (disposed || mine !== generation) return;
       let job;
       try { job = (await getAiJob(session, jobId)).job; } catch (reason) {
-        if (apiErrorStatus(reason) === 404) { activeJob = null; set({ phase: { kind: "failed", message: "This job no longer exists on the server." } }); return; }
+        if (apiErrorStatus(reason) === 404) { activeJob = null; fail("This job no longer exists on the server."); return; }
         continue;
       }
       if (disposed || mine !== generation) return;
       set({ phase: { kind: "running", progress: job.progress, message: job.progress_message } });
       if (job.status === "completed") {
         activeJob = null;
-        const merged = await onCompleted();
+        const merged = await onCompleted(live.finished());
         if (disposed || mine !== generation) return;
         if (merged) set({ phase: { kind: "idle" }, completedNonce: state.completedNonce + 1 });
         else set({ phase: { kind: "failed", message: "Translated, but the subtitle list could not be refreshed." } });
         return;
       }
-      if (job.status === "failed") { activeJob = null; set({ phase: { kind: "failed", message: job.error_message || "Translation failed" } }); return; }
-      if (job.status === "cancelled") { activeJob = null; set({ phase: { kind: "idle" } }); return; }
+      if (job.status === "failed") { activeJob = null; fail(job.error_message || "Translation failed"); return; }
+      if (job.status === "cancelled") { activeJob = null; live.ended(); set({ phase: { kind: "idle" } }); return; }
     }
+  }
+
+  /** A job that was accepted has failed. The dialog may be closed, so the player is told too. */
+  function fail(message: string) {
+    set({ phase: { kind: "failed", message } });
+    live.failed(message);
   }
 
   function cancel() {
     const jobId = activeJob;
     generation += 1;
     activeJob = null;
+    live.ended();
     set({ phase: { kind: "idle" } });
     if (jobId) void cancelAiJob(session, jobId).catch(() => undefined);
   }

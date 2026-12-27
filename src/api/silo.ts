@@ -2033,6 +2033,13 @@ export function eventsSocketUrl(session: Session, channels: string[]): string {
   return new URL(raw, window.location.href).toString().replace(/^http/, "ws");
 }
 
+/** A playback session's control socket (#515). The ticket travels as a subprotocol, never here. */
+export function playbackControlSocketUrl(session: Session, sessionId: string): string {
+  const base = normalizeServerUrl(session.serverUrl).replace(/^http/, "ws");
+  const raw = `${base}/api/v2/playback/sessions/${encodeURIComponent(sessionId)}/control/ws`;
+  return new URL(raw, window.location.href).toString().replace(/^http/, "ws");
+}
+
 /** Watch Party's room socket (#329): no query string, which the server refuses. */
 export function roomSocketUrl(session: Session, roomId: string): string {
   const base = normalizeServerUrl(session.serverUrl).replace(/^http/, "ws");
