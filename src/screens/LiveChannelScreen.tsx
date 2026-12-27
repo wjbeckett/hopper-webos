@@ -17,7 +17,7 @@ import { PlayerScreen } from "./PlayerScreen";
 
 const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 
-const isPlayKey = (event: KeyboardEvent) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179;
+const isPlayKey = (event: KeyboardEvent) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179 || event.keyCode === 10252;
 
 /**
  * Watching a Live TV channel (#583). The schedule decides what plays: each program is an ordinary
@@ -47,6 +47,9 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   const returnFocus = useRef<HTMLElement | null>(null);
   /** The play the viewer paused, which stays on screen until Play (#583, as Android TV). */
   const [paused, setPaused] = useState<{ channelId: string; playKey: string } | null>(null);
+  // A channel picked in the guide around the corner (#662) starts unpaused: coming back to one paused
+  // earlier, its new tuner may name a play by the same key.
+  useEffect(() => setPaused(null), [channel.id]);
   const shown = useRef<{ channelId: string; state: TunerState } | null>(null);
   // Never the channel before's answer: a new player for it would play the wrong channel.
   const latest: TunerState = tuned?.channelId === channel.id ? tuned.state : { status: "tuning" };

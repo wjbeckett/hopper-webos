@@ -4959,7 +4959,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     {connectionLost && !error ? <div className="player-outage" role="alert">Connection lost<small>Playback continues when the server answers. Press Back to leave.</small></div> : null}
     {(started || audioOnly) && (busy || outage || (buffering && !error)) ? <div className="player-loading" role="status" aria-label="Loading"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" /></svg></div> : null}
     {passingError && failure == null ? <div className="player-error" role="alert">{passingError}</div> : null}
-    {failedShown ? <div className="player-failed" data-modal="true"><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
+    {failedShown ? <div className="player-failed" data-modal={corner ? undefined : "true"}><div className="player-failed-card" ref={failedDialog} role="alertdialog" aria-label="Playback problem" aria-describedby="player-failed-message">
       <p id="player-failed-message">{failure}</p>
       <div className="player-failed-actions">
         <button data-tv-focusable="true" className="tv-button" onClick={tryAgain}>Try Again</button>

@@ -190,6 +190,10 @@ describe("a channel in the corner of the guide (#662)", () => {
     expect(onExpand).not.toHaveBeenCalled();
     await press("MediaPlayPause", "keyup");
     expect(onExpand).toHaveBeenCalledTimes(1);
+    // LG's own Play/Pause code, with no key name.
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode: 10252 })); });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keyup", { key: "Unidentified", keyCode: 10252 })); });
+    expect(onExpand).toHaveBeenCalledTimes(2);
   });
 
   it("goes full screen from its picture and stops from its close button", async () => {
