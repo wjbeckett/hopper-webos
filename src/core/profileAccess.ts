@@ -88,6 +88,18 @@ export function playbackQualityOptions(current: string | null) {
     : [...QUALITY_OPTIONS, { value: current, label: current }];
 }
 
+/**
+ * What to say when `/watch` lists no file. Silo leaves out files over the profile's quality limit
+ * and doesn't say that it did (#635), so a limited profile is told of its limit. The stored value is
+ * read as the server reads it (`NormalizePlaybackQuality`).
+ */
+export function noPlayableFileText(qualityCap: string | null): string {
+  const cap = qualityCap?.trim().toLowerCase() ?? "";
+  const limit = ["standard", "480p", "720p", "1080p"].includes(cap) ? "1080p" : ["4k", "uhd", "2160p", "4320p"].includes(cap) ? "4K" : null;
+  const text = "There's no file to play for this title.";
+  return limit ? `${text} This profile is limited to ${limit}, so higher-quality files are hidden.` : text;
+}
+
 export function withChild(access: AccessLimits, child: boolean): AccessLimits {
   if (child === access.isChild) return access;
   const left: AccessLimits = { ...access, otherMode: undefined };
