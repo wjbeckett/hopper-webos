@@ -35,10 +35,11 @@ export const HLS_JS_RECOVERY_RULE: SkipRule = { minMs: 20_000, stillMs: 6_000, e
  * Which rule watches a stream a replacement has just installed, or null for none. The TV's own HLS
  * player is watched whenever a viewer's seek came with the replacement (#416), as before. A stream a
  * recovery started is watched in either HLS player (#633): before, nothing looked at one hls.js played,
- * so a recovery that never played stayed on the spinner. A file played as it is isn't watched.
+ * so a recovery that never played stayed on the spinner. A stream that isn't HLS (direct play, the
+ * progressive MP4 of an audio-only file) isn't watched.
  */
-export function replacementWatchRule({ direct, tvPlayer, seek, recovery }: { direct: boolean; tvPlayer: boolean; seek: boolean; recovery: boolean }): SkipRule | null {
-  if (direct) return null;
+export function replacementWatchRule({ hls, tvPlayer, seek, recovery }: { hls: boolean; tvPlayer: boolean; seek: boolean; recovery: boolean }): SkipRule | null {
+  if (!hls) return null;
   if (tvPlayer) return seek || recovery ? NEW_STREAM_RULE : null;
   return recovery ? HLS_JS_RECOVERY_RULE : null;
 }

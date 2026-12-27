@@ -85,19 +85,20 @@ describe("bufferedEndAt", () => {
 
 describe("replacementWatchRule", () => {
   it("watches a seek's new stream in the TV's own player, as before (#416)", () => {
-    expect(replacementWatchRule({ direct: false, tvPlayer: true, seek: true, recovery: false })).toBe(NEW_STREAM_RULE);
-    expect(replacementWatchRule({ direct: false, tvPlayer: false, seek: true, recovery: false })).toBeNull();
-    expect(replacementWatchRule({ direct: false, tvPlayer: true, seek: false, recovery: false })).toBeNull();
+    expect(replacementWatchRule({ hls: true, tvPlayer: true, seek: true, recovery: false })).toBe(NEW_STREAM_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: false, seek: true, recovery: false })).toBeNull();
+    expect(replacementWatchRule({ hls: true, tvPlayer: true, seek: false, recovery: false })).toBeNull();
   });
 
   it("watches a stream a recovery started, in either HLS player (#633)", () => {
-    expect(replacementWatchRule({ direct: false, tvPlayer: true, seek: false, recovery: true })).toBe(NEW_STREAM_RULE);
-    expect(replacementWatchRule({ direct: false, tvPlayer: false, seek: false, recovery: true })).toBe(HLS_JS_RECOVERY_RULE);
-    expect(replacementWatchRule({ direct: false, tvPlayer: false, seek: true, recovery: true })).toBe(HLS_JS_RECOVERY_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: true, seek: false, recovery: true })).toBe(NEW_STREAM_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: false, seek: false, recovery: true })).toBe(HLS_JS_RECOVERY_RULE);
+    expect(replacementWatchRule({ hls: true, tvPlayer: false, seek: true, recovery: true })).toBe(HLS_JS_RECOVERY_RULE);
   });
 
-  it("leaves a file played as it is alone", () => {
-    expect(replacementWatchRule({ direct: true, tvPlayer: false, seek: true, recovery: true })).toBeNull();
+  it("leaves a stream that isn't HLS alone: direct play, and an audio-only file's progressive MP4", () => {
+    expect(replacementWatchRule({ hls: false, tvPlayer: false, seek: true, recovery: true })).toBeNull();
+    expect(replacementWatchRule({ hls: false, tvPlayer: false, seek: false, recovery: true })).toBeNull();
   });
 });
 

@@ -12,7 +12,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch } from "../core/skipWatch";
-import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, isHlsStream, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { errorStatus } from "../api/errors";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -1285,7 +1285,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       setPlaying(!pausedBeforeStart.current || remotePort.holding());
       video.onloadedmetadata = beginNative;
     };
-    const isHls = next.plan.stream.protocol.toLowerCase() === "hls" || /mpegurl/i.test(next.plan.stream.mime_type ?? "") || /\.m3u8(?:\?|$)/i.test(streamUrl);
+    const isHls = isHlsStream(next.plan);
     const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") !== "";
     if (isHls) {
       // The sign-in as the stream started with it; each request takes it only on the server's own origin.
@@ -1304,6 +1304,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }
       tvHlsPlayer.current = false;
       hlsLoading.current = true;
+      // A stream the TV played itself (its HLS player, or a direct file) is still on the element. Let
+      // it go before hls.js attaches: until then the TV keeps loading it, and an error from it would
+      // count against this stream. A candidate for #633's stuck hls.js recoveries, not a confirmed cause.
+      if (video.hasAttribute("src")) {
+        video.removeAttribute("src");
+        video.load();
+      }
       void import("hls.js").then(({ default: HlsPlayer }) => {
         if (stateRef.current?.plan.plan_id !== next.plan.plan_id) return;
         if (!HlsPlayer.isSupported()) {
@@ -2243,7 +2250,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     else {
       // The TV's own player can stand still without a word on a new stream (#416), and so can hls.js
       // on one a recovery started part-way through a film (#633).
-      const rule = replacementWatchRule({ direct: isDirectPlay(state.plan), tvPlayer: tvHlsPlayer.current, seek: target != null, recovery: recovering });
+      const rule = replacementWatchRule({ hls: isHlsStream(state.plan), tvPlayer: tvHlsPlayer.current, seek: target != null, recovery: recovering });
       const from = target ?? state.plan.timeline.timeline_offset_seconds + state.plan.timeline.player_start_seconds;
       if (rule) skipWatch.current = { watch: new SkipWatch(rule, performance.now()), target: from, metadataAt: null, recovery: recovering };
     }
