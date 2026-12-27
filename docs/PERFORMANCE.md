@@ -68,7 +68,7 @@ Set from the first TV run below. They are in `BUDGETS` at the top of the script 
 | Play to first frame, HLS | 5.0 s | 7.2 to 11.8 s, **missed**, timed in the page for the only title that went over HLS (DTS audio converted, see below); since #352, 3.4 to 5.8 s through the TV's own player, timed the same way ("The TV's own HLS player") |
 | Seek, direct play | 3.5 s | 2.3 to 3.0 s (1.8 to 3.8 s; one 7.7 s), when each skip opened the file again; 0.5 to 0.7 s as seeks in place, not built yet (#355) |
 | Seek, HLS | 8.0 s | 4.8 s (1.8 to 7.4 s, 15 skips), through the TV's own player, measured later ("HLS seeks") |
-| Held Down on Home, dropped frames per second | 40 | 21.1 (18 to 39, five runs, 2026-12-22): about 40 frames a second. It was 50.6 and 51.2 before #353. Counted before #582 changed the window, so it may read low (see "webOS 6") |
+| Held Down on Home, dropped frames per second | 40 | 21.1 (18 to 39, five runs, 2026-12-22): about 40 frames a second, counted over a window that took in idle frames after focus stopped, so not comparable with the about 30 drawn while moving counted since. It was 50.6 and 51.2 before #353. Counted before #582 changed the window, so it read low. Counted the new way: 36.0 (34.9 to 36.6), see "webOS 22 again" |
 | Held Right along a row, dropped frames per second | 25 | 15.6 and 17.1 (15 to 18) |
 
 ### First TV run
@@ -108,6 +108,22 @@ The held-Down figure above isn't comparable with later runs: the script then cou
 - **Why it read 17.6, then 32.7.** The raw runs from 2026-12-22 weren't kept, so this is the likely reading, not a proven one, but every run kept since 2026-12-25 shows it. Home on this server has 11 rows, so a held Down reaches the last one in under a second. The first hold after a launch stops on a row that isn't built yet; letting go builds it and moves focus from its stand-in to its card, and that move pushed the window's end out to the key-up, 3.4 s, over about 2 s of idle frames. Later holds stop on a row already built, so the window was about 1.2 s. The same 40-odd dropped frames read 17 a second on the first hold and 30 to 40 on the others. The script now counts only moves made while the key is down: with that, all three holds after a launch read 1.2 s windows and 34.9 frames a second (34.4 to 41.6).
 - **A page without focus reads as perfect.** When the app's window isn't focused, focus moves fire no events, so Home builds nothing and holds dropped 0 frames a second. One batch on 2026-12-28 ran that way from the start, and another lost focus part-way through. The script now turns on the inspector's focus emulation and fails a hold that moved focus without a focus event.
 - So, held Down on the C1 is about 31 to 35 dropped frames a second while focus is moving (about 25 to 30 frames drawn), under the 40 budget. Each hold had 310 to 870 ms of long tasks on both builds.
+
+### webOS 22 again
+
+LG 50UQ9000PSD (webOS 22), 2026-12-28, `main` at `387a2d4` (after #677, which changed how held keys are counted), the same network and server. One run of the defaults without plays (`--only launch,details,frames`), then five more launches.
+
+| Measure | Median (runs) | Budget |
+| --- | --- | --- |
+| Cold launch to a usable Home | 5.2 s (5.1 to 5.7 s, five launches); 7.0 s (5.6 to 7.4 s) in the first three | 7.0 s |
+| OK on a Home card to its page drawn | 0.24 s (0.22 and 0.24 s); the first page after a launch took 0.91 s | 0.5 s |
+| Back from a title's page to Home | 0.64 s (0.61 to 0.69 s) | 1.0 s |
+| Held Down on Home, dropped frames per second | 36.0 (34.9 to 36.6) | 40 |
+| Held Right along a row, dropped frames per second | 18.8 (16.5 to 25.3) | 25 |
+
+- **Held Down reads higher than 21.1, but it is not slower.** Counted the new way, each hold made 10 moves in a 1.2 to 1.3 s window and dropped 43 to 47 frames, with 365 to 715 ms of long tasks. That is about 30 frames drawn a second while focus moves, as on the C1. The 21.1 of 2026-12-22 was counted with the old window, which ran on to the key-up (see "webOS 6").
+- **Held Right is as before:** 18.8 against 15.6 and 17.1 in the first run. One hold of three read 25.3, with 294 ms of long tasks.
+- **The two slow launches waited for Home's data.** In the first batch, Home's data came in at 5.0 and 3.6 s after navigation, against 2.1 to 2.7 s in the other launches, so the median sat on the budget. The five launches after it all came in under 5.7 s. The server's answer time varies from launch to launch, so read one batch of three with that in mind.
 
 ### HLS seeks
 
@@ -190,7 +206,7 @@ A season of 130 episodes decodes in well under 150 ms once, and results are cach
 
 ## Playback start
 
-Time from the OK press on Play to the first frame, three plays each. The first play after a cold launch is about 2 s slower than the rest, because the player's code is loaded then.
+Time from the OK press on Play to the first frame, three plays each. The first play after a cold launch is about 2 s slower than the rest (see "The first start after a launch" below for where that time goes now).
 
 | | Before | After |
 | --- | --- | --- |
@@ -215,6 +231,26 @@ Left over:
 
 - Resumes whose keyframe gap is over 10 s still seek.
 - The first play after launch paid for loading hls.js. Since #352 hls.js is loaded only when the TV's own player can't take a stream (below).
+
+### The first start after a launch (#419)
+
+On the LG 50UQ9000PSD (webOS 22), 2026-12-28, `main` at `387a2d4`, three direct-play films (two MKV with H.264 and E-AC-3, one 129-minute MP4 with H.264 and AAC), none started before. Each was opened on its page at a cold launch (`ares-launch`), Play was pressed 15 s later, and it was played again from the start in the same session after its position was cleared. Times are from the page's own events (a script added over the inspector: key, requests, Luna calls, video events), not the Network domain.
+
+| | OK to `playback/start` sent | Then to the video's `loadstart` | `loadstart` to `loadedmetadata` (the TV's player) | OK to the clock moving |
+| --- | --- | --- | --- | --- |
+| MKV 1, first start | 0.91 s | 0.24 s | 2.04 s | 3.4 s |
+| MKV 1, later | 0.20 s | 0.08 s | 0.45 s | 0.9 s |
+| MKV 2, first start | 0.83 s | 0.26 s | 1.91 s | 3.4 s |
+| MKV 2, later (three starts) | 0.18 to 0.23 s | 0.08 to 0.09 s | 0.72 to 0.75 s | 1.1 to 1.2 s |
+| MP4, first start | 0.95 s | 0.28 s | 5.35 s | 6.7 s |
+| MP4, later | 0.20 s | 0.08 s | 3.74 s | 4.2 s |
+
+The first start after a launch was 2.2 to 2.5 s slower, in two parts:
+
+- **The app, about 0.7 s.** The player's code was already loaded (`preloadScreens`, 4 s after launch), but the first time it runs is slow: the player was drawn 0.35 to 0.38 s after OK, against 0.05 to 0.08 s later, and long tasks of 90 to 200 ms followed. A CPU profile of that time shows React rendering the player and code being compiled, not one wait. The reads the start needs (effective settings, markers, the sound output over Luna) ran in parallel, as they do later, but their answers waited behind those long tasks.
+- **The TV's player, 1.2 to 1.6 s.** The first video an app loads takes that much longer to open. Pointing a hidden video at a missing file on the server 3 s before Play (two starts) cut the first start to 2.8 s, with 1.5 s from `loadstart` to `loadedmetadata`, so about 0.5 s of it may be the media player's first connection to the server. The rest stayed. Hopper does not do this: it is a test, not a fix, and it would load a video the viewer didn't ask for.
+
+None of the waits suspected in the issue showed in these starts: between OK and the start request there was no token renewal, no `/playback/capabilities` read (read when the title's page opened), no speed test and no stop or plan summary to wait for, and the HDR and DTS answers were already in. The sound output, asked over Luna before every start, answered in 0.2 to 0.3 s on a first start and 0.07 to 0.1 s later, in parallel with the other reads. One start made 8 s after a launch with a speed reading over 15 minutes old was no slower: the title's page had tested the connection in the background, in 2.7 s, before Play was pressed. Pressing Play sooner than that after opening a title would wait for the test, up to 2 s plus 1.5 s (`speedTestSettled`). That could have been part of a slow first start on a morning, but it was not timed here. A 15.8 s start was not seen again.
 
 ### The TV's own HLS player (#352)
 
