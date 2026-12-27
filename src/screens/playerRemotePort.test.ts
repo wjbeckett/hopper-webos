@@ -443,7 +443,9 @@ describe("the server's attempt id is used once (#526)", () => {
     Object.defineProperty(video(), "error", { configurable: true, get: () => ({ code: 3 }) });
     await fire("error");
     await settle();
-    // The HLS fallback is another attempt.
+    // The HLS fallback is a replan, which keeps the attempt (#575). Refused, only a new one is left.
+    expect(outcome).not.toHaveBeenCalled();
+    await run(() => server.replans[0].fail());
     expect(sentAttempts()).toEqual([attemptId, undefined]);
     expect(outcome.mock.calls).toEqual([[{ kind: "failed", reason: "restarted" }]]);
   });
