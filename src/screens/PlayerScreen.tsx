@@ -804,6 +804,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const awaitingStart = useRef(false);
   /** The viewer paused during that wait: the start stops on its first frame instead of playing. */
   const pausedBeforeStart = useRef(false);
+  /**
+   * The viewer, or someone for them, asked for the picture to stand. A restart after a failure goes
+   * by this and not by the video: the TV marks a failed video paused right after its first error,
+   * though nobody paused it (#514).
+   */
+  const pauseAsked = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
   /** A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch). */
@@ -1161,6 +1167,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // Another device's pause or hold (#526) leaves them as they are.
       if (pausedBeforeStart.current) {
         pausedBeforeStart.current = false;
+        // Left stopped on its first frame, whoever asked for that.
+        pauseAsked.current = true;
         if (!remotePort.parks() && !unasked) setHud(true);
         return;
       }
@@ -1251,6 +1259,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           // A pause made during a start the TV's player didn't finish (#357) holds here too.
           if (pausedBeforeStart.current) {
             pausedBeforeStart.current = false;
+            pauseAsked.current = true;
             if (!remotePort.holding()) setPlaying(false);
             if (!remotePort.parks() && !unasked) setHud(true);
             return;
@@ -2635,7 +2644,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // In a party the room's stall count and reload pacing start over with the new quality.
         if (pick) partyPlayback.binding.current?.onQualityChanged();
         // The new session stands paused if the viewer had paused, and so does the pick made on it.
-        if (renewed && viewerPaused()) pausedBeforeStart.current = true;
+        if (renewed) keepPause();
         installReplacement(replacement, next, quiet);
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
@@ -2881,6 +2890,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (remotePort.holding()) setPlaying(false);
     remotePort.released();
     remotePort.paused();
+    pauseAsked.current = true;
     if (notPlayingYet()) {
       pausedBeforeStart.current = true;
       bufferQuality.noteStarting(false);
@@ -2901,6 +2911,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
     pausedBeforeStart.current = false;
+    pauseAsked.current = false;
     remotePort.released();
     if (notPlayingYet()) {
       if (tvHlsPlayer.current) bufferQuality.noteStarting(true);
@@ -3205,7 +3216,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The lost session gets no stop, and the one that replaces it starts as this one stands. */
   function noteLostSession(sessionId: string) {
     lostSessions.current.add(sessionId);
-    pausedBeforeStart.current = viewerPaused();
+    keepPause();
   }
 
   // The server no longer has this session: start another with the same file, tracks and pause state,
@@ -3334,7 +3345,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (outageRestarts.current >= MAX_OUTAGE_RESTARTS) return false;
     const at = sourcePosition();
     // A viewer who had paused stays paused when the stream comes back.
-    if (viewerPaused()) pausedBeforeStart.current = true;
+    keepPause();
     // No answer before the first frame: another device is not kept waiting (#526).
     remotePort.failed("network");
     setOutage(true);
@@ -3389,7 +3400,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   /** Before a failed stream is started again: a viewer who had paused stays paused on the new one. */
   function keepPause() {
-    if (viewerPaused()) pausedBeforeStart.current = true;
+    if (pauseAsked.current) pausedBeforeStart.current = true;
   }
 
   recoverStream.current = (failure: PlaybackFailure) => {
@@ -3526,7 +3537,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // The errors of a stream that is closed or being replaced say nothing.
     if (closedSessions.current.has(id) || restartId.current || checkingSession.current === planId) return;
     checkingSession.current = planId;
-    const report = reportProgress(session, id, sourcePosition(), viewerPaused()).then(() => null, (reason: unknown) => reason);
+    const report = reportProgress(session, id, sourcePosition(), pauseAsked.current).then(() => null, (reason: unknown) => reason);
     const late = new Promise<null>(resolve => window.setTimeout(() => resolve(null), SESSION_CHECK_MS));
     void Promise.race([report, late]).then(reason => {
       // A newer plan's check may be under way by now, and stays.
@@ -4384,7 +4395,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; sessionRenewed.current = false; notePresented(); }}
+      onPlaying={() => { pauseAsked.current = false; hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; sessionRenewed.current = false; notePresented(); }}
       onCanPlay={event => {
         setBuffering(false);
         // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
@@ -4674,7 +4685,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       </div>
       {hudPicker ? <div className="player-hud-picker-scrim" onClick={event => { if (event.target === event.currentTarget) { setHudPicker(null); requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-hud-row="${hudPicker.returnKey}"]`)?.focus()); } }}><section className="player-hud-picker" role="dialog" aria-label={hudPicker.title}><h2>{hudPicker.title}</h2><div className="player-hud-picker-hint">Choose an option</div>{hudPicker.choices.map(choice => <button key={choice.value} data-tv-focusable="true" data-picker-value={choice.value} className={`option-row ${choice.value === hudPicker.selected ? "selected" : ""}`} onClick={() => chooseHudPicker(choice.value)}><span>{choice.label}</span>{choice.value === hudPicker.selected ? <small>✓</small> : null}</button>)}</section></div> : null}
     </section> : null}
-    {party && partyLobby ? <WatchPartyOverPlayer session={session} onClose={closePartyLobby} /> : null}
+    {party && partyLobby ? <WatchPartyOverPlayer session={session} playbackEnded={partyPlayback.finished} onClose={closePartyLobby} /> : null}
   </main>;
 }
 
