@@ -1132,6 +1132,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     clientDiagnostic("playback failed", { code, shown: message, ...detail });
     if (!session.temporary) notePlaybackEvent(`playback failed: ${code}`);
     renewingSession.current = false;
+    // A recovery that ends here installed nothing: a later change of quality or track isn't one (#633).
+    recoveryInstall.current = false;
     // The next episode never showed a picture: back to Up Next, not to this dialog (#587).
     if (moveFailed.current(message)) return;
     if (failedAt.current == null) failedAt.current = at ?? sourcePosition();
