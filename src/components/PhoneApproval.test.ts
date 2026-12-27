@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteDevice, RemoteSnapshot } from "../api/remotePlayback";
 import { createRemotePicker, registerRemotePicker, type RemotePicker } from "../core/remotePicker";
-import { PhoneApproval } from "./PhoneApproval";
+import { ANSWER_GRACE_MS, PhoneApproval } from "./PhoneApproval";
 import { RemotePickerHost } from "./RemotePicker";
 
 const hub = vi.hoisted(() => {
@@ -44,10 +44,14 @@ const render = (where: string) => act(async () => {
   // As App has it: the player's page and the others hold the question at different places.
   root.render(createElement(Fragment, null, createElement(where, null, createElement(PhoneApproval)), createElement(RemotePickerHost)));
 });
+/** The clock the question's grace period reads. */
+let now = 0;
+const settle = () => { now += ANSWER_GRACE_MS; };
 const ask = async () => {
   await act(async () => hub.ask(`r${++request}`));
   await press("ArrowRight");
   expect(document.activeElement).toBe(answerButton("refuse"));
+  settle();
 };
 const openPicker = async () => {
   await act(async () => { picker.open("s-tv", { back: 10, forward: 30 }); });
@@ -56,6 +60,8 @@ const openPicker = async () => {
 
 beforeEach(async () => {
   hub.answered.length = 0;
+  now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
   Element.prototype.scrollIntoView = () => undefined; // jsdom has none
   snapshot = { self_id: "tv", revision: 1, server_ms: 0, groups: [], commands: [], operations: [], devices: [self, idle("den"), idle("hall")] };
   picker = createRemotePicker({
@@ -81,6 +87,7 @@ afterEach(async () => {
   unregister();
   host.remove();
   page.remove();
+  vi.restoreAllMocks();
 });
 
 describe("the allow-a-phone question keeps its place (#162)", () => {
@@ -104,6 +111,73 @@ describe("the allow-a-phone question keeps its place (#162)", () => {
     await ask();
     await render("section");
     expect(document.activeElement).toBe(answerButton("refuse"));
+  });
+});
+
+describe("a second phone's question (#637)", () => {
+  it("does not start on Allow when it takes the first one's place", async () => {
+    await ask();
+    await act(async () => hub.ask(`r${++request}`));
+    expect(document.activeElement).toBe(answerButton("refuse"));
+    // Nor when the player closing then mounts it again.
+    await render("section");
+    expect(document.activeElement).toBe(answerButton("refuse"));
+    settle();
+    await press("Enter");
+    expect(hub.answered).toEqual(["refuse"]);
+  });
+
+  it("starts on Allow once no phone had been waiting", async () => {
+    await ask();
+    await press("Enter");
+    await act(async () => hub.ask(`r${++request}`));
+    expect(document.activeElement).toBe(answerButton("allow"));
+  });
+});
+
+describe("an OK or a click as the question appears (#637)", () => {
+  const click = (answer: string) => act(async () => answerButton(answer).click());
+
+  it("answers nothing on the first question, which still starts on Allow", async () => {
+    await act(async () => hub.ask(`r${++request}`));
+    expect(document.activeElement).toBe(answerButton("allow"));
+    await press("Enter");
+    await click("allow");
+    now = ANSWER_GRACE_MS - 1;
+    await press("Enter");
+    expect(hub.answered).toEqual([]);
+    now = ANSWER_GRACE_MS;
+    await press("Enter");
+    expect(hub.answered).toEqual(["allow"]);
+  });
+
+  it("does not let a click meant for the first phone allow the second", async () => {
+    await ask();
+    await act(async () => hub.ask(`r${++request}`));
+    await click("allow");
+    await click("allow");
+    expect(hub.answered).toEqual([]);
+    settle();
+    await click("allow");
+    expect(hub.answered).toEqual(["allow"]);
+  });
+});
+
+describe("focus once the question closes (#637)", () => {
+  it("goes to the screen's first control when there is no saved place to return to", async () => {
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get() { return this.parentElement; } });
+    const screen = document.body.appendChild(document.createElement("main"));
+    screen.className = "content-screen";
+    screen.innerHTML = "<button data-tv-focusable='true'>First</button>";
+    page.blur();
+    await ask();
+    // The player closes under it: the dialog is mounted again.
+    await render("section");
+    await press("Enter");
+    await frames();
+    expect(document.activeElement).toBe(screen.firstElementChild);
+    screen.remove();
+    delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
   });
 });
 
