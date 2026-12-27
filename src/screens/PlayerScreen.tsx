@@ -1064,9 +1064,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       upNextHandled.current = false;
     }
     partyMount.current += 1;
-    // A seek or a pick of the viewer's (`playsOn`: the pauses there had been when they made it) plays
-    // on from a pause that was already there, not from one pressed since. Any other new stream, a
-    // restart after a failure above all, stands where a pause is wanted.
+    // A seek of the viewer's (`playsOn`: the pauses there had been when they made it) plays on from a
+    // pause that was already there, not from one pressed since. Any other new stream, a quality or
+    // track pick (#625) or a restart after a failure, stands where a pause is wanted.
     if (playsOn === pauses.current.count) pauses.current.asked = false;
     if (pauses.current.asked) {
       pausedBeforeStart.current = true;
@@ -2083,7 +2083,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Installs the replacement, started where the viewer has gone since it was asked for. A plan that
    * can't start there is installed as it came and then seeks there, as any seek does.
    */
-  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false, playsOn?: number) => {
+  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false) => {
     const seeks = replacementSeeks.current;
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
@@ -2095,7 +2095,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       seeks.drop(recovery.current.replacement);
     }
     if (target != null) clearPendingSeek();
-    installPlan(state, undefined, unasked, playsOn);
+    installPlan(state, undefined, unasked);
     if (seekAfter != null) {
       sendingWaitedSeek.current = true;
       try { seekToPosition(seekAfter, heldSeekFailed.current); } finally { sendingWaitedSeek.current = false; }
@@ -2561,9 +2561,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // one back with its new stream, so the pick still waits for it, and is made again.
     if (!quiet && change.audio && switchInPlayer(change.audio) && !changeInFlight()) return true;
     let waited = false;
-    /** The session the pick was made on. */
-    const sessionPicked = stateRef.current.plan.session_id;
-    const since = pauses.current.count;
     for (;;) {
       if (!quiet && changeInFlight()) {
         waited = true;
@@ -2643,9 +2640,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (pick) bufferQuality.controller.onViewerQualityChange();
         // In a party the room's stall count and reload pacing start over with the new quality.
         if (pick) partyPlayback.binding.current?.onQualityChanged();
-        // The new session stands paused if the viewer had paused, and so does the pick made on it.
-        // Sent again to a session that replaced the one it was made on, the pick stands as that one does.
-        installReplacement(replacement, next, quiet, quiet || next.plan.session_id !== sessionPicked ? undefined : since);
+        // A paused viewer stays paused through their pick, on the new stream's first frame (#625).
+        installReplacement(replacement, next, quiet);
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
         // With another pick waiting, or a picker open again, focus stays where the viewer has it.
@@ -2749,19 +2745,18 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
     const replacement = beginReplacement();
     awaitedChanges.current.set(replacement, { planId: active.plan.plan_id });
-    const since = pauses.current.count;
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
       const added = refreshed.plan.subtitle.inventory.filter(track => !known.has(track.track_id));
       if (!stillReplaces(replacement)) return false;
-      if (!added.length) { installReplacement(replacement, refreshed, false, since); return false; }
+      if (!added.length) { installReplacement(replacement, refreshed); return false; }
       const track = added[added.length - 1];
       if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
       // The next request starts from here, seeks made so far included.
       replacementSeeks.current.asked(replacement);
       const selected = await replanPlaybackV3(session, refreshed, "track_change", sourcePosition(), qualityRef.current, { audio: refreshed.plan.selected_tracks.audio, subtitle: { id: track.track_id, index: track.combined_index } });
       if (!stillReplaces(replacement)) return false;
-      installReplacement(replacement, selected, false, since);
+      installReplacement(replacement, selected);
       return true;
     } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }

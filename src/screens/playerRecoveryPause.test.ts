@@ -172,13 +172,27 @@ describe("what the next failure goes by", () => {
     return recovery;
   };
 
-  it.each([
-    ["a seek that needs a new stream", { name: "seek", seconds: 300 }],
-    ["a quality pick", { name: "set_quality", value: "720p" }]
-  ])("is not a pause from before %s, when that stream fails before it plays", async (_name, change) => {
+  it("is kept through a quality pick made while paused (#625)", async () => {
     await open(converted);
     await press("MediaPause", 19);
-    await command(change);
+    await command({ name: "set_quality", value: "720p" });
+    expect(src()).toContain("/s/p2.");
+    expect(await starts()).toBe(false);
+    // Play afterwards plays the new stream.
+    await press("MediaPlay", 415);
+    expect(play).toHaveBeenCalled();
+  });
+
+  it("is not a pause for a quality pick made while playing", async () => {
+    await open(converted);
+    await command({ name: "set_quality", value: "720p" });
+    expect(await starts()).toBe(true);
+  });
+
+  it("is not a pause from before a seek that needs a new stream, when that stream fails before it plays", async () => {
+    await open(converted);
+    await press("MediaPause", 19);
+    await command({ name: "seek", seconds: 300 });
     expect(src()).toContain("/s/p2.");
     expect(await starts()).toBe(true);
     await tvError(3, false);
