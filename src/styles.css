@@ -6682,3 +6682,27 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .channel-list-row strong, .channel-list-row small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .channel-list-row strong { font-size: 1.375rem; }
 .channel-list-row small { font-size: 1.25rem; opacity: .75; }
+
+/* Live TV's On Now (#660), as Android TV's TvOnNowGrid: four cards across (three with the largest
+   text). Only the rows on screen are drawn and nothing scrolls. The art keeps 16:9 by its padding,
+   since webOS 6 and 22 have no aspect-ratio. */
+.live-onnow-grid { padding-top: 12px; }
+.live-onnow-row { display: flex; padding-bottom: 20px; }
+.live-onnow-card { flex: 0 0 calc((100% - (var(--onnow-columns) - 1) * 20px) / var(--onnow-columns)); min-width: 0; margin-right: 20px; padding: 0 0 10px; border: 0; border-radius: var(--radius-12, 12px); background: transparent; color: var(--foreground); text-align: left; cursor: pointer; }
+.live-onnow-card:last-child { margin-right: 0; }
+.live-onnow-art { position: relative; display: block; height: 0; padding-top: 56.25%; overflow: hidden; border-radius: var(--radius-12, 12px); background: var(--surface); }
+.live-onnow-art img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+.live-onnow-badge { position: absolute; top: 8px; left: 8px; padding: 2px 10px; border-radius: 999px; background: rgba(0,0,0,.74); color: var(--white); font-size: 1.25rem; font-weight: var(--font-weight-bold-ui); white-space: nowrap; }
+.live-onnow-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.33); }
+.live-onnow-progress i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--server-accent, #ff4556); }
+.live-onnow-text { display: block; padding: 8px 8px 0; }
+.live-onnow-channel { display: flex; align-items: center; font-size: 1.25rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; }
+.live-onnow-channel .live-mark { width: 2.5rem; height: 1.75rem; margin-right: 8px; font-size: 1.25rem; }
+.live-onnow-channel > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-onnow-text strong, .live-onnow-text small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-onnow-text strong { margin-top: 4px; font-size: 1.375rem; font-weight: calc(600 + var(--font-weight-boost)); }
+.live-onnow-text small { font-size: 1.25rem; color: var(--text-dim); }
+.live-onnow-card.off-air strong { color: var(--text-faint); font-weight: calc(400 + var(--font-weight-boost)); }
+.live-onnow-card:focus { outline: none; background: var(--primary); color: var(--primary-foreground); }
+.live-onnow-card:focus .live-onnow-channel, .live-onnow-card:focus small, .live-onnow-card.off-air:focus strong { color: inherit; }
+.nav-callout button[aria-checked="true"] span { font-weight: calc(700 + var(--font-weight-boost)); }
