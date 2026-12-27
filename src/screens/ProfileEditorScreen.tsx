@@ -63,6 +63,8 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   const [avatarCategories, setAvatarCategories] = useState<AvatarCategory[]>([]);
   const [browsedCategory, setBrowsedCategory] = useState<string | null>(null);
   /** The avatar the profile had: a save sends the avatar only when it changed, so an upload is left alone. */
+  /** The stored name: the Allowed titles page saves at once, so it names that profile, not a typed rename. */
+  const [loadedName, setLoadedName] = useState("");
   const [loadedAvatar, setLoadedAvatar] = useState<string | null>(null);
   const [access, setAccess] = useState<AccessLimits>(EMPTY_ACCESS);
   /** The server has the per-profile requests switch (#172, `requests_allowed_supported`). */
@@ -76,6 +78,12 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   const allowanceSupport = useRef<TitleAllowanceSupport | null>(null);
   const [allowancesOpen, setAllowancesOpen] = useState(false);
   const [leftAllowances, setLeftAllowances] = useState(false);
+  /** Cleared once the form is left: a save that answers later must not close whatever is open by then. */
+  const shownRef = useRef(true);
+  useEffect(() => {
+    shownRef.current = true;
+    return () => { shownRef.current = false; };
+  }, []);
   /** A save ended without a clear answer and the profile hasn't been read since: nothing is saved until it is. */
   const staleProfile = useRef(false);
   const [pinEnabled, setPinEnabled] = useState(false);
@@ -115,6 +123,7 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
   const rememberStored = useCallback((profile: EditableProfile) => {
     loadedHasPin.current = profile.hasPin;
     loadedAccess.current = accessOf(profile);
+    setLoadedName(profile.name);
     setLoadedAvatar(profile.avatarEmoji || null);
     setAllowable(canHaveAllowances(profile));
   }, []);
@@ -214,7 +223,7 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
         const body = { name, avatar: selectedAvatar, pin: pinEnabled ? pin : null, ...createAccessFields(access, requestsSupported, advisoryAgeSupport) };
         await run(manager => createProfile(session, manager, body));
       }
-      onDone(access.isChild);
+      if (shownRef.current) onDone(access.isChild);
     } catch (cause) {
       if (editing && saveMayHaveHappened(cause)) {
         staleProfile.current = true;
@@ -241,7 +250,7 @@ export function ProfileEditorScreen({ session, run, profileId, onDone, onCancel 
         session={session}
         run={run}
         profileId={profileId}
-        profileName={name}
+        profileName={loadedName}
         serverCollections={allowanceSupport.current.serverCollections}
         onClose={() => { setAllowancesOpen(false); setLeftAllowances(true); }}
       />

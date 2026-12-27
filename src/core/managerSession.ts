@@ -39,12 +39,14 @@ export function managerRunner(
     } catch (cause) {
       if (!needsManagerPin(cause)) throw cause;
       let renewed = current();
+      // Work left over from a Manage session that has ended is dropped, not sent again in the next one.
+      if (renewed?.session !== used.session) throw new ManagerPinCancelled();
       // Another call may have renewed it while this one was on its way.
       if (renewed === used) {
         asking ??= reverify(used).finally(() => { asking = null; });
         renewed = await asking;
       }
-      if (!renewed) throw new ManagerPinCancelled();
+      if (!renewed || renewed.session !== used.session) throw new ManagerPinCancelled();
       return call(renewed);
     }
   };

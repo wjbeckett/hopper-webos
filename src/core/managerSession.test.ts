@@ -39,6 +39,16 @@ describe("a stale manager token (#597)", () => {
     expect(call).toHaveBeenCalledTimes(1);
   });
 
+  it("drops a call left over from a Manage session that has ended", async () => {
+    let manager: HouseholdManager = { profileId: "1", session: 1 };
+    const reverify = vi.fn(async () => null);
+    const run = managerRunner(() => manager, reverify);
+    const call = vi.fn(async () => { manager = { profileId: "1", session: 2 }; throw stale(); });
+    await expect(run(call)).rejects.toBeInstanceOf(ManagerPinCancelled);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(reverify).not.toHaveBeenCalled();
+  });
+
   it("passes other refusals through", async () => {
     const reverify = vi.fn(async () => null);
     const refused = new ApiError({ status: 403, path: "/profiles", code: "forbidden" });

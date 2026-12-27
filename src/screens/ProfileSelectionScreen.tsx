@@ -97,7 +97,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
   async function renewManager(ask: PinAsk, pin: string): Promise<string | null> {
     try {
       const token = await verifyProfilePin(session, ask.stale.profileId, pin);
-      answerPinAsk(ask, { profileId: ask.stale.profileId, profileToken: token });
+      answerPinAsk(ask, { ...ask.stale, profileToken: token });
       return null;
     } catch (cause) {
       return errorText(cause, "Couldn't verify the PIN.");
@@ -185,8 +185,10 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     setAddAfterUnlock(false);
   }
 
+  const manageSessions = useRef(0);
+
   function startManaging(next: HouseholdManager, thenAdd: boolean) {
-    setManager(next);
+    setManager({ ...next, session: ++manageSessions.current });
     if (thenAdd) setEditor({});
   }
 

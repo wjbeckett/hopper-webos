@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { disallowCollection, getAllowedCollections, getAllowedTitles, getTitleStanding } from "../api/titleAllowances";
+import { disallowCollection, getAllowedCollections, getAllowedTitles, getTitleStanding, searchTitlesToAllow } from "../api/titleAllowances";
 import { ManagerPinCancelled, type ManagerRun } from "../core/managerSession";
 import type { Session } from "../types";
 import { AllowedTitlesPage } from "./AllowedTitlesPage";
@@ -10,7 +10,7 @@ import { AllowedTitlesPage } from "./AllowedTitlesPage";
 vi.mock("../api/titleAllowances", () => ({
   getAllowedTitles: vi.fn(), getAllowedCollections: vi.fn(), getTitleStanding: vi.fn(),
   disallowTitle: vi.fn(async () => undefined), disallowCollection: vi.fn(async () => undefined),
-  allowTitle: vi.fn(), searchTitlesToAllow: vi.fn()
+  allowTitle: vi.fn(async () => undefined), searchTitlesToAllow: vi.fn()
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,6 +66,29 @@ describe("the Allowed titles page (#597)", () => {
     expect(find("Stop allowing Crime")).toBeDefined();
     await press("↻ Try Again");
     expect(find("Heat")).toBeUndefined();
+  });
+
+  it("shows a title allowed here as allowed, though the pages read don't list it", async () => {
+    vi.mocked(getAllowedTitles).mockResolvedValue({ titles: [], nextCursor: "n" });
+    vi.mocked(searchTitlesToAllow).mockResolvedValue([heat]);
+    await show();
+    const input = host.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "heat");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)); });
+    await press("HeatMovieAllow");
+    expect(find("HeatMovieAllowed")).toBeDefined();
+  });
+
+  it("keeps focus on the page when Show more has gone after a failure", async () => {
+    vi.mocked(getAllowedTitles).mockResolvedValueOnce({ titles: [heat], nextCursor: "n" })
+      .mockRejectedValueOnce(new Error("bad cursor")).mockResolvedValue({ titles: [heat] });
+    await show();
+    find("Show more").focus();
+    await press("Show more");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Stop allowing Heat");
   });
 
   it("reads nothing more after the PIN is cancelled on Show more", async () => {

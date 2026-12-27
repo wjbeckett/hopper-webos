@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NetworkError } from "../api/errors";
-import { deleteProfile, getEditableProfileList, updateProfile, verifyProfilePin, type EditableProfile } from "../api/silo";
+import { deleteProfile, getEditableProfileList, requestAsManager, updateProfile, verifyProfilePin, type EditableProfile } from "../api/silo";
 import { installSpatialNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
@@ -105,10 +105,10 @@ describe("the PIN asked again while managing profiles (#597)", () => {
 });
 
 describe("saving a profile (#597)", () => {
-  const showEditor = async () => {
+  const showEditor = async (onDone: () => void = () => undefined) => {
     await act(async () => root.render(createElement(ProfileEditorScreen, {
       session, run: <T,>(call: (manager: { profileId: string }) => Promise<T>) => call({ profileId: "1" }),
-      profileId: "2", onDone: () => undefined, onCancel: () => undefined
+      profileId: "2", onDone, onCancel: () => undefined
     })));
     await frames();
   };
@@ -176,6 +176,27 @@ describe("saving a profile (#597)", () => {
       expect(text()).toContain(row);
     }
     uninstall();
+  });
+
+  it("names the stored profile on Allowed titles, not a typed rename, and ignores a late save", async () => {
+    const done = vi.fn();
+    let answer!: () => void;
+    vi.mocked(getEditableProfileList).mockResolvedValue(list(profile({ maxContentRating: "PG" })));
+    vi.mocked(requestAsManager).mockImplementation(async (_session, _manager, path) => (path.startsWith("/capabilities") ? { state: "available" } : { items: [] }) as never);
+    vi.mocked(updateProfile).mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    await showEditor(done);
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Profile name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Parent Two");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Allowed titlesTitles it can watch above its saved limit›");
+    expect(host.textContent).toContain("Titles Sam can watch");
+    await press("‹ Done");
+    await save();
+    await act(async () => root.render(null));
+    await act(async () => answer());
+    expect(done).not.toHaveBeenCalled();
   });
 
   it("puts focus back on Save when the save fails", async () => {
