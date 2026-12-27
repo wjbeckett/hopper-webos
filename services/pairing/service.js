@@ -19,14 +19,18 @@ var svc = new Service("com.hopperapp.hopper.service");
 var advertiser = null;
 var server = null;
 var conn = null;
+// Each phone's connection has a number. Its events carry it, and the app's replies name it, so
+// an answer meant for one phone never reaches the next (#430).
+var connections = 0;
+var connId = 0;
 var identity = { name: "LG webOS TV", id: "webos-tv" };
 var events = [];
 var seq = 0;
 var lastError = "";
 
-function emit(type, message) {
+function emit(type, connection, message) {
   seq += 1;
-  events.push({ seq: seq, type: type, message: message || null });
+  events.push({ seq: seq, type: type, connection: connection, message: message || null });
   if (events.length > 30) events.shift();
 }
 
@@ -40,12 +44,15 @@ function writeFrame(socket, message) {
 function onConnection(socket) {
   if (conn) { socket.destroy(); return; } // one phone at a time
   conn = socket;
+  connections += 1;
+  var id = connections;
+  connId = id;
   var acc = Buffer.alloc(0);
   writeFrame(socket, {
     type: "hello", tvName: identity.name, tvDeviceId: identity.id,
     state: HELLO_STATE, supportedVersions: [1]
   });
-  emit("connected");
+  emit("connected", id);
   socket.on("data", function (chunk) {
     acc = Buffer.concat([acc, chunk]);
     while (acc.length >= 4) {
@@ -54,13 +61,13 @@ function onConnection(socket) {
       if (acc.length < 4 + n) break;
       var text = acc.toString("utf8", 4, 4 + n);
       acc = acc.slice(4 + n);
-      try { emit("message", JSON.parse(text)); } catch (e) { /* ignore bad frame */ }
+      try { emit("message", id, JSON.parse(text)); } catch (e) { /* ignore bad frame */ }
     }
   });
   socket.on("error", function () { /* closed handler reports it */ });
   socket.on("close", function () {
     if (conn === socket) conn = null;
-    emit("disconnected");
+    emit("disconnected", id);
   });
 }
 
@@ -107,10 +114,11 @@ svc.register("poll", function (message) {
   });
 });
 
-// send({ message }) writes one pairing message to the connected phone.
+// send({ message, connection }) writes one pairing message to that phone, while it is connected.
 svc.register("send", function (message) {
-  var body = (message.payload || {}).message;
-  if (!conn || !body) { message.respond({ returnValue: false, errorText: "not_connected" }); return; }
+  var args = message.payload || {};
+  var body = args.message;
+  if (!conn || args.connection !== connId || !body) { message.respond({ returnValue: false, errorText: "not_connected" }); return; }
   try {
     writeFrame(conn, body);
     message.respond({ returnValue: true });
@@ -119,11 +127,11 @@ svc.register("send", function (message) {
   }
 });
 
-// closeConnection() drops the phone (when its setup session ends) but keeps advertising.
+// closeConnection({ connection }) drops that phone (when its setup session ends) but keeps advertising.
 // A phone that has left the network never answers the close, and only one is served at a
 // time, so the socket is destroyed if it is still open shortly after.
 svc.register("closeConnection", function (message) {
-  if (conn) {
+  if (conn && (message.payload || {}).connection === connId) {
     var closing = conn;
     closing.end();
     setTimeout(function () { closing.destroy(); }, 2000);

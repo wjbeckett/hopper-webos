@@ -22,9 +22,10 @@ export type PairingMessage =
   | { type: "cancel"; reason: string }
   | { type: string; [key: string]: unknown };
 
+/** `connection` numbers each phone's connection; replies name it, so they reach no other phone. */
 export type PairingEvent =
-  | { seq: number; type: "connected" | "disconnected"; message: null }
-  | { seq: number; type: "message"; message: PairingMessage };
+  | { seq: number; connection: number; type: "connected" | "disconnected"; message: null }
+  | { seq: number; connection: number; type: "message"; message: PairingMessage };
 
 type PalmBridge = {
   onservicecallback: ((raw: string) => void) | null;
@@ -71,10 +72,10 @@ export function pollPairing(since: number) {
   return call<{ events: PairingEvent[]; connected: boolean; error: string }>("poll", { since });
 }
 
-export function sendPairingMessage(message: PairingMessage) {
-  return call("send", { message });
+export function sendPairingMessage(message: PairingMessage, connection: number) {
+  return call("send", { message, connection });
 }
 
-export function closePairingConnection() {
-  return call("closeConnection").catch(() => undefined);
+export function closePairingConnection(connection: number) {
+  return call("closeConnection", { connection }).catch(() => undefined);
 }
