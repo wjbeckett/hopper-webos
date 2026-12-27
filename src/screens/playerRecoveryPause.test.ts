@@ -261,4 +261,27 @@ describe("what the next failure goes by", () => {
     await vi.waitFor(() => expect(src()).toContain("/s/p2."));
     expect(await starts()).toBe(false);
   });
+
+  it("is a pause through a pick that a lost session overtook, found by the progress report", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await open(converted);
+    await press("MediaPause", 19);
+    const pick = held();
+    const moved = () => ({ ...planFor(`p${++ids}`, converted), session_id: "S2" });
+    vi.mocked(replanPlaybackV3).mockImplementationOnce(async () => {
+      await pick.gate;
+      throw apiError("/playback/S/replan", 404, JSON.stringify({ type: "https://siloserver.org/docs/api/v2/problems/not_found" }));
+    }).mockImplementation(async (_session, state) => ({ ...state, plan: moved() }) as never);
+    vi.mocked(startPlaybackV3).mockImplementationOnce(async () => ({ plan: moved(), playbackAttemptId: "b", planAttemptId: "pb", capKbps: null, quality: "auto" }) as never);
+    await command({ name: "set_quality", value: "720p" });
+    lost();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    expect(await starts()).toBe(false);
+    await pick.answer();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    expect(await starts()).toBe(false);
+    vi.useRealTimers();
+  });
 });
