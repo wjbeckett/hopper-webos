@@ -791,14 +791,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * The one record of whether a pause is wanted: the viewer, or a phone or a party for them, asked
    * for the picture to stand, and nobody has asked for it to play since. Every Pause sets it and
    * every Play clears it, and `installPlan` starts a new stream by it. Never read from the video,
-   * which the TV marks paused after a failed stream's first error (#514). `count` is how many
-   * pauses there have been, so a change can tell one pressed after it from one that was there.
+   * which the TV marks paused after a failed stream's first error (#514).
    */
-  const pauses = useRef({ asked: false, count: 0 });
-  /** The pauses there had been when the latest seek was asked. A seek sent later, once a change lets it, still goes by this. */
-  const seekAskedAt = useRef(0);
-  /** The seek being made is one that waited: it was asked for then, not now. */
-  const sendingWaitedSeek = useRef(false);
+  const pauses = useRef({ asked: false });
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
   /** A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch). */
@@ -1046,7 +1041,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     remotePort.failed(code);
   }, [session, sourcePosition]);
 
-  const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS, unasked = false, playsOn?: number) => {
+  const installPlan = useCallback((next: PlaybackState, playThroughSeconds = PLAY_THROUGH_SEEK_SECONDS, unasked = false) => {
     // A seek, quality pick or restart answered after the film ended (#446): stop it, don't play it.
     if (filmEndingRef.current.hasEnded()) { void stopPlayback(session, next.plan.session_id).catch(() => undefined); return; }
     const replacesPlaying = stateRef.current?.playbackAttemptId === next.playbackAttemptId;
@@ -1064,10 +1059,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       upNextHandled.current = false;
     }
     partyMount.current += 1;
-    // A seek or a pick of the viewer's (`playsOn`: the pauses there had been when they made it) plays
-    // on from a pause that was already there, not from one pressed since. Any other new stream, a
-    // restart after a failure above all, stands where a pause is wanted.
-    if (playsOn === pauses.current.count) pauses.current.asked = false;
+    // A new stream stands where a pause is wanted, whatever asked for it: a skip, a quality or track
+    // pick (#625) or a restart after a failure.
     if (pauses.current.asked) {
       pausedBeforeStart.current = true;
       if (!remotePort.holding()) setPlaying(false);
@@ -1991,7 +1984,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // With a new stream on its way, a seek in place still happens now and is carried over; one that
     // needs Silo waits for that stream. A party's seeks are the room's, which moves this player itself.
     const held = !partyRef.current && replacementSeeks.current.seek(target, decision.kind === "reanchor");
-    if (!sendingWaitedSeek.current) seekAskedAt.current = pauses.current.count;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = held ? undefined : window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
@@ -2009,12 +2001,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       reanchoring.current = generation;
       reanchorTarget.current = target;
       const askedAt = performance.now();
-      const since = seekAskedAt.current;
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
         .then(next => {
           // Not over a restart that has closed this session meanwhile.
           if (generation !== seekGeneration.current || closedSessions.current.has(active.plan.session_id)) return;
-          installPlan(next, undefined, false, since);
+          installPlan(next);
           const now = performance.now();
           clientDiagnostic("skip: Silo opened a new stream", { target, answeredMs: Math.round(now - askedAt), playerStart: next.plan.timeline.player_start_seconds, tvPlayer: tvHlsPlayer.current });
           // hls.js reports its own stalls; the TV's player can stand still without a word (#416).
@@ -2049,6 +2040,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         skipWatch.current = { watch: new SkipWatch(IN_PLACE_RULES[by], now), target, metadataAt: now, inPlace: { by, from: video.currentTime + offset } };
       }
       video.currentTime = Math.max(0, localTarget);
+      // The video has moved: the position a new stream was asked to start at no longer stands for it.
+      // A paused stream never fires `playing` to drop it, so the next skip would go from there (#625).
+      startingAt.current = awaitingStart.current || hlsLoading.current ? target : null;
     }
     setPosition(target);
   }, [clearPendingSeek, installPlan, session, setPassingError]);
@@ -2083,7 +2077,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Installs the replacement, started where the viewer has gone since it was asked for. A plan that
    * can't start there is installed as it came and then seeks there, as any seek does.
    */
-  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false, playsOn?: number) => {
+  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false) => {
     const seeks = replacementSeeks.current;
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
@@ -2095,10 +2089,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       seeks.drop(recovery.current.replacement);
     }
     if (target != null) clearPendingSeek();
-    installPlan(state, undefined, unasked, playsOn);
+    installPlan(state, undefined, unasked);
     if (seekAfter != null) {
-      sendingWaitedSeek.current = true;
-      try { seekToPosition(seekAfter, heldSeekFailed.current); } finally { sendingWaitedSeek.current = false; }
+      seekToPosition(seekAfter, heldSeekFailed.current);
     }
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
@@ -2122,8 +2115,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const ended = videoRef.current?.ended;
     const failed = heldSeekFailed.current;
     portSeek.current = heldSeekFromPort.current;
-    sendingWaitedSeek.current = true;
-    try { seekToPosition(held, failed); } finally { portSeek.current = false; sendingWaitedSeek.current = false; }
+    try { seekToPosition(held, failed); } finally { portSeek.current = false; }
     // The old stream ran out while the seek waited: one in place has to be played again.
     if (ended && !reanchoring.current) playVideo();
   }, [clearPendingSeek, seekToPosition]);
@@ -2561,9 +2553,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // one back with its new stream, so the pick still waits for it, and is made again.
     if (!quiet && change.audio && switchInPlayer(change.audio) && !changeInFlight()) return true;
     let waited = false;
-    /** The session the pick was made on. */
-    const sessionPicked = stateRef.current.plan.session_id;
-    const since = pauses.current.count;
     for (;;) {
       if (!quiet && changeInFlight()) {
         waited = true;
@@ -2643,9 +2632,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (pick) bufferQuality.controller.onViewerQualityChange();
         // In a party the room's stall count and reload pacing start over with the new quality.
         if (pick) partyPlayback.binding.current?.onQualityChanged();
-        // The new session stands paused if the viewer had paused, and so does the pick made on it.
-        // Sent again to a session that replaced the one it was made on, the pick stands as that one does.
-        installReplacement(replacement, next, quiet, quiet || next.plan.session_id !== sessionPicked ? undefined : since);
+        // A paused viewer stays paused through their pick, on the new stream's first frame (#625).
+        installReplacement(replacement, next, quiet);
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
         // With another pick waiting, or a picker open again, focus stays where the viewer has it.
@@ -2749,19 +2737,18 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const known = new Set(active.plan.subtitle.inventory.map(track => track.track_id));
     const replacement = beginReplacement();
     awaitedChanges.current.set(replacement, { planId: active.plan.plan_id });
-    const since = pauses.current.count;
     try {
       const refreshed = await replanPlaybackV3(session, active, "track_change", sourcePosition(), qualityRef.current, { audio: active.plan.selected_tracks.audio, subtitle: active.plan.selected_tracks.subtitle });
       const added = refreshed.plan.subtitle.inventory.filter(track => !known.has(track.track_id));
       if (!stillReplaces(replacement)) return false;
-      if (!added.length) { installReplacement(replacement, refreshed, false, since); return false; }
+      if (!added.length) { installReplacement(replacement, refreshed); return false; }
       const track = added[added.length - 1];
       if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
       // The next request starts from here, seeks made so far included.
       replacementSeeks.current.asked(replacement);
       const selected = await replanPlaybackV3(session, refreshed, "track_change", sourcePosition(), qualityRef.current, { audio: refreshed.plan.selected_tracks.audio, subtitle: { id: track.track_id, index: track.combined_index } });
       if (!stillReplaces(replacement)) return false;
-      installReplacement(replacement, selected, false, since);
+      installReplacement(replacement, selected);
       return true;
     } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }
@@ -2891,7 +2878,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     remotePort.released();
     remotePort.paused();
     pauses.current.asked = true;
-    pauses.current.count += 1;
     if (notPlayingYet()) {
       pausedBeforeStart.current = true;
       bufferQuality.noteStarting(false);
