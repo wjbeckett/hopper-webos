@@ -5,7 +5,7 @@ import { getTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/
 import { ChannelList } from "../components/ChannelList";
 import { TvButton } from "../components/TvButton";
 import { showAppNotice } from "../core/appNotice";
-import { ChannelTuner, livePosition, type OnAir, type TunerState } from "../core/channelTuner";
+import { ChannelTuner, heldState, livePosition, type OnAir, type TunerState } from "../core/channelTuner";
 import { rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
 import { guideTime } from "../core/tvGuide";
 import { SleepCarryContext } from "../core/sleepCarry";
@@ -32,8 +32,15 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
   const tuner = useRef<ChannelTuner>(undefined);
   const tune = useRef<OnAir>(undefined);
   const returnFocus = useRef<HTMLElement | null>(null);
+  /** The play the viewer paused, which stays on screen until Play (#583, as Android TV). */
+  const [paused, setPaused] = useState<{ channelId: string; playKey: string } | null>(null);
+  const shown = useRef<{ channelId: string; state: TunerState } | null>(null);
   // Never the channel before's answer: a new player for it would play the wrong channel.
-  const state: TunerState = tuned?.channelId === channel.id ? tuned.state : { status: "tuning" };
+  const latest: TunerState = tuned?.channelId === channel.id ? tuned.state : { status: "tuning" };
+  const before: TunerState = shown.current?.channelId === channel.id ? shown.current.state : { status: "tuning" };
+  const held = paused?.channelId === channel.id && before.status === "on_air" && before.playKey === paused.playKey;
+  const state = heldState(latest, before, held);
+  shown.current = { channelId: channel.id, state };
   if (state.status === "on_air") tune.current = state.tune;
   const onAirNow = state.status === "on_air";
   const playerUp = useRef(false);
@@ -88,6 +95,7 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
     closeList();
     if (item.channel.id === channel.id) return;
     rememberWatchedRow(session, index);
+    setPaused(null);
     // Choosing a channel is asking to watch: a sleep timer that has run out is done with.
     if (sleep?.deadline != null && sleep.deadline <= Date.now()) sleep.deadline = null;
     onChannel(item.channel);
@@ -131,7 +139,14 @@ export function LiveChannelScreen({ session, channel, onChannel, onLeave }: {
             livePosition: () => livePosition(tune.current!),
             onEnded: () => tuner.current?.ended(onAir.playKey),
             onStep: step,
-            onList: openList
+            onList: openList,
+            onPaused: pause => setPaused(pause ? { channelId: channel.id, playKey: onAir.playKey } : null),
+            onResume: () => {
+              // The schedule moved on while it was paused: what is on now starts, where the channel is.
+              const moved = held && (latest.status !== "on_air" || latest.playKey !== onAir.playKey);
+              if (moved) setPaused(null);
+              return moved;
+            }
           }}
           onBack={(_position, exit) => {
             onLeave();

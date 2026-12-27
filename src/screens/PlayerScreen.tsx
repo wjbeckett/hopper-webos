@@ -165,6 +165,10 @@ export type ChannelPlayback = {
   onEnded: () => void;
   onStep: (step: 1 | -1) => void;
   onList: () => void;
+  /** The viewer paused or played: a paused program stays while the schedule moves on, as on Android TV. */
+  onPaused: (paused: boolean) => void;
+  /** The viewer asks to go on: true when the channel starts what is on now instead of this play. */
+  onResume: () => boolean;
 };
 
 /** A channel's play is labelled, and Silo may play another version than the one asked for. */
@@ -3062,6 +3066,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const video = videoRef.current;
     if (!video) return;
     notePlayIntent();
+    channelRef.current?.onPaused(true);
     // A held video is stopped already (#526), so no pause event will set this.
     if (remotePort.holding()) setPlaying(false);
     remotePort.released();
@@ -3084,6 +3089,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // After an early end, Play is Keep Watching.
     if (earlyEndRef.current) { keepWatching(); return; }
     if (!video || filmEndingRef.current.hasEnded() || endedOnNextUp(ui.current.upNextOpen, video.ended)) return;
+    // A channel paused past its program goes on with the one on now, in a player of its own (#583).
+    if (channelRef.current?.onResume()) return;
+    channelRef.current?.onPaused(false);
     notePlayIntent();
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
@@ -3914,7 +3922,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         return;
       }
       // A channel (#583), as Android TV: the channel keys change station, and with the controls
-      // hidden Left and Down list the channels while Up and Right bring the controls.
+      // hidden Left and Down list the channels while Up, Right and OK (on its release) bring the controls.
       const station = channelRef.current;
       if (station) {
         const step = channelKeyStep(event);
@@ -4242,7 +4250,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // So does the offer during a film's credits, or while the pointer or Up has put focus on it.
         if ((!snapshot.hud || document.activeElement?.closest(".player-ending-offer")) && filmEndingRef.current.pressTakesOffer()) { openFilmEnding(); return; }
         if (!snapshot.hud) {
-          togglePlayPause();
+          // On a channel that plays, OK only brings the controls, as on Android TV and tvOS (#583).
+          // Paused, the controls are up there, with Play focused.
+          if (!channelRef.current || viewerPaused()) togglePlayPause();
           revealHud("transport");
           return;
         }
@@ -4806,6 +4816,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             {channel && channelLive() - position > BEHIND_LIVE_SECONDS ? <button className="transport-button labeled" onClick={() => {
               // The button goes once the channel is caught up, and focus must not go with it.
               transportRef.current?.querySelector<HTMLElement>("button.primary")?.focus();
+              if (channel.onResume()) return;
               userSeek(channelLive());
             }} aria-label="Go to live"><TransportGlyph name="upNext" /><span>Go to live</span></button> : null}
             {channel ? <button className="transport-button labeled" onClick={() => channel.onList()} aria-label="Channels"><TransportGlyph name="channels" /><span>Channels</span></button> : null}
