@@ -3518,6 +3518,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   function tryAgain() {
     if (failure == null) return;
+    // Try Again plays: a channel paused past its program starts the one on now instead (#583).
+    if (channelRef.current?.onResume()) return;
+    channelRef.current?.onPaused(false);
     pauses.current.asked = false;
     clientDiagnostic("trying again", { at: failedAt.current });
     streamFailures.current = { count: 0, at: 0 };
