@@ -200,7 +200,7 @@ export function LiveTvScreen({ session, onWatch }: { session: Session; onWatch: 
     const row = list?.querySelector<HTMLElement>(".live-row");
     if (!list || !row?.offsetHeight) {
       // The lineup shrank below the rows that were on screen.
-      if (total && spot.top >= total) setSpot(state => ({ ...state, row: total - 1, top: 0 }));
+      if (total && spot.top >= total) setSpot(state => ({ ...state, row: total - 1, top: topRowFor(total - 1, 0, visible, total) }));
       return;
     }
     const fit = Math.max(1, Math.floor((window.innerHeight - list.getBoundingClientRect().top - 24) / row.offsetHeight));

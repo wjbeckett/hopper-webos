@@ -3766,6 +3766,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (failedRef.current) {
         event.preventDefault(); event.stopPropagation();
         if (event.repeat) return;
+        // A channel that failed can still be changed (#583).
+        const change = channelRef.current ? channelKeyStep(event) : 0;
+        if (change) { channelRef.current!.onStep(change); return; }
         const media = lgMediaKey(event);
         const buttons = Array.from(failedDialog.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
