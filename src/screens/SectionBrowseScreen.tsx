@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getRowShuffleScope, isCollectionRow } from "../api/homeLayout";
 import { getSectionBrowsePage, imageUrl } from "../api/silo";
 import { answeredWith, errorText } from "../api/errors";
 import { MediaCard } from "../components/MediaCard";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
+import { ShuffleButton, useShuffle, type OnShuffle, type ShuffleTarget } from "../components/ShuffleButton";
 import { focusFirstContentCard } from "../navigation/spatial";
 import { filterTvVisibleTypes, matchesLibraryMediaScope } from "../core/tvMediaTypes";
 import type { OpenItem, Session, SiloItem } from "../types";
@@ -15,6 +17,8 @@ export type SectionBrowseArgs = {
   /** A Home row's one library (#230): its cards open as viewed in it. */
   cardLibraryId?: string;
   mediaScope?: string | null;
+  /** The server's kind of row: a collection row's page offers Shuffle. */
+  sectionType?: string;
 };
 
 const sectionReturnTargets = new Map<string, string>();
@@ -61,10 +65,12 @@ function sectionBrowseKey(args: SectionBrowseArgs) {
   return `section-${args.libraryId ?? "home"}-${args.sectionId}-${args.mediaScope ?? ""}`;
 }
 
-export function SectionBrowseScreen({ session, args, onOpen }: {
+export function SectionBrowseScreen({ session, args, onOpen, onShuffle }: {
   session: Session;
   args: SectionBrowseArgs;
   onOpen: OpenItem;
+  /** Without it the page offers no Shuffle. */
+  onShuffle?: OnShuffle;
 }) {
   const [items, setItems] = useState<SiloItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
@@ -77,6 +83,12 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadingRef = useRef(false);
   const argsKey = sectionBrowseKey(args);
+  // A shuffle has no media type, so a Movies or Series view of a mixed library's row would draw
+  // titles the page leaves out: it offers none.
+  const shuffles = Boolean(onShuffle) && isCollectionRow(args.sectionType) && !args.mediaScope;
+  // Undefined while the row's collection is looked up.
+  const [scope, setScope] = useState<ShuffleTarget | null | undefined>();
+  const shuffle = useShuffle(session, scope, async (kind, id) => onShuffle?.(kind, id));
 
   useEffect(() => {
     let alive = true;
@@ -85,6 +97,13 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
     setLoading(true);
     setLoadMoreError("");
     setUnavailable(false);
+    setScope(undefined);
+    if (shuffles) {
+      // Beside the first page, which never waits for it. A failed read only leaves Shuffle out.
+      getRowShuffleScope(session, args.sectionId, args.libraryId == null ? undefined : Number(args.libraryId))
+        .catch(() => null)
+        .then(found => { if (alive) setScope(found); });
+    }
     loadSectionPage(session, args, undefined)
       .then(page => {
         if (!alive) return;
@@ -176,9 +195,14 @@ export function SectionBrowseScreen({ session, args, onOpen }: {
 
   return (
     <main className="content-screen">
-      <div className="screen-title">
+      <div className={shuffles ? "screen-title section-title-shuffle" : "screen-title"} data-nav-row={shuffles ? "true" : undefined} data-nav-entry="false">
         <h1>{args.title}</h1>
+        {/* Its place is held from the start, until the server says there is nothing to shuffle. */}
+        {shuffles && items.length && (scope === undefined || (scope && shuffle.supported !== false))
+          ? <ShuffleButton waiting={!scope || !shuffle.supported} onClick={() => void shuffle.start()} />
+          : null}
       </div>
+      {shuffle.error ? <div className="error" role="alert">{shuffle.error}</div> : null}
       {items.length ? (
         <>
           <div className="library-grid">

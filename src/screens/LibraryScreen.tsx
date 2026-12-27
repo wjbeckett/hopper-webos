@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getCatalogFilterOptions, getLibraryItemsPage, getRatingsCapability, getShuffleCapability, imageUrl, libraryHasItems } from "../api/silo";
+import { ShuffleButton, useShuffle } from "../components/ShuffleButton";
+import { getCatalogFilterOptions, getLibraryItemsPage, getRatingsCapability, imageUrl, libraryHasItems } from "../api/silo";
 import { errorText } from "../api/errors";
 import type { CatalogFilterOptions, CatalogQueryGroup, CatalogScope } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
@@ -249,8 +250,6 @@ export function LibraryScreen({
     audioLanguages: [], subtitleLanguages: []
   });
   const [filterOptionsError, setFilterOptionsError] = useState("");
-  const [shuffleError, setShuffleError] = useState("");
-  const [shuffleSupported, setShuffleSupported] = useState(false);
   const [libraryEmpty, setLibraryEmpty] = useState<boolean | null>(null);
   const [namePrefix, setNamePrefix] = useState<string | null>(null);
   const pendingLetterFocusRef = useRef(false);
@@ -610,29 +609,7 @@ export function LibraryScreen({
     if (!shuffleLibraryTypes.includes(type) || (itemTypes?.length && type === "mixed") || presetKey) return undefined;
     return { kind: "library", id: activeLibraries[0].id };
   }, [collection, browseType, activeLibraries, itemTypes, presetKey]);
-  const shuffleKind = shuffleTarget?.kind;
-
-  useEffect(() => {
-    if (!shuffleKind) {
-      setShuffleSupported(false);
-      return;
-    }
-    let alive = true;
-    getShuffleCapability(session)
-      .then(result => { if (alive) setShuffleSupported(result.available && result.scopeKinds.includes(shuffleKind)); })
-      .catch(() => { if (alive) setShuffleSupported(false); });
-    return () => { alive = false; };
-  }, [session, shuffleKind]);
-
-  async function shuffle() {
-    if (!shuffleTarget) return;
-    setShuffleError("");
-    try {
-      await onShuffle(shuffleTarget.kind, shuffleTarget.id);
-    } catch (cause) {
-      setShuffleError(errorText(cause, "Couldn't start shuffle playback."));
-    }
-  }
+  const shuffle = useShuffle(session, shuffleTarget, onShuffle);
 
   function clearFilters() {
     setFilters({});
@@ -709,25 +686,13 @@ export function LibraryScreen({
                   <span aria-hidden="true">×</span>
                 </button>
               ) : null}
-              {shuffleSupported && shuffleTarget && visibleItems.length ? (
-                <button
-                  type="button"
-                  data-tv-focusable="true"
-                  className="browse-shuffle"
-                  onClick={() => void shuffle()}
-                >
-                  <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                    <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
-                  </svg>
-                  <span>Shuffle</span>
-                </button>
-              ) : null}
+              {shuffle.supported && visibleItems.length ? <ShuffleButton onClick={() => void shuffle.start()} /> : null}
               {collection && !hasMoreBrowseItems && !loading && visibleItems.length ? (
                 <span className="browse-item-count">{visibleItems.length === 1 ? "1 item" : `${visibleItems.length} items`}</span>
               ) : null}
             </div>}
             {filterOptionsError && !loadError ? <div className="error">{filterOptionsError}</div> : null}
-            {shuffleError ? <div className="error">{shuffleError}</div> : null}
+            {shuffle.error ? <div className="error">{shuffle.error}</div> : null}
             {genreRow ? (
               <div className="library-genres">
                 <h2 className="library-genres-title">{filterOptionsLoaded ? "Genres" : "Loading genres"}</h2>

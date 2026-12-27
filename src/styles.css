@@ -2438,6 +2438,14 @@ textarea:hover:not(:focus) {
   font-size: clamp(2rem, 3vw, 3rem);
 }
 
+/* Shuffle beside a collection's name, or a collection row's title (#596). */
+.collection-title-row, .section-title-shuffle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-24); }
+/* The space below clears a focused card's scale, so Up from it finds the row above (data-nav-row). */
+.collection-title-row { margin: 20px 0 32px; }
+.collection-screen .collection-title-row .collection-title { margin: 0; }
+.collection-title-row h1, .section-title-shuffle h1 { min-width: 0; }
+.collection-title-row .browse-shuffle, .section-title-shuffle .browse-shuffle { flex-shrink: 0; }
+
 .collection-card {
   min-width: 0;
   padding: 0;
