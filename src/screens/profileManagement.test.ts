@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NetworkError } from "../api/errors";
 import { deleteProfile, getEditableProfileList, updateProfile, verifyProfilePin, type EditableProfile } from "../api/silo";
+import { installSpatialNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
 import { ProfileEditorScreen } from "./ProfileEditorScreen";
 import { ProfileSelectionScreen } from "./ProfileSelectionScreen";
@@ -153,6 +154,28 @@ describe("saving a profile (#597)", () => {
     expect(host.textContent).toContain("what is saved now");
     await save();
     expect(updateProfile).toHaveBeenCalledTimes(2);
+  });
+
+  it("visits every row Up and Down, to the libraries, Allow requests and Save", async () => {
+    const uninstall = installSpatialNavigation();
+    vi.mocked(getEditableProfileList).mockResolvedValue(list(profile()));
+    await showEditor();
+    const arrow = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    const text = () => document.activeElement?.textContent ?? "";
+    const rows = ["Child Profile", "Maximum advisory age", "No limit", "All libraries", "Allow requests", "✓ Save Changes"];
+    await act(async () => [...host.querySelectorAll<HTMLElement>(".profile-form > .profile-form-switch")][0].focus());
+    for (const row of rows.slice(1)) {
+      await arrow("ArrowDown");
+      // The rating ladder is entered on its selected choice.
+      if (row === "Maximum advisory age" && text() === "Any") await arrow("ArrowDown");
+      expect(text()).toContain(row);
+    }
+    for (const row of [...rows].reverse().slice(1)) {
+      await arrow("ArrowUp");
+      if (row === "Child Profile" && text() === "Any") await arrow("ArrowUp");
+      expect(text()).toContain(row);
+    }
+    uninstall();
   });
 
   it("puts focus back on Save when the save fails", async () => {
