@@ -20,7 +20,7 @@ import {
   canBeSameAccount, envelope, errorMessage, idleState, launchIntent, loadingState, serverIdOf, stateBody, tvHello,
   type ControlCommand, type Envelope, type LaunchIntent, type NowPlayingSummary, type RemoteSnapshot
 } from "./protocol";
-import { ControlReceiver, type ReceiverConfig } from "./receiver";
+import { ControlReceiver, type CommandResult, type ReceiverConfig } from "./receiver";
 
 /** How often a playing title's state goes to the phones (tvOS, Android TV and Roku: 500 ms). */
 const STATE_INTERVAL_MS = 500;
@@ -35,7 +35,7 @@ export type PhoneRequest = { id: string; deviceName: string };
 /** A launch for a phone's own profile (#156): the session to play with, and who it is for. */
 export type BorrowedPlayback = { session: Session; profileName: string; deviceName: string };
 
-export type CommandResult = { ok: true } | { ok: false; code: string; message: string };
+export type { CommandResult };
 
 /** What PlayerScreen gives the remote: its state now, and a way to apply a command. */
 export type RemotePlayer = {
@@ -205,19 +205,14 @@ function onEvent(state: Running, event: ControlServiceEvent) {
   else if (event.type === "error") console.warn("[Hopper] remote control", event.message);
 }
 
-function applyCommand(state: Running, id: string, command: ControlCommand) {
-  if (!player) {
-    if (command.name !== "stop") send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
-    return;
-  }
-  if (command.name !== "stop" && player.adapter.finished?.()) {
-    send(id, errorMessage("player_not_ready", "Nothing is playing on the TV."));
-    return;
-  }
-  const result = player.adapter.command(command);
-  if (!result.ok) send(id, errorMessage(result.code, result.message));
-  state.lastIdle = "";
-  publishState(state);
+function applyCommand(command: ControlCommand): CommandResult {
+  const notReady: CommandResult = { ok: false, code: "player_not_ready", message: "Nothing is playing on the TV." };
+  // A press made on another session's screen does nothing here.
+  const moved = () => Boolean(command.sessionId) && player?.adapter.snapshot().sessionId !== command.sessionId;
+  if (!player) return command.name === "stop" && !command.sessionId ? { ok: true } : notReady;
+  if (command.name !== "stop" && player.adapter.finished?.()) return notReady;
+  if (moved()) return { ok: false, code: "command_failed", message: "Playback has changed." };
+  return player.adapter.command(command);
 }
 
 function applyLaunch(state: Running, id: string, intent: LaunchIntent, borrowed: boolean) {
@@ -296,7 +291,9 @@ export function startRemoteControl(options: RemoteControlOptions): () => void {
     handoff: (id, offer, phone) => state.handoff.offer(id, offer, phone),
     handoffCancel: (id, requestId) => state.handoff.cancel(id, requestId),
     playingOther: (profileId, userId) => nowPlayingOther(state, profileId, userId),
-    control: (id, command) => applyCommand(state, id, command),
+    control: (_id, command) => applyCommand(command),
+    applied: () => { state.lastIdle = ""; publishState(state); },
+    handoffApproved: (id, requestId) => state.handoff.approvedHint(id, requestId),
     changed: () => { state.lastIdle = ""; updateTicking(state); publishState(state); },
     allowed: isPhoneAllowed,
     ask: (id, deviceName) => {

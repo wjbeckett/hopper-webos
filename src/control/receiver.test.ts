@@ -15,6 +15,7 @@ function setup(overrides: Partial<ReceiverConfig> = {}, known: (deviceId: string
   const closed: Array<{ id: string; reason: string }> = [];
   const launches: string[] = [];
   const commands: string[] = [];
+  const approvals: string[] = [];
   const notices: string[] = [];
   /** What the TV plays, as which profile (the replace confirmation). */
   const screen: { playing: { profileId: string; contentId: string; title: string; profileName?: string } | null } = { playing: null };
@@ -29,14 +30,16 @@ function setup(overrides: Partial<ReceiverConfig> = {}, known: (deviceId: string
       const now = screen.playing;
       return now && now.profileId !== profileId ? { contentId: now.contentId, title: now.title, profileName: now.profileName } : null;
     },
-    control: (_id, command) => commands.push(command.name),
+    control: (_id, command) => { commands.push(command.name); return command.name === "seek" ? { ok: false, code: "command_failed", message: "No." } : { ok: true }; },
+    applied: () => undefined,
+    handoffApproved: (_id, requestId) => approvals.push(requestId),
     changed: () => undefined,
     allowed: known,
     ask: id => asks.push(id),
     askEnded: id => { const at = asks.indexOf(id); if (at >= 0) asks.splice(at, 1); }
   }, { ...config, ...overrides }, () => "token-1");
   const of = (id: string, type: string) => sent.filter(entry => entry.id === id && entry.message.type === type).map(entry => entry.message);
-  return { receiver, sent, closed, launches, commands, notices, asks, handoffs, cancels, borrowedLaunches, of, screen };
+  return { receiver, sent, closed, launches, commands, approvals, notices, asks, handoffs, cancels, borrowedLaunches, of, screen };
 }
 
 const phoneHello = (deviceId: string, server = serverIdOf(ORIGIN), identity?: string) => ({
@@ -387,5 +390,60 @@ describe("ControlReceiver", () => {
       expect(t.launches).toEqual([]);
       expect(t.of("c1", "error")).toMatchObject([{ error: { code: "handoff_required" } }]);
     });
+  });
+});
+
+describe("context actions, receipts and handoff_approved (#516)", () => {
+  const features = ["context_actions_v1", "command_receipt_v1", "handoff_approved"];
+  const hello = () => { const message = phoneHello("a"); return { ...message, hello: { ...message.hello, features } }; };
+  const press = (commandId?: string, name = "pause", sessionId?: string) => ({ type: "control", v: 2, control: { name, commandId, sessionId } });
+  const state = { type: "state", v: 2, state: { title: "A", contextActions: [{ id: "s1:x", name: "skip_intro" }] } };
+  const joined = (message: unknown = hello()) => {
+    const t = setup();
+    t.receiver.connected("c1");
+    t.receiver.message("c1", message, 0);
+    return t;
+  };
+
+  it("sends buttons and revisions only to a phone that lists them", () => {
+    const t = joined();
+    t.receiver.connected("c2");
+    t.receiver.message("c2", phoneHello("b"), 0);
+    t.receiver.setState(state);
+    t.receiver.setState(state);
+    expect(t.of("c1", "state").map(message => message.state)).toMatchObject([{ revision: 1, contextActions: [{ name: "skip_intro" }] }, { revision: 2 }]);
+    expect(t.of("c2", "state")[0].state).toEqual({ title: "A" });
+  });
+
+  it("answers a command with an ID by a receipt, and a repeat without pressing again", () => {
+    const t = joined();
+    t.receiver.message("c1", press("a"), 0);
+    t.receiver.message("c1", press("a"), 10);
+    t.receiver.message("c1", press("a", "pause", "other-session"), 20);
+    t.receiver.message("c1", press("b", "seek"), 30);
+    expect(t.commands).toEqual(["pause", "pause", "seek"]);
+    expect(t.of("c1", "command_receipt").map(message => message.commandReceipt)).toEqual([
+      { commandId: "a", accepted: true }, { commandId: "a", accepted: true }, { commandId: "a", accepted: true }, { commandId: "b", accepted: false, code: "command_failed" }
+    ]);
+    expect(t.of("c1", "error")).toEqual([]);
+  });
+
+  it("keeps the error frames for a phone without receipts", () => {
+    const t = joined(phoneHello("a"));
+    t.receiver.message("c1", press("b", "seek"), 0);
+    expect(t.of("c1", "error")).toMatchObject([{ error: { code: "command_failed" } }]);
+    expect(t.of("c1", "command_receipt")).toEqual([]);
+  });
+
+  it("refuses a context_action from a phone that didn't ask for them", () => {
+    const t = joined(phoneHello("a"));
+    t.receiver.message("c1", press(undefined, "context_action"), 0);
+    expect(t.commands).toEqual([]);
+  });
+
+  it("passes on handoff_approved from an allowed phone that lists it", () => {
+    const t = joined();
+    t.receiver.message("c1", { type: "handoff_approved", v: 2, handoffApproved: { requestId: "r1" } }, 0);
+    expect(t.approvals).toEqual(["r1"]);
   });
 });

@@ -69,7 +69,8 @@ export type Identity = {
   ended: boolean;
 };
 
-type Pending = { controllerId: string; requestId: string; deviceCode: string; cancelled: boolean; withdraw?: () => void };
+/** `wake` ends the wait for the next poll; `woken` skips the next one (`handoff_approved`). */
+type Pending = { controllerId: string; requestId: string; deviceCode: string; cancelled: boolean; withdraw?: () => void; hinted?: boolean; woken?: boolean; wake?: () => void };
 
 class HandoffFailure extends Error {}
 
@@ -127,6 +128,18 @@ export class HandoffManager {
     if (!pending || pending.controllerId !== controllerId) return;
     if (requestId != null && pending.requestId !== requestId) return;
     this.abandon(pending);
+  }
+
+  /**
+   * The phone says it approved (`handoff_approved`): poll now, once. A hint that arrives during a
+   * poll counts for the wait after it. Only the server's answer to the poll approves anything.
+   */
+  approvedHint(controllerId: string, requestId: string) {
+    const pending = this.pending;
+    if (!pending || pending.controllerId !== controllerId || pending.requestId !== requestId || !pending.deviceCode || pending.hinted) return;
+    pending.hinted = true;
+    if (pending.wake) pending.wake();
+    else pending.woken = true;
   }
 
   /** A player opened with this sign-in. */
@@ -201,8 +214,10 @@ export class HandoffManager {
     let wait = Math.max(1, started.interval || 1);
     let failures = 0;
     while (this.deps.now() < deadline) {
-      await this.deps.sleep(wait * 1000);
+      if (pending.woken) pending.woken = false;
+      else await Promise.race([this.deps.sleep(wait * 1000), new Promise<void>(resolve => { pending.wake = resolve; })]);
       if (pending.cancelled || this.stopped) return;
+      pending.wake = undefined;
       let poll: DeviceLoginPoll;
       try {
         poll = await api.poll(serverUrl, started.device_code);

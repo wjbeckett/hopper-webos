@@ -292,3 +292,37 @@ describe("HandoffManager (#156)", () => {
     expect(t.api.start).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("handoff_approved (#516)", () => {
+  const offer = { requestId: "r1", serverId: "s", serverURL: SERVER, profileId: "p-sam" };
+  const phone = { deviceId: "a", deviceName: "Phone", features: [] };
+  // A sleep that never ends: only the hint can get the TV to poll.
+  const asleep = { sleep: () => new Promise<void>(() => undefined) };
+
+  it("polls once without waiting when the phone says it approved", async () => {
+    const t = setup([approved()], {}, asleep);
+    t.manager.offer("c1", offer, phone);
+    await flush();
+    t.manager.approvedHint("c2", "r1");
+    t.manager.approvedHint("c1", "other");
+    await flush();
+    expect(t.api.poll).not.toHaveBeenCalled();
+    t.manager.approvedHint("c1", "r1");
+    await flush();
+    expect(t.api.poll).toHaveBeenCalledTimes(1);
+    expect(t.of("handoff_ready")).toHaveLength(1);
+  });
+
+  it("wakes only one poll, and only the server's answer approves", async () => {
+    const t = setup([{ status: "pending" }], {}, asleep);
+    t.manager.offer("c1", offer, phone);
+    await flush();
+    t.manager.approvedHint("c1", "r1");
+    await flush();
+    t.manager.approvedHint("c1", "r1");
+    await flush();
+    expect(t.api.poll).toHaveBeenCalledTimes(1);
+    expect(t.of("handoff_ready")).toEqual([]);
+    t.manager.stop();
+  });
+});
