@@ -80,6 +80,7 @@ import { controlsHideMs, pillSeconds } from "../core/listeningTime";
 import { audioGuidanceOn, subscribeAudioGuidance } from "../platform/audioGuidance";
 import { episodeLabel } from "../core/episodeLabel";
 import { createSubtitleSyncStore, delaySecondsLabel, FORBIDDEN_MESSAGE, timingActionsFor, timingValue, type SubtitleSyncStore, type SyncUiState } from "../core/subtitleSync";
+import { EarlyEnd, endCreditsStart, endedEarly } from "../core/earlyEnd";
 import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../core/chapters";
 import { endsWithPage } from "../core/filmEnding";
 import { placeViewerSeek, ReplacementSeeks, type Replacement } from "../core/replacementSeek";
@@ -306,7 +307,7 @@ type SentChange = { planId: string; movedAt?: number };
 /** `notice`: why the player left, shown on the next screen (the server ended the session, #227). */
 export type PlayerExit = { stopped: Promise<void>; landOn?: SiloItem; notice?: string; ended?: boolean };
 
-export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest }) {
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest }) {
   useEffect(() => { interruptThemeMusic(); }, []);
   // A start another device asked for (#526): its exact file and tracks, in place of the route's.
   const choices = useMemo(() => remote ? remoteStartChoices(remote) : routeChoices, [remote, routeChoices]);
@@ -513,7 +514,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The plan whose stream failed and whose session is being asked about. */
   const checkingSession = useRef<string | null>(null);
   /** True when `reason` says `sessionId` is gone and a new session is being started for it (#514). */
-  const renewLostSession = useRef<(reason: unknown, sessionId: string) => boolean>(() => false);
+  const renewLostSession = useRef<(reason: unknown, sessionId: string, byViewer?: boolean) => boolean>(() => false);
   const playBookPart = useRef<(index: number) => void>(() => undefined);
   // The restart in progress (see resumeAfterOutage), 0 when none. hls.js and the video element
   // can both report the same fault, so a failure reported while a restart is under way belongs
@@ -741,6 +742,19 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const upNextHandled = useRef(false);
   const upNextPendingEnd = useRef<boolean | null>(null);
   const upNextStartedAtEnd = useRef(false);
+  /** The stream stopped before the title did and can't go on (#586): the card says so and waits. */
+  const [earlyEnd, setEarlyEnd] = useState(false);
+  const earlyEndRef = useRef(false);
+  const markEarlyEnd = useCallback((value: boolean) => { earlyEndRef.current = value; setEarlyEnd(value); }, []);
+  const earlyEndSteps = useRef(new EarlyEnd());
+  /** The media's last end was an early one, so its `ended` says nothing about the title. */
+  const endedEarlyRef = useRef(false);
+  /** The video is at the end of the title, as far as anything outside the player is told. */
+  const atTitleEnd = () => videoRef.current?.ended === true && !endedEarlyRef.current;
+  /** True when the media's end was an early one, which is then taken care of here. */
+  const handleEarlyEnd = useRef<() => boolean>(() => false);
+  /** Keep Watching after an early end: the stream is opened again where it stopped. */
+  const reopenEarlyEnd = useRef<() => void>(() => undefined);
   /** The sleep timer ran out and nothing has played since: Up Next counts nothing down (#525). */
   const slept = useRef(false);
   /** Something was played on purpose: the timer that ran out is done with, here and for what follows. */
@@ -871,7 +885,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The session a press here could be the group's, or none while it is this player's own business. */
   function groupSession(): string | undefined {
     if (partyRef.current || failedAt.current != null || unmounted.current || filmEndingRef.current.hasEnded()
-      || endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true)) return undefined;
+      || endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, videoRef.current?.ended === true)) return undefined;
     const id = stateRef.current?.plan.session_id;
     return id && !closedSessions.current.has(id) ? id : undefined;
   }
@@ -943,7 +957,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     moving: () => awaitingStart.current || hlsLoading.current || reanchoring.current !== 0 || replacementSeeks.current.held != null || seekStep.current != null && !videoRef.current?.paused,
     renewing: () => renewingSession.current,
     usable: () => !partyRef.current && failedAt.current == null && stateRef.current != null && !closedSessions.current.has(stateRef.current.plan.session_id)
-      && !filmEndingRef.current.hasEnded() && !endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true),
+      && !filmEndingRef.current.hasEnded() && !endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, videoRef.current?.ended === true),
     party: () => partyRef.current != null,
     starting: () => awaitingStart.current || hlsLoading.current,
     park: parked => {
@@ -1015,6 +1029,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     for (const sent of awaitedChanges.current.values()) if (sent.planId !== next.plan.plan_id) sent.movedAt ??= performance.now();
     failedAt.current = null;
     setFailure(null);
+    // A new stream (a pick or a seek answered late) has more to play: the early-end card goes.
+    if (earlyEndRef.current) {
+      markEarlyEnd(false);
+      setUpNextCard(null);
+      upNextHandled.current = false;
+    }
     partyMount.current += 1;
     // A seek or a pick of the viewer's (`playsOn`: the pauses there had been when they made it) plays
     // on from a pause that was already there, not from one pressed since. Any other new stream, a
@@ -1317,11 +1337,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // A countdown never gets here once the timer has run out, so this is a press.
     if (slept.current) wakeFromSleep();
     setUpNextCountdown(null);
+    // After an early end (#586) this title isn't finished: it keeps the place it stopped at.
+    const stoppedAt = earlyEndRef.current ? savedPosition() : undefined;
     // Before the close: the session named is the one being left (#526).
     noteAdvancing();
     closePlayback(false);
-    if (shuffle) onShuffleAdvance?.(nextCount);
-    else onPlayNext?.(upNext, nextCount);
+    if (shuffle) onShuffleAdvance?.(nextCount, stoppedAt);
+    else onPlayNext?.(upNext, nextCount, stoppedAt);
   }, [upNext, closePlayback, onPlayNext, onShuffleAdvance, shuffle != null]);
 
   const stopAutoSeek = useCallback(() => {
@@ -1379,14 +1401,17 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }, [upNext, commitApproachingEnd]);
 
   const handleMediaEnded = useCallback(() => {
-    // In a party the room decides what follows; the player stays on the last frame.
-    if (partyRef.current) return;
     // The viewer has skipped elsewhere and the new stream will go there: the old one running out
     // doesn't end the title.
     if (replacementSeeks.current.held != null) return;
+    // A stream that stopped before the title did is no end (#586).
+    if (handleEarlyEnd.current()) return;
+    // In a party the room decides what follows; the player stays on the last frame.
+    if (partyRef.current) return;
     // A part of a book ended: play the next part from its start, as Android TV does (#285).
     const current = book.current;
     if (current && current.index < current.parts.length - 1) {
+      earlyEndSteps.current.reset();
       playBookPart.current(current.index + 1);
       return;
     }
@@ -1407,6 +1432,17 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }, [resolveNextEpisode, item.Type, onApproachingEnd, closePlayback, onEnded, nextUpEnabled, cancelScrub, stopCleanSeek, upNextCard != null]);
 
   const keepWatching = useCallback(() => {
+    if (earlyEndRef.current) {
+      // The end that follows has its own turn at Up Next.
+      markEarlyEnd(false);
+      upNextHandled.current = false;
+      upNextPendingEnd.current = null;
+      setUpNextCountdown(null);
+      setUpNextCard(null);
+      if (slept.current) wakeFromSleep();
+      reopenEarlyEnd.current();
+      return;
+    }
     upNextHandled.current = true;
     setUpNextCountdown(null);
     setUpNextCard(null);
@@ -1508,6 +1544,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     previousPosition.current = position;
     // Playing on, not a seek or a scrub: a jump past either point doesn't count.
     if (scrubPreview != null || position - before >= 5) return;
+    if (position > before) earlyEndSteps.current.played(position - before);
     // Up Next opens at the profile's Show Next Up point before the end of the file (#233), as on
     // Android TV, Apple TV and the web. Credits markers drive Skip Credits only.
     if (nextUpEnabled && crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
@@ -1888,7 +1925,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const ready = hls && !afterInPlace && !inPlaceFailed.current && !reanchoring.current && !awaitingStart.current && video.readyState >= 1;
     const stream = ready ? mountedStreamRange(video, offset, target) : null;
     const byPlan = decideSeek(active.plan.timeline, target);
-    const decision = afterInPlace ? { kind: "reanchor" as const, reason: "in_place_failed" as const }
+    // Over an early end (#586) the video has stopped: only a new stream plays from the target.
+    const decision = earlyEndRef.current ? { kind: "reanchor" as const, reason: "early_end" as const }
+      : afterInPlace ? { kind: "reanchor" as const, reason: "in_place_failed" as const }
       : byPlan.kind === "native" ? byPlan
       : decideSeek(active.plan.timeline, target, direct ? mountedFileRange(video, offset) : stream);
     clientDiagnostic("skip", {
@@ -1938,7 +1977,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         })
         .catch(reason => {
           // The new session starts at this target, so the seek has not failed.
-          if (renewLostSession.current(reason, active.plan.session_id)) return;
+          if (renewLostSession.current(reason, active.plan.session_id, true)) return;
           onFailed?.();
           if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
@@ -2429,6 +2468,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const active = stateRef.current;
     const video = videoRef.current;
     const playerTracks = (video as (HTMLVideoElement & { audioTracks?: { length: number } }) | null)?.audioTracks?.length ?? 0;
+    // Over an early end (#586) the video has stopped: the pick needs the new stream.
+    if (earlyEndRef.current) return false;
     if (!active || !video || !track || !isDirectPlay(active.plan) || playerTracks <= 1 || !enableAudioTrack(video, index)) return false;
     const nextPlan = withSwitchedAudio({ ...active.plan, selected_tracks: { ...active.plan.selected_tracks, audio: { id, index } } }, track);
     stateRef.current = { ...active, plan: nextPlan };
@@ -2579,7 +2620,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       } catch (reason) {
         if (serverEnded.current(reason)) return false;
         // The server lost the session: the pick is sent again once the new one is in.
-        if (renewLostSession.current(reason, active.plan.session_id)) {
+        if (renewLostSession.current(reason, active.plan.session_id, !quiet)) {
           deferAgain();
           if (quiet) return false;
           continue;
@@ -2677,7 +2718,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!stillReplaces(replacement)) return false;
       installReplacement(replacement, selected, false, since);
       return true;
-    } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id); return false; }
+    } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
@@ -2818,6 +2859,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** Plays; before the start has played, undoes a pause the viewer made while it loaded. */
   function playVideo() {
     const video = videoRef.current;
+    // After an early end, Play is Keep Watching.
+    if (earlyEndRef.current) { keepWatching(); return; }
     if (!video || filmEndingRef.current.hasEnded() || endedOnNextUp(ui.current.upNextOpen, video.ended)) return;
     // The latest request wins, including over a pause carried into an hls.js restart.
     if (slept.current) wakeFromSleep();
@@ -3020,7 +3063,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Read it before closing: destroying hls.js detaches the video, which can reset its clock.
     const position = savedPosition();
     // Left from the card after the end: the title shows as watched, not stopped at its last second.
-    const ended = endedOnNextUp(ui.current.upNextOpen, videoRef.current?.ended === true);
+    const ended = endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, videoRef.current?.ended === true);
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
@@ -3079,20 +3122,74 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return true;
   };
 
+  handleEarlyEnd.current = () => {
+    const video = videoRef.current;
+    const active = stateRef.current;
+    if (!video || !active || filmEndingRef.current.hasEnded()) return false;
+    // The player's own place, not a seek's target.
+    const position = video.currentTime + active.plan.timeline.timeline_offset_seconds;
+    // The plan's length, as Android TV takes it; a plan without one leaves the file's.
+    const length = active.plan.source?.duration_seconds ?? playingFile?.duration ?? 0;
+    endedEarlyRef.current = endedEarly(position, length, endCreditsStart(markerRanges(markers), length, item.Type === "Episode"));
+    if (!endedEarlyRef.current) return false;
+    // A stream being replaced already says nothing about the title.
+    if (restartId.current || outageWait.current || failedAt.current != null || closedSessions.current.has(active.plan.session_id)) return true;
+    // A file sent as it is has no more to give; a stream Silo makes, or any stream in a party, may.
+    const step = earlyEndSteps.current.step(position, partyRef.current != null || !isDirectPlay(active.plan));
+    clientDiagnostic("the stream ended before the title did", { position, length, step, delivery: active.plan.delivery });
+    if (!session.temporary) notePlaybackEvent(`stream ended early: ${step}`);
+    if (step === "reopen") {
+      clearError();
+      startingAt.current = position;
+      void resumeAfterOutage(position);
+      return true;
+    }
+    // The room decides what follows.
+    if (partyRef.current) return true;
+    cancelScrub();
+    stopCleanSeek();
+    filmEndingRef.current.close();
+    markEarlyEnd(true);
+    upNextHandled.current = true;
+    upNextPendingEnd.current = null;
+    upNextStartedAtEnd.current = false;
+    reachedEnd.current = false;
+    setUpNextCountdown(null);
+    setUpNextCard({ videoEnded: false });
+    setHud(false);
+    return true;
+  };
+  reopenEarlyEnd.current = () => {
+    clearError();
+    pauses.current.asked = false;
+    startingAt.current = sourcePosition();
+    void resumeAfterOutage(startingAt.current);
+  };
+
   // The server no longer has this session: start another with the same file, tracks and pause state,
   // where the viewer is (Android TV's missing-session renewal). Once until something plays, so
   // sessions that are gone before they play end in an error.
-  renewLostSession.current = (reason: unknown, sessionId: string) => {
+  renewLostSession.current = (reason: unknown, sessionId: string, byViewer = false) => {
     if (!playbackSessionLost(reason) || unmounted.current || leftForServerEnd.current) return false;
     if (stateRef.current?.plan.session_id !== sessionId || closedSessions.current.has(sessionId)) return false;
     // Whether or not it is replaced, the server has nothing left to stop.
     lostSessions.current.add(sessionId);
-    // Nothing is left to play, or something else is already deciding what comes next.
-    if (failedAt.current != null || outageWait.current || restartId.current || videoRef.current?.ended || filmEndingRef.current.hasEnded()) return false;
+    // Nothing is left to play, or something else is already deciding what comes next. Over an early
+    // end (#586) the video has stopped but the title hasn't: the viewer's seek or pick goes on.
+    const fromCard = byViewer && earlyEndRef.current;
+    if (failedAt.current != null || outageWait.current || restartId.current || videoRef.current?.ended && !fromCard || filmEndingRef.current.hasEnded()) return false;
     if (sessionRenewed.current) return false;
     sessionRenewed.current = true;
     clientDiagnostic("the server no longer has this playback session; starting a new one", { at: sourcePosition() });
     if (!session.temporary) notePlaybackEvent("the server lost the session; started a new one");
+    if (fromCard) {
+      // The card goes first, so a restart that fails can be seen, and what was asked for plays.
+      markEarlyEnd(false);
+      setUpNextCard(null);
+      upNextHandled.current = false;
+      pausedBeforeStart.current = false;
+      pauses.current.asked = false;
+    }
     clearError();
     renewingSession.current = true;
     void resumeAfterOutage(sourcePosition());
@@ -3516,6 +3613,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           // Through the ref: this handler can hold an older render's exitPlayer, without the next episode to land on.
           if (nextUpBack(ui.current.upNextEnded) === "keep") keepWatching();
           else leaveWhenHidden.current();
+          return;
+        }
+        // After an early end (#586), Play is Keep Watching.
+        if (earlyEndRef.current && (lgMediaKey(event) === "play" || lgMediaKey(event) === "playpause")) {
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) keepWatching();
           return;
         }
         // The Stop key leaves, from the Up Next card or the page a film ends on.
@@ -4070,7 +4173,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       };
     },
     command: (command) => {
-      const video = videoRef.current;
       const refused = (message: string) => ({ ok: false as const, code: "command_failed", message });
       const switching = command.name === "select_audio_track" || command.name === "select_subtitle_track" || command.name === "set_quality";
       if (switching && changeOnItsWay()) return refused("The TV is still switching. Try again in a moment.");
@@ -4079,7 +4181,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         tryAgain();
         return { ok: true as const };
       }
-      if (refusedOnEndedCard(command.name, endedOnNextUp(ui.current.upNextOpen, video?.ended === true))) return refused("This has finished playing.");
+      if (refusedOnEndedCard(command.name, endedOnNextUp(ui.current.upNextOpen, atTitleEnd()))) return refused("This has finished playing.");
       switch (command.name) {
         case "play": noteViewerActivity(); if (partyRef.current) partyPlayback.binding.current?.requestPlayPause(false); else if (!groupPress("play") && viewerPaused()) playVideo(); break;
         case "pause": noteViewerActivity(); if (partyRef.current) { partyPauseAsked.current = performance.now(); partyPlayback.binding.current?.requestPlayPause(true); } else if (!groupPress("pause")) pauseVideo(); break;
@@ -4150,7 +4252,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       player: tvHlsPlayer.current ? "tv-hls" : hlsRef.current ? "hlsjs" : "direct",
       asleep: slept.current,
       scrubbing: ui.current.scrubPreview != null || Boolean(ui.current.cleanSeek) || ui.current.autoSeekRate !== 0,
-      ended: videoRef.current?.ended === true,
+      ended: atTitleEnd(),
       autoAdvances: advanceCount.current,
       asksIfWatching: ui.current.upNextOpen && localPassOutThreshold() > 0 && advanceCount.current >= localPassOutThreshold(),
       // Run out or not: something played on purpose since has cleared it.
@@ -4406,6 +4508,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         <div className="player-next-up-panel">
           {shuffle && shuffleScope ? <div className="player-next-up-scope"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" /></svg><span>Shuffling {shuffleScope}</span></div> : null}
           <div className="player-next-up-eyebrow">{upNextHeading({ hasNext: upNext != null, shuffled: shuffle != null, videoEnded: upNextCard.videoEnded, counting: upNextCountdown != null })}</div>
+          {earlyEnd ? <div className="player-next-up-early" role="status"><strong>Connection lost</strong><span>Lost connection to the server before {item.Type === "Episode" ? "the episode" : "it"} finished.</span></div> : null}
           {upNext ? <>
             {upNext.Type === "Episode" || !shuffle ? <h2>{upNext.SeriesName || detail?.series_title || item.SeriesName || "Next Episode"}</h2> : <h2>{upNext.Name}</h2>}
             {upNext.Type === "Episode" || !shuffle ? <div className="player-next-up-line">
@@ -4419,7 +4522,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               {upNextCountdown ? <span className="player-next-up-count" aria-label={`Playing next in ${upNextCountdown.seconds} second${upNextCountdown.seconds === 1 ? "" : "s"}`}><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="26" className="track" /><circle cx="29" cy="29" r="26" className="arc" strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - Math.min(1, Math.max(0, upNextCountdown.seconds / upNextCountdown.total)))} /></svg><b>{upNextCountdown.seconds}</b></span> : null}
             </div>
             {shuffle ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
-          </> : <>
+          </> : earlyEnd ? null : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
             <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>{onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</NoNextEpisode>}</p>
           </>}
