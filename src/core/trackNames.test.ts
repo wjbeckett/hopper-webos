@@ -61,8 +61,8 @@ describe("a title that is only a language code", () => {
 
 describe("regional language tags", () => {
   it("matches them by language", () => {
-    expect(languageSearchCode("pt-BR")).toBe("pt");
-    expect(languageSearchCode("zh_Hant")).toBe("zh");
+    expect(languageSearchCode("pt-BR")).toBe("pt-BR");
+    expect(languageSearchCode("zh_Hant")).toBe("zh-Hant");
     expect(languageSearchCode("spa-419")).toBe("es");
     expect(languageBase("und")).toBeNull();
     expect(languageBase("xx-US")).toBeNull();

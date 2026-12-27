@@ -1,4 +1,5 @@
 import { catalogSubtitleUnplayable, type FileVersion, type SubtitleTrack } from "../api/playback";
+import { languageVariant } from "./languageNames";
 
 /*
  * Which subtitle track Auto starts with (#422): Android's AutoSubtitleResolver, the rules every
@@ -58,6 +59,19 @@ export function subtitleLanguageKey(language: string | null | undefined): string
   return !primary || primary === "und" ? null : ISO_639_1.get(primary) ?? primary;
 }
 
+/**
+ * 1 when a track isn't the wanted regional or written variant ("pt-BR" against "pt-PT"), else 0.
+ * Any variant still beats none (silo-android#1432).
+ */
+function otherVariant(track: string | undefined, wanted: string | null | undefined): number {
+  const variant = (language: string | null | undefined) => {
+    const primary = subtitleLanguageKey(language);
+    return primary ? languageVariant(primary, language!) : null;
+  };
+  const want = variant(wanted);
+  return Number(want != null && want !== variant(track));
+}
+
 /** By the flag or the name: many tracks say SDH only in their title. */
 const hearingImpaired = (flag: boolean | undefined, name: string | null | undefined) =>
   Boolean(flag) || /closed caption|hearing[ -]impaired|(^|[^a-z0-9])(cc|sdh)([^a-z0-9]|$)/i.test(name ?? "");
@@ -70,17 +84,21 @@ export const namesCommentary = (label: string | null | undefined) => /(^|[^a-z0-
 /** Hopper shows no image subtitles itself, so Silo burns every one of them into the picture. */
 const needsBurnIn = (track: AutoSubtitleCandidate) => /pgs|vobsub|dvd_?sub|dvb_?sub/i.test(track.codec ?? "");
 
-/** Smaller is better, first difference decides. A commentary subtitles the commentary, not the film. */
-const preference = (track: AutoSubtitleCandidate) => [
+/**
+ * Smaller is better, first difference decides. A commentary subtitles the commentary, not the film.
+ * `wanted` is the language tag whose variant is preferred.
+ */
+const preference = (wanted: string | null | undefined) => (track: AutoSubtitleCandidate) => [
   Number(namesCommentary(track.title)),
   Number(needsBurnIn(track)),
   Number(Boolean(track.forced)),
   Number(isHearingImpaired(track)),
+  otherVariant(track.language, wanted),
   Math.max(0, SOURCES.indexOf(track.source ?? ""))
 ];
 
 /** The first track with the lowest rank, so full ties keep the list's order. */
-function best(tracks: AutoSubtitleCandidate[], rank: (track: AutoSubtitleCandidate) => number[] = preference) {
+function best(tracks: AutoSubtitleCandidate[], rank: (track: AutoSubtitleCandidate) => number[]) {
   let winner: { track: AutoSubtitleCandidate; rank: number[] } | null = null;
   for (const track of tracks) {
     const next = rank(track);
@@ -130,33 +148,38 @@ export function resolveAutoSubtitle(candidates: AutoSubtitleCandidate[], context
   const playable = candidates.filter(track => !track.unplayable);
   const inLanguage = (key: string) => playable.filter(track => subtitleLanguageKey(track.language) === key);
   // Image tracks too, though Silo converts the film to show them: forced subtitles are there for a reason.
-  const forcedIn = (key: string | null) => context.showForced && key ? best(inLanguage(key).filter(track => track.forced)) : null;
+  const forcedIn = (language: string | null | undefined) => {
+    const key = subtitleLanguageKey(language);
+    return context.showForced && key ? best(inLanguage(key).filter(track => track.forced), preference(language)) : null;
+  };
   const mode = norm(context.mode) || "auto";
   const audio = subtitleLanguageKey(context.audioLanguage);
   // Off still shows the forced track for foreign dialogue, when forced subtitles are on.
-  if (mode === "off") return forcedIn(audio);
+  if (mode === "off") return forcedIn(context.audioLanguage);
 
   const signature = context.signature;
-  // Several fit only where no name was remembered: the track that has none either comes first.
-  const chosen = signature && best(playable.filter(track => matchesSignature(track, signature)), track => [Number(Boolean(ownName(track.title, track.language)))]);
+  // Several fit where no name was remembered, or two variants of one language: the track that has no
+  // name either comes first, then the remembered variant.
+  const chosen = signature && best(playable.filter(track => matchesSignature(track, signature)), track => [Number(Boolean(ownName(track.title, track.language))), otherVariant(track.language, signature.language)]);
   if (chosen) return chosen;
 
   if (context.preferredLanguage != null && !context.preferredLanguage.trim()) return null;
   // No language set: no full subtitles, on Always too, as in the web client (Android TV picks any
   // track there). Forced ones still show.
   const wanted = subtitleLanguageKey(context.preferredLanguage);
-  if (!wanted) return forcedIn(audio);
-  if (mode === "auto" && audio === wanted) return forcedIn(wanted);
+  if (!wanted) return forcedIn(context.audioLanguage);
+  if (mode === "auto" && audio === wanted) return forcedIn(context.preferredLanguage);
 
   // A series watched with SDH keeps SDH where the exact track is missing, but one watched with the
   // film's subtitles never moves to a commentary, nor the reverse.
+  const preferred = preference(context.preferredLanguage);
   const rank = signature
-    ? (track: AutoSubtitleCandidate) => [Number(namesCommentary(track.title) !== namesCommentary(signature.label)), -signatureScore(track, signature), ...preference(track)]
-    : preference;
+    ? (track: AutoSubtitleCandidate) => [Number(namesCommentary(track.title) !== namesCommentary(signature.label)), -signatureScore(track, signature), ...preferred(track)]
+    : preferred;
   const full = best(inLanguage(wanted), rank);
   // Nothing in the wanted language: the forced track for the audio, never one in an unrelated
   // language. The server's shared rule; Android's resolver still takes any forced track.
-  return full ?? forcedIn(audio);
+  return full ?? forcedIn(context.audioLanguage);
 }
 
 /**
