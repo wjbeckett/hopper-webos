@@ -121,7 +121,14 @@ export function installPointerNavigation() {
     if (!control || control === document.activeElement || control.matches(":disabled") || control.matches(TEXT_ENTRY)) return;
     // With a dialog or panel open, only its own controls can be pointed at, as with the D-pad.
     const overlays = document.querySelectorAll<HTMLElement>("[data-modal='true'], [role='dialog']");
-    const overlay = overlays[overlays.length - 1];
+    let overlay: HTMLElement | undefined = overlays[overlays.length - 1];
+    // The Devices picker comes after the app's own dialogs in the page, though a question they ask
+    // (a phone, a lost connection) lies over it. As for the D-pad, the one with focus has it.
+    const picker = document.querySelector<HTMLElement>(".remote-picker");
+    if (picker) {
+      const asked = document.activeElement?.closest<HTMLElement>("[data-modal='true']:not(.remote-picker)");
+      overlay = asked && !asked.closest(".player-shell") ? asked : picker;
+    }
     if (overlay && !overlay.contains(control)) return;
     focusing = true;
     try { control.focus({ preventScroll: true }); } finally { focusing = false; }
