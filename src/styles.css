@@ -1811,6 +1811,14 @@ textarea:hover:not(:focus) {
   width: min(760px, 86vw);
 }
 
+/* A saved server that can't be used (#598). */
+.server-recovery-server { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: 16px 20px; border-radius: var(--radius-16); background: rgba(255,255,255,.06); }
+.server-recovery-server span { display: grid; gap: var(--space-4); min-width: 0; overflow-wrap: anywhere; }
+.server-recovery-server small { font-size: var(--text-20); opacity: .62; }
+.server-recovery-server b { flex-shrink: 0; font-size: var(--text-20); }
+.server-recovery-message { min-height: 1.5em; margin: 0; }
+.server-recovery-actions { display: flex; flex-wrap: wrap; gap: var(--space-16); margin-top: 16px; }
+
 /* Phone setup: copy on the left, three numbered steps with pictures on the right
    (Android TvMarqueeSetupSteps, at 1080p sizes). */
 .phone-setup-card {
@@ -2440,6 +2448,14 @@ textarea:hover:not(:focus) {
   margin: 20px 0 24px;
   font-size: clamp(2rem, 3vw, 3rem);
 }
+
+/* Shuffle beside a collection's name, or a collection row's title (#596). */
+.collection-title-row, .section-title-shuffle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-24); }
+/* The space below clears a focused card's scale, so Up from it finds the row above (data-nav-row). */
+.collection-title-row { margin: 20px 0 32px; }
+.collection-screen .collection-title-row .collection-title { margin: 0; }
+.collection-title-row h1, .section-title-shuffle h1 { min-width: 0; }
+.collection-title-row .browse-shuffle, .section-title-shuffle .browse-shuffle { flex-shrink: 0; }
 
 .collection-card {
   min-width: 0;
