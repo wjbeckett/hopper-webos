@@ -5479,6 +5479,19 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .profile-form-libraries { display: grid; gap: var(--space-4); }
 .profile-form-retry { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); }
 .profile-form-submit { align-self: flex-start; }
+/* Maximum advisory age (#597): No limit, then 1 to 21 in three rows. */
+.profile-age-dialog { width: min(640px, 80vw); }
+.profile-age-dialog .profile-form-segment { border-radius: var(--radius-12); }
+.profile-age-dialog > .profile-form-segment { flex: none; }
+.profile-age-grid { display: grid; grid-template-columns: repeat(7, 1fr); grid-gap: var(--space-8); }
+.profile-age-grid .profile-form-segment:first-child, .profile-age-grid .profile-form-segment:last-child { border-radius: var(--radius-12); }
+/* The Allowed titles page: one column of rows under a heading that stays. */
+.allowed-titles-list { flex: 1 1 auto; min-height: 0; width: 820px; margin: 0 auto; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-8) var(--space-12) 72px; }
+.allowed-titles-list::-webkit-scrollbar { display: none; }
+.allowed-titles-list > * { flex-shrink: 0; }
+.allowed-titles-list h2 { margin: var(--space-24) 0 var(--space-4); font-size: var(--text-22); }
+.allowed-titles-list .profile-form-switch > span:last-child { flex: none; color: var(--text-dim); }
+.allowed-titles-list .profile-form-switch:focus > span:last-child { color: rgba(0,0,0,.6); }
 
 /* Chrome 87 (webOS 22) lacks CSS aspect-ratio (added in 88): without it every
    artwork box collapses to 0 height. Give the boxes their height with the

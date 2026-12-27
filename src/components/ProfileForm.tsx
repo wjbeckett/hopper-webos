@@ -1,15 +1,18 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AvatarPicture } from "./AvatarPicture";
 import type { AssignableLibrary } from "../api/silo";
 import { isTvHiddenMediaType } from "../core/tvMediaTypes";
 import { presetRef, profileAvatarText, profileAvatarUrl, shownCategory, type AvatarCategory } from "../core/profileAvatars";
-import { ratingCeilingCaption, TV_CONTENT_RATINGS, type AccessLimits } from "../core/profileAccess";
+import { ADVISORY_AGES, playbackQualityOptions, ratingCeilingCaption, TV_CONTENT_RATINGS, type AccessLimits, type AdvisoryAgeSupport } from "../core/profileAccess";
 
 /** Assignable libraries as the form shows them (Android AssignableLibraries). */
 export type LibrariesState =
   | { kind: "loading" }
   | { kind: "loaded"; libraries: AssignableLibrary[] }
   | { kind: "failed"; message: string; retrying: boolean };
+
+/** The Allowed titles row: hidden without a stored limit or server support; "failed" offers to ask again. */
+export type AllowancesEntry = "hidden" | "available" | "failed" | "retrying";
 
 export type ProfileFormState = {
   title: string;
@@ -29,6 +32,11 @@ export type ProfileFormState = {
   /** Show the "Allow requests" switch: the server has it (#172). */
   requestsSupported?: boolean;
   libraries: LibrariesState;
+  /** Which advisory-age members the server takes (#597). */
+  advisoryAgeSupport: AdvisoryAgeSupport;
+  allowances: AllowancesEntry;
+  /** Back from the Allowed titles page: focus returns to its row rather than the name. */
+  focusAllowances?: boolean;
   pinEnabled: boolean;
   pin: string;
   pinHelper: string;
@@ -48,6 +56,11 @@ export type ProfileFormCallbacks = {
   onLibraryToggled: (id: number, allowed: boolean) => void;
   onRequestsToggled?: (allowed: boolean) => void;
   onRetryLibraries: () => void;
+  onAdvisoryAgeSelected: (age: number | null) => void;
+  onRequireAgeToggled: (required: boolean) => void;
+  onQualitySelected: (quality: string | null) => void;
+  onOpenAllowances: () => void;
+  onCheckAllowances: () => void;
   onPinToggled: (enabled: boolean) => void;
   onPinChanged: (value: string) => void;
   onSubmit: () => void;
@@ -95,17 +108,66 @@ function LibraryChoices({ state, callbacks }: { state: ProfileFormState; callbac
   );
 }
 
+/** No limit, or 1 to 21, all on screen at once. It opens on the age in use. */
+function AgeDialog({ age, onSelect, onClose }: { age: number | null; onSelect: (age: number | null) => void; onClose: () => void }) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  const choice = (value: number | null, label: string) => (
+    <button
+      key={label}
+      type="button"
+      data-tv-focusable="true"
+      autoFocus={value === age}
+      aria-pressed={value === age}
+      className={`profile-form-segment ${value === age ? "selected" : ""}`}
+      onClick={() => onSelect(value)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="details-more-scrim" data-modal="true" onClick={onClose}>
+      <div className="details-more profile-age-dialog" role="dialog" aria-label="Maximum advisory age" onClick={event => event.stopPropagation()}>
+        <h2>Maximum advisory age</h2>
+        {choice(null, "No limit")}
+        <div className="profile-age-grid">{ADVISORY_AGES.map(value => choice(value, String(value)))}</div>
+      </div>
+    </div>
+  );
+}
+
 export function ProfileForm({ state, callbacks }: { state: ProfileFormState; callbacks: ProfileFormCallbacks }) {
   const nameRef = useRef<HTMLInputElement>(null);
   const preview = profileAvatarUrl(state.serverUrl, state.selectedAvatar, state.selectedAvatarUrl);
   const category = shownCategory(state.avatarCategories, state.browsedCategory, state.initialAvatar);
   const access = state.access;
+  const [choosingAge, setChoosingAge] = useState(false);
+  const ageRef = useRef<HTMLButtonElement>(null);
+  const allowancesRef = useRef<HTMLButtonElement>(null);
 
-  // Initial focus: the name field (Android focuses the form on entry).
+  // Initial focus: the name field (Android focuses the form on entry), or the row just returned from.
   useEffect(() => {
-    const frame = requestAnimationFrame(() => nameRef.current?.focus({ preventScroll: true }));
+    const frame = requestAnimationFrame(() => {
+      if (state.focusAllowances && allowancesRef.current) allowancesRef.current.focus();
+      else nameRef.current?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  function closeAgeDialog() {
+    setChoosingAge(false);
+    requestAnimationFrame(() => ageRef.current?.focus());
+  }
 
   return (
     <main className="content-screen profile-form-screen">
@@ -259,6 +321,65 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
             </div>
             <small className="profile-form-caption">{ratingCeilingCaption(access.maxContentRating)}</small>
 
+            {state.advisoryAgeSupport !== "none" ? (
+              <>
+                <h3>Advisory age</h3>
+                <button ref={ageRef} type="button" data-tv-focusable="true" className="profile-form-switch" onClick={() => setChoosingAge(true)}>
+                  <span><strong>Maximum advisory age</strong></span>
+                  <span>{access.maxAdvisoryAge ?? "No limit"}</span>
+                </button>
+                {state.advisoryAgeSupport === "limitAndRequire" && access.maxAdvisoryAge !== null ? (
+                  <button
+                    type="button"
+                    data-tv-focusable="true"
+                    role="switch"
+                    aria-checked={access.requireAdvisoryAge}
+                    className="profile-form-switch"
+                    onClick={() => callbacks.onRequireAgeToggled(!access.requireAdvisoryAge)}
+                  >
+                    <span><strong>Hide titles without an advisory age</strong></span>
+                    <span className={`profile-form-toggle ${access.requireAdvisoryAge ? "on" : ""}`} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+
+            <h3>Maximum playback quality</h3>
+            <div className="profile-form-ladder">
+              {playbackQualityOptions(access.maxPlaybackQuality).map(option => (
+                <button
+                  key={option.label}
+                  type="button"
+                  data-tv-focusable="true"
+                  aria-pressed={option.value === access.maxPlaybackQuality}
+                  className={`profile-form-segment ${option.value === access.maxPlaybackQuality ? "selected" : ""}`}
+                  onClick={() => callbacks.onQualitySelected(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
+            {state.allowances !== "hidden" ? (
+              <>
+                <h3>Allowed titles</h3>
+                {state.allowances !== "available" ? <small className="profile-form-caption">Silo couldn’t check whether you can allow individual titles.</small> : null}
+                <button
+                  ref={allowancesRef}
+                  type="button"
+                  data-tv-focusable="true"
+                  className="profile-form-switch"
+                  onClick={state.allowances === "available" ? callbacks.onOpenAllowances : callbacks.onCheckAllowances}
+                >
+                  <span>
+                    <strong>{state.allowances === "available" ? "Allowed titles" : state.allowances === "retrying" ? "Loading…" : "↻ Try Again"}</strong>
+                    {state.allowances === "available" ? <small>Titles it can watch above its saved limit</small> : null}
+                  </span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              </>
+            ) : null}
+
             <h3>Libraries</h3>
             <div className="profile-form-ladder">
               {([[false, "All libraries"], [true, "Choose libraries"]] as const).map(([restricted, label]) => (
@@ -306,6 +427,9 @@ export function ProfileForm({ state, callbacks }: { state: ProfileFormState; cal
           </button>
         </div>
       </div>
+      {choosingAge ? (
+        <AgeDialog age={access.maxAdvisoryAge} onSelect={age => { callbacks.onAdvisoryAgeSelected(age); closeAgeDialog(); }} onClose={closeAgeDialog} />
+      ) : null}
     </main>
   );
 }

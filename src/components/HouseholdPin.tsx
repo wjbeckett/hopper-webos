@@ -18,7 +18,7 @@ function waitLabel(ms: number) {
  * The PIN pad over any screen, the player included. As the allow-a-phone question does, it takes
  * every key while it is up, so nothing underneath acts on them, and gives focus back when it closes.
  */
-function PinScreen({ title, text, note, step, checked, onPin, onCancel, onForgot }: {
+export function PinScreen({ title, text, note, step, checked, allowShort = false, onPin, onCancel, onForgot }: {
   title: string;
   text: string;
   note?: string;
@@ -26,6 +26,8 @@ function PinScreen({ title, text, note, step, checked, onPin, onCancel, onForgot
   step: string;
   /** This step checks the current PIN, so a wait after wrong tries holds it. */
   checked: boolean;
+  /** A profile's PIN may be shorter than four digits, and is then sent with Continue. */
+  allowShort?: boolean;
   /** Resolves to what was wrong, or null once the PIN is taken. */
   onPin: (pin: string) => Promise<string | null>;
   onCancel: () => void;
@@ -147,6 +149,7 @@ function PinScreen({ title, text, note, step, checked, onPin, onCancel, onForgot
             </div>
             <div className="household-pin-actions">
               <button type="button" data-tv-focusable="true" className="tv-button secondary" onClick={onCancel}>Cancel</button>
+              {allowShort ? <button type="button" data-tv-focusable="true" className="tv-button" disabled={!pin || busy} onClick={() => void submit(pin)}>Continue</button> : null}
               {onForgot ? <button type="button" data-tv-focusable="true" className="tv-button secondary" onClick={() => setForgot(true)}>Forgot PIN?</button> : null}
             </div>
           </>

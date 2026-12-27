@@ -1,3 +1,4 @@
+import type { AdvisoryAgeSupport } from "../core/profileAccess";
 import type { CustomOverlayEntry } from "../core/cardOverlays";
 import { titleArtEnabled } from "../core/titleArt";
 import type { ThemeSelection } from "../core/themeMusic";
@@ -754,6 +755,9 @@ export async function verifyProfilePin(session: Session, profileId: string, pin:
 /** A household profile as the create/edit form reads it (v2 `ProfileV2`). */
 export type EditableProfile = SiloProfile & {
   maxContentRating: string | null;
+  maxAdvisoryAge: number | null;
+  requireAdvisoryAge: boolean;
+  maxPlaybackQuality: string | null;
   qualityPreference: string | null;
   subtitleMode: string | null;
   libraryRestrictionsEnabled: boolean;
@@ -768,7 +772,12 @@ export type AssignableLibrary = { id: number; name: string; type: string; sortOr
  * Household management acts as the primary profile (Android HouseholdManager):
  * only this request's profile headers change, never the device's selection.
  */
-export type HouseholdManager = { profileId: string; profileToken?: string };
+export type HouseholdManager = {
+  profileId: string;
+  profileToken?: string;
+  /** Which Manage session this is: a renewed token keeps it. Never sent. */
+  session?: number;
+};
 
 function managerHeaders(manager: HouseholdManager): Record<string, string> {
   return {
@@ -781,11 +790,14 @@ export async function getEditableProfiles(session: Session): Promise<EditablePro
   return (await getEditableProfileList(session)).profiles;
 }
 
-/** The household's profiles, and whether the server has the per-profile requests switch (#172) and farm avatars (#323). */
-export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean; farmAvatarsSupported: boolean }> {
-  const data = await requestApi<{ requests_allowed_supported?: boolean; farm_avatars_supported?: boolean; items?: Array<NativeProfile & {
+/** The household's profiles, and whether the server has the per-profile requests switch (#172), farm avatars (#323) and advisory-age limits (#597). */
+export async function getEditableProfileList(session: Session): Promise<{ profiles: EditableProfile[]; requestsAllowedSupported: boolean; farmAvatarsSupported: boolean; advisoryAgeSupport: AdvisoryAgeSupport }> {
+  const data = await requestApi<{ requests_allowed_supported?: boolean; farm_avatars_supported?: boolean; max_advisory_age_supported?: boolean; require_advisory_age_supported?: boolean; items?: Array<NativeProfile & {
     requests_allowed?: boolean;
     max_content_rating?: string;
+    max_advisory_age?: number | null;
+    require_advisory_age?: boolean;
+    max_playback_quality?: string;
     quality_preference?: string;
     subtitle_mode?: string;
     library_restrictions_enabled?: boolean;
@@ -801,12 +813,17 @@ export async function getEditableProfileList(session: Session): Promise<{ profil
     requestsAllowed: profile.requests_allowed !== false,
     isChild: Boolean(profile.is_child),
     maxContentRating: profile.max_content_rating || null,
+    maxAdvisoryAge: profile.max_advisory_age ?? null,
+    requireAdvisoryAge: profile.require_advisory_age === true,
+    maxPlaybackQuality: profile.max_playback_quality || null,
     qualityPreference: profile.quality_preference || null,
     subtitleMode: profile.subtitle_mode || null,
     libraryRestrictionsEnabled: Boolean(profile.library_restrictions_enabled),
     allowedLibraryIds: (profile.allowed_library_ids ?? []).map(Number).filter(id => Number.isFinite(id) && id > 0)
   }));
-  return { profiles, requestsAllowedSupported: data.requests_allowed_supported === true, farmAvatarsSupported: data.farm_avatars_supported === true };
+  const advisoryAgeSupport: AdvisoryAgeSupport = data.max_advisory_age_supported !== true ? "none"
+    : data.require_advisory_age_supported === true ? "limitAndRequire" : "limit";
+  return { profiles, requestsAllowedSupported: data.requests_allowed_supported === true, farmAvatarsSupported: data.farm_avatars_supported === true, advisoryAgeSupport };
 }
 
 /** `GET /api/v2/profiles/avatar-catalog`: the avatars a profile can pick, by category (#323). */
@@ -823,6 +840,11 @@ export async function getAssignableLibraries(session: Session): Promise<Assignab
     .map(library => ({ id: Number(library.id), name: library.name, type: library.type, sortOrder: library.sort_order ?? 0 }))
     .filter(library => Number.isFinite(library.id) && library.id > 0)
     .sort((left, right) => left.sortOrder - right.sortOrder);
+}
+
+/** A request as the household manager: its profile headers, never the device's selected profile's. */
+export function requestAsManager<T>(session: Session, manager: HouseholdManager, path: string, init: RequestInit = {}): Promise<T> {
+  return requestApi<T>(session, path, { ...init, headers: managerHeaders(manager) }, "v2", false);
 }
 
 /** `POST /api/v2/profiles` (201). Create never sends nulls. */
