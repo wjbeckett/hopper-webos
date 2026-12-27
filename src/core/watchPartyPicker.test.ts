@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PickerEntry, RoomPicker } from "../api/watchParty";
 import type { SiloItem } from "../types";
-import { historyLabel, personalVisible, pickerShelves, sharedEpisode, togetherEntries, withRoomProgress } from "./watchPartyPicker";
+import { discoveryRows, discoverySection, historyLabel, personalVisible, pickerShelves, sharedEpisode, togetherEntries, withRoomProgress } from "./watchPartyPicker";
 
 const item = (Id: string, Type: string, extra: Partial<SiloItem> = {}): SiloItem => ({ Id, Name: Id, Type, ...extra } as SiloItem);
 const entry = (card: SiloItem, extra: Partial<PickerEntry> = {}): PickerEntry => ({ item: card, members: [], ...extra });
@@ -55,6 +55,36 @@ describe("Watch Party picker shelves", () => {
     expect(own.UserData?.PlayedPercentage).toBe(25);
     const none = item("m3", "Movie");
     expect(withRoomProgress(entry(none))).toBe(none);
+  });
+});
+
+describe("Home's rows in the picker", () => {
+  it("adds discovery rows and the newest titles under the group's", () => {
+    const shelves = pickerShelves({
+      picker: picker({ watchlistUnion: [entry(item("m1", "Movie"))] }),
+      personal: [],
+      home: { discovery: [{ id: "7", title: "Trending", items: [item("m2", "Movie")] }], movies: [item("m3", "Movie")], series: [] },
+      query: "",
+      results: []
+    });
+    expect(shelves.map(s => [s.key, s.title, s.wide])).toEqual([
+      ["watchlist", "On Your Watchlists", false],
+      ["home-7", "Trending", false],
+      ["movies", "Recently Added Movies", false]
+    ]);
+    expect(pickerShelves({ picker: null, personal: [], home: { discovery: [], movies: [item("m3", "Movie")], series: [] }, query: "du", results: [] })).toEqual([]);
+  });
+
+  it("skips personal and recently added rows", () => {
+    for (const type of ["continue_watching", "watchlist", "requested_by_you", "recommended_for_you", "Recently_Added"]) expect(discoverySection(type)).toBe(false);
+    expect(discoverySection("trending")).toBe(true);
+  });
+
+  it("keeps the first four rows that have a movie or series", () => {
+    const row = (id: string, type: string) => ({ id, title: id, items: [item(id, type), item(`${id}-e`, "Episode")] });
+    const rows = discoveryRows([row("a", "Movie"), row("b", "AudioBook"), row("c", "Series"), row("d", "Movie"), row("e", "Movie"), row("f", "Movie")]);
+    expect(rows.map(r => r.id)).toEqual(["a", "c", "d", "e"]);
+    expect(rows[0].items.map(i => i.Id)).toEqual(["a"]);
   });
 });
 

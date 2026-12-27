@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { backdropUrl, getCatalogItem, getContinueWatchingCards, imageUrl, searchItems } from "../api/silo";
+import { backdropUrl, getCatalogItem, getContinueWatchingCards, getNewestTitles, getPickerSections, imageUrl, searchItems } from "../api/silo";
 import { errorStatus, newSuggestionDraft, type MemberStates, type RoomMember, type RoomPicker, type SuggestionDraft, type WatchPartyCapabilities } from "../api/watchParty";
 import { episodeLabel } from "../core/episodeLabel";
 import { rangeEnd, rangeSuffix } from "../core/episodeRange";
 import { hidesEpisodeOverview, useEpisodeSpoilerPreferences } from "../core/episodeSpoilers";
 import { currentRoomId, readMemberStates, readPickerRows, stageTitle, suggestionDraftFor, suggestTitle } from "../core/watchParty";
 import { memberName, partyErrorText } from "../core/watchPartyLobby";
-import { historyLabel, pickerShelves, sharedEpisode, togetherEntries } from "../core/watchPartyPicker";
+import { discoveryRows, discoverySection, historyLabel, pickerShelves, sharedEpisode, togetherEntries, type PickerHome } from "../core/watchPartyPicker";
 import { virtualKeyboardVisible } from "../platform/keyboard";
 import type { Session, SiloItem } from "../types";
 import { MediaRail } from "./MediaRail";
@@ -33,7 +33,7 @@ const CONFIRM: Record<PartyPickMode, { eyebrow: string; action: string }> = {
 /**
  * The host's Choose a title (#329), as Android TV's TvWatchPartyPicker (which follows tvOS): a
  * full page of shelves (Continue Together, the profile's Continue Watching, On Your Watchlists,
- * or search results) under a strip with the page name, the search field and Close. A movie or
+ * Home's discovery rows and the newest movies and series, or search results) under a strip with the page name, the search field and Close. A movie or
  * episode opens a confirmation page with its artwork, overview and "Who's seen it". A series
  * offers the episode the room is up to, else opens its episodes (`WatchPartyEpisodes`), as does an
  * episode's See all episodes. From that list a lobby pick is staged at once; a suggestion, or a
@@ -58,6 +58,7 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   const [personal, setPersonal] = useState<SiloItem[]>([]);
   const [rowsLoading, setRowsLoading] = useState(true);
   const [rowsError, setRowsError] = useState("");
+  const [home, setHome] = useState<PickerHome | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SiloItem[]>([]);
   const [searching, setSearching] = useState(false);
@@ -95,6 +96,21 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
     return () => { alive = false; };
   }, [session, caps?.picker, reload]);
 
+  // Home's discovery rows and the newest titles. A read that fails leaves out only its rows.
+  useEffect(() => {
+    let alive = true;
+    const none = () => [];
+    setHome(null);
+    Promise.all([
+      getPickerSections(session, discoverySection).then(discoveryRows, none),
+      getNewestTitles(session, "movie").catch(none),
+      getNewestTitles(session, "series").catch(none)
+    ]).then(([discovery, movies, series]) => {
+      if (alive && currentRoomId() === roomId.current) setHome({ discovery, movies, series });
+    });
+    return () => { alive = false; };
+  }, [session]);
+
   // Search, from two characters, a moment after the last key. An older answer never replaces a newer one.
   const trimmed = query.trim();
   useEffect(() => {
@@ -113,8 +129,8 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
   }, [session, trimmed]);
 
   const shelves = useMemo(
-    () => pickerShelves({ picker: rows, personal, query: trimmed.length >= MIN_QUERY ? trimmed : "", results }),
-    [rows, personal, trimmed, results]
+    () => pickerShelves({ picker: rows, personal, home: rowsLoading ? null : home, query: trimmed.length >= MIN_QUERY ? trimmed : "", results }),
+    [rows, personal, home, rowsLoading, trimmed, results]
   );
 
   // Entry: the first card once shelves arrive, as Home's first row does, unless the viewer moved.
@@ -204,7 +220,7 @@ export function WatchPartyPicker({ session, caps, members, mode, onClose, onChos
 
   const status = trimmed.length >= MIN_QUERY
     ? (searchError && !shelves.length ? searchError : searching && !shelves.length ? "Searching…" : !shelves.length ? `No titles match “${trimmed}”.` : "")
-    : rowsLoading && !shelves.length ? "Loading…" : "";
+    : (rowsLoading || !home) && !shelves.length ? "Loading…" : "";
   const empty = !status && !trimmed && !shelves.length;
 
   return (
