@@ -58,11 +58,16 @@ function useOnNow(session: Session) {
   }, [session, attempt, due]);
 
   // Read again when the first program on screen ends, and when the app comes back to the front.
+  // Nothing is read while the app is hidden: a read that fell due then is made on its return.
   useEffect(() => {
     if (!read) return;
+    let missed = false;
     const at = onNowRefreshAt(read.items, Date.now() + read.offset) - read.offset;
-    const timer = window.setTimeout(() => setDue(value => value + 1), Math.min(at - Date.now(), 2 ** 31 - 1));
-    const onVisible = () => { if (!document.hidden && Date.now() - read.readAt > 60_000) setDue(value => value + 1); };
+    const timer = window.setTimeout(() => {
+      if (document.hidden) missed = true;
+      else setDue(value => value + 1);
+    }, Math.min(at - Date.now(), 2 ** 31 - 1));
+    const onVisible = () => { if (!document.hidden && (missed || Date.now() - read.readAt > 60_000)) setDue(value => value + 1); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [read]);
