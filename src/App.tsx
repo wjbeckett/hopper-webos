@@ -2047,7 +2047,7 @@ export default function App() {
     // A saved guide page waits for the server to say Live TV is there before it asks for anything.
     body = liveTvAvailable
       ? liveTvView === "on_now"
-        ? <LiveOnNowScreen key={`${session.serverUrl}|${session.profileId}|on-now`} session={session} docked={channelLayer != null} onWatch={watchChannel} />
+        ? <LiveOnNowScreen key={`${session.serverUrl}|${session.profileId}|on-now`} session={session} docked={channelLayer && route.name === "channel" ? route.channel.id : undefined} onWatch={watchChannel} />
         : <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} docked={channelLayer != null} onWatch={watchChannel} />
       : <LoadingState label="Loading Live TV" />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;

@@ -2,7 +2,7 @@
  * On Now's rules (#660), as Android TV's TvOnNowGrid and TvOnNowCard: cards four across (three with
  * the largest text), the arrows move between them, and Up from the first row goes to the top menu.
  */
-import type { TvOnNow } from "../api/tv";
+import type { TvCell, TvOnNow } from "../api/tv";
 
 export const ON_NOW_COLUMNS = 4;
 
@@ -28,6 +28,19 @@ export function stepCard(index: number, key: string, columns: number, total: num
     case "ArrowRight": return column < columns - 1 && index + 1 < total ? index + 1 : null;
     default: return null;
   }
+}
+
+/** What a card shows: the program on now until it ends, and the next one until a minute after it starts. */
+export function cardSlots(item: TvOnNow, now: number): { program?: TvCell; next?: TvCell } {
+  return {
+    program: item.now && item.now.end > now ? item.now : undefined,
+    next: item.next && item.next.start >= now - 60_000 ? item.next : undefined
+  };
+}
+
+/** The card of the channel in the corner (#662), which tvOS's On Now shows under the picture. */
+export function playingCard(items: TvOnNow[], channelId: string | undefined): TvOnNow | undefined {
+  return channelId ? items.find(item => item.channel.id === channelId) : undefined;
 }
 
 /** "12m left", "1h 5m left"; nothing once it is over. */

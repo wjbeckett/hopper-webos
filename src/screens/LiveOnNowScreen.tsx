@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type WheelEvent } from "react";
 import { errorStatus } from "../api/errors";
 import { readTvOnNow, type TvChannel, type TvOnNow } from "../api/tv";
-import { ChannelMark, ProgramDetails, channelName, episodeLine, programTitle } from "../components/LiveProgram";
+import { ChannelMark, ProgramDetails, channelName, episodeLine, programFacts, programTitle } from "../components/LiveProgram";
 import { LoadError } from "../components/LoadError";
 import { LoadingState } from "../components/LoadingState";
 import { childsApp } from "../core/childProfile";
 import { guideSpot, rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
-import { onNowColumns, onNowRefreshAt, slotProgress, stepCard, timeLeft } from "../core/onNow";
+import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
 import { guideTime, topRowFor } from "../core/tvGuide";
 import { contentMayTakeFocus, focusTopNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
@@ -80,12 +80,17 @@ function useOnNow(session: Session) {
  * and what comes next. OK watches the channel, holding OK shows the program's details, and Up from
  * the first row goes to the top menu. Only the rows on screen are drawn, and nothing scrolls.
  */
-export function LiveOnNowScreen({ session, docked = false, onWatch }: { session: Session; docked?: boolean; onWatch: (channel: TvChannel) => void }) {
+export function LiveOnNowScreen({ session, docked, onWatch }: {
+  session: Session;
+  /** The channel playing in the corner (#662), whose card goes under it. */
+  docked?: string;
+  onWatch: (channel: TvChannel) => void;
+}) {
   const { read, failure, retry } = useOnNow(session);
   const items = read?.items ?? [];
   const total = items.length;
   // A channel in the corner (#662) takes the right of the page, and a column's room, as on tvOS.
-  const columns = onNowColumns(document.documentElement.dataset.textScale, docked);
+  const columns = onNowColumns(document.documentElement.dataset.textScale, docked != null);
   const totalRows = Math.ceil(total / columns);
   const [index, setIndex] = useState(() => guideSpot(session).row);
   const at = total ? Math.max(0, Math.min(index, total - 1)) : 0;
@@ -215,6 +220,7 @@ export function LiveOnNowScreen({ session, docked = false, onWatch }: { session:
     return <main className="content-screen"><div className="empty-state"><h2>No channels yet</h2><p>Channels made on the server show up here.</p></div></main>;
   }
 
+  const playing = playingCard(items, docked);
   const rows = Array.from({ length: Math.max(0, Math.min(visible, totalRows - top.current)) }, (_, offset) => top.current + offset);
   return (
     <main className={docked ? "content-screen live-screen live-onnow docked" : "content-screen live-screen live-onnow"}>
@@ -230,25 +236,55 @@ export function LiveOnNowScreen({ session, docked = false, onWatch }: { session:
           </div>
         ))}
       </div>
+      {playing ? <OnNowCard playing item={playing} now={now} zone={zone} child={child} /> : null}
       {details?.now ? <ProgramDetails channel={details.channel} cell={details.now} child={child} now={now} zone={zone} onClose={closeDetails} onWatch={() => watchChannel(details.channel)} /> : null}
     </main>
   );
 }
 
-function OnNowCard({ item, index, focused, now, zone, onFocus, onClick }: {
-  item: TvOnNow;
+type CardProps = { item: TvOnNow; now: number; zone?: string };
+
+/**
+ * One channel's card. In the grid it is a button with the program's picture. Under the channel in
+ * the corner (`playing`, #662) it is the same card as tvOS's On Now draws it there: no picture and
+ * no focus stop, with the program's times, its facts, two lines of its description and Up next.
+ */
+function OnNowCard(props: CardProps & ({ playing: true; child: boolean } | {
+  playing?: false;
   index: number;
   focused: boolean;
-  now: number;
-  zone?: string;
   onFocus: () => void;
   onClick: () => void;
-}) {
-  const program = item.now && item.now.end > now ? item.now : undefined;
+})) {
+  const { item, now, zone } = props;
+  const { program, next } = cardSlots(item, now);
   const station = channelName(item.channel);
   const title = program ? programTitle(program) : "Nothing is on right now";
-  const second = program ? episodeLine(program) || `${guideTime(program.start, zone)} – ${guideTime(program.end, zone)}` : "";
-  const next = item.next && item.next.start >= now - 60_000 ? item.next : undefined;
+  const times = program ? `${guideTime(program.start, zone)} – ${guideTime(program.end, zone)}` : "";
+  const upNext = next ? <small>{`Up next · ${guideTime(next.start, zone)} · ${programTitle(next)}`}</small> : null;
+  const channelLine = <span className="live-onnow-channel"><ChannelMark channel={item.channel} /><span>{station}</span>{props.playing && times ? <time>{times}</time> : null}</span>;
+  const left = program ? timeLeft(program.end, now) : "";
+  const progress = program ? <span className="live-onnow-progress"><i style={{ width: `${slotProgress(program.start, program.end, now) * 100}%` }} /></span> : null;
+
+  if (props.playing) {
+    const facts = program ? programFacts(program, props.child) : "";
+    const overview = program?.summary?.overview;
+    return (
+      <div className={`live-onnow-card live-onnow-playing${program ? "" : " off-air"}`}>
+        <span className="live-onnow-text">
+          {channelLine}
+          <strong>{title}</strong>
+          {program ? <span className="live-onnow-elapsed">{progress}<small>{left}</small></span> : null}
+          {facts ? <small>{facts}</small> : null}
+          {overview ? <p>{overview}</p> : null}
+          {upNext}
+        </span>
+      </div>
+    );
+  }
+
+  const { index, focused, onFocus, onClick } = props;
+  const second = program ? episodeLine(program) || times : "";
   const art = program?.summary?.backdropUrl;
   const spoken = program
     ? `${station}. ${[title, episodeLine(program)].filter(Boolean).join(", ")}, on now, ${guideTime(program.start, zone)} to ${guideTime(program.end, zone)}`
@@ -258,14 +294,14 @@ function OnNowCard({ item, index, focused, now, zone, onFocus, onClick }: {
       data-nav-primary={focused ? "" : undefined} aria-label={spoken} onFocus={onFocus} onClick={onClick}>
       <span className="live-onnow-art">
         {art ? <img src={art} alt="" onError={event => { event.currentTarget.hidden = true; }} /> : null}
-        <span className="live-onnow-badge">{program ? timeLeft(program.end, now) : "Off air"}</span>
-        {program ? <span className="live-onnow-progress"><i style={{ width: `${slotProgress(program.start, program.end, now) * 100}%` }} /></span> : null}
+        <span className="live-onnow-badge">{program ? left : "Off air"}</span>
+        {progress}
       </span>
       <span className="live-onnow-text">
-        <span className="live-onnow-channel"><ChannelMark channel={item.channel} /><span>{station}</span></span>
+        {channelLine}
         <strong>{title}</strong>
         {second ? <small>{second}</small> : null}
-        {next ? <small>{`Up next · ${guideTime(next.start, zone)} · ${programTitle(next)}`}</small> : null}
+        {upNext}
       </span>
     </button>
   );
