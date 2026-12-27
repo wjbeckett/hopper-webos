@@ -2507,8 +2507,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // one back with its new stream, so the pick still waits for it, and is made again.
     if (!quiet && change.audio && switchInPlayer(change.audio) && !changeInFlight()) return true;
     let waited = false;
-    /** The pick found the session gone and is being sent to the new one. */
-    let renewed = false;
+    /** The session the pick was made on. */
+    const sessionPicked = stateRef.current.plan.session_id;
     const since = pauses.current.count;
     for (;;) {
       if (!quiet && changeInFlight()) {
@@ -2590,8 +2590,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // In a party the room's stall count and reload pacing start over with the new quality.
         if (pick) partyPlayback.binding.current?.onQualityChanged();
         // The new session stands paused if the viewer had paused, and so does the pick made on it.
-        // Sent again to a new session, the pick stands as that one does.
-        installReplacement(replacement, next, quiet, quiet || renewed ? undefined : since);
+        // Sent again to a session that replaced the one it was made on, the pick stands as that one does.
+        installReplacement(replacement, next, quiet, quiet || next.plan.session_id !== sessionPicked ? undefined : since);
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
         // With another pick waiting, or a picker open again, focus stays where the viewer has it.
@@ -2614,7 +2614,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         if (renewLostSession.current(reason, active.plan.session_id, !quiet)) {
           deferAgain();
           if (quiet) return false;
-          renewed = true;
           continue;
         }
         // Overtaken by a restart or a recovery: a late failure says nothing about the stream on screen.
@@ -3158,17 +3157,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     void resumeAfterOutage(startingAt.current);
   };
 
-  /** The lost session gets no stop, and the one that replaces it starts as this one stands. */
-  function noteLostSession(sessionId: string) {
-    lostSessions.current.add(sessionId);
-  }
-
   // The server no longer has this session: start another with the same file, tracks and pause state,
   // where the viewer is (Android TV's missing-session renewal). Once until something plays, so
   // sessions that are gone before they play end in an error.
   renewLostSession.current = (reason: unknown, sessionId: string, byViewer = false) => {
     if (!playbackSessionLost(reason) || unmounted.current || leftForServerEnd.current) return false;
     if (stateRef.current?.plan.session_id !== sessionId || closedSessions.current.has(sessionId)) return false;
+    // Whether or not it is replaced, the server has nothing left to stop.
+    lostSessions.current.add(sessionId);
     // Nothing is left to play, or something else is already deciding what comes next. Over an early
     // end (#586) the video has stopped but the title hasn't: the viewer's seek or pick goes on.
     const fromCard = byViewer && earlyEndRef.current;
@@ -3177,7 +3173,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     sessionRenewed.current = true;
     clientDiagnostic("the server no longer has this playback session; starting a new one", { at: sourcePosition() });
     if (!session.temporary) notePlaybackEvent("the server lost the session; started a new one");
-    noteLostSession(sessionId);
     if (fromCard) {
       // The card goes first, so a restart that fails can be seen, and what was asked for plays.
       markEarlyEnd(false);
@@ -3319,8 +3314,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
       if (serverEnded.current(reason)) return;
-      // The restart below is the new session a lost one needs, paused if the viewer paused (#514).
-      if (playbackSessionLost(reason)) noteLostSession(active.plan.session_id);
+      // The restart below is the new session a lost one needs (#514), once until something plays.
+      if (playbackSessionLost(reason)) {
+        lostSessions.current.add(active.plan.session_id);
+        if (sessionRenewed.current) {
+          failPlayback(playerErrorText("play", reason), `restart: ${playerErrorCode(reason)}`, { reason: String(reason) });
+          return;
+        }
+        sessionRenewed.current = true;
+      }
       clientDiagnostic("failure recovery replan failed; starting again", { reason: reason instanceof Error ? reason.message : String(reason) });
       const held = replacementSeeks.current.drop(replacement);
       if (held != null) clearPendingSeek();

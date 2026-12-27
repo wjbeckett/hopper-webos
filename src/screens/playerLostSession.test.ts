@@ -263,4 +263,24 @@ describe("a session the server no longer has (#514)", () => {
     await load();
     expect(play).toHaveBeenCalledTimes(1);
   });
+
+  it("sends no stop for a replacement that is lost too, before anything has played", async () => {
+    vi.mocked(reportProgress).mockRejectedValue(notFound("/playback/x/progress"));
+    await wait(30_000);
+    expect(starts).toBe(2);
+    await press("MediaStop", 413);
+    expect(stopped()).toEqual([]);
+  });
+
+  it("is not replaced a second time by a failure recovery, before anything has played", async () => {
+    vi.mocked(reportProgress).mockRejectedValueOnce(notFound("/playback/S1/progress"));
+    await wait(10_000);
+    expect(starts).toBe(2);
+    await load();
+    vi.mocked(replanPlaybackV3).mockRejectedValue(notFound("/playback/S2/replan"));
+    await mediaError(3);
+    expect(starts).toBe(2);
+    expect(host.textContent).toContain("Try Again");
+    expect(stopped()).not.toContain("S2");
+  });
 });
