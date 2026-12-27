@@ -803,6 +803,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * pauses there have been, so a change can tell one pressed after it from one that was there.
    */
   const pauses = useRef({ asked: false, count: 0 });
+  /** The pauses there had been when the latest seek was asked. A seek sent later, once a change lets it, still goes by this. */
+  const seekAskedAt = useRef(0);
+  /** The seek being made is one that waited: it was asked for then, not now. */
+  const sendingWaitedSeek = useRef(false);
   /** A seek in a direct-played file that may need stepping forward when it lands short (#351). */
   const seekStep = useRef<SeekStep | null>(null);
   /** A skip through the TV's own HLS player that hasn't played again yet (#416, src/core/skipWatch). */
@@ -1942,6 +1946,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // With a new stream on its way, a seek in place still happens now and is carried over; one that
     // needs Silo waits for that stream. A party's seeks are the room's, which moves this player itself.
     const held = !partyRef.current && replacementSeeks.current.seek(target, decision.kind === "reanchor");
+    if (!sendingWaitedSeek.current) seekAskedAt.current = pauses.current.count;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = held ? undefined : window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
@@ -1959,7 +1964,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       reanchoring.current = generation;
       reanchorTarget.current = target;
       const askedAt = performance.now();
-      const since = pauses.current.count;
+      const since = seekAskedAt.current;
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
         .then(next => {
           // Not over a restart that has closed this session meanwhile.
@@ -2046,7 +2051,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     if (target != null) clearPendingSeek();
     installPlan(state, undefined, unasked, playsOn);
-    if (seekAfter != null) seekToPosition(seekAfter, heldSeekFailed.current);
+    if (seekAfter != null) {
+      sendingWaitedSeek.current = true;
+      try { seekToPosition(seekAfter, heldSeekFailed.current); } finally { sendingWaitedSeek.current = false; }
+    }
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null && tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
     // A seek carried into this change has no release timer of its own (beginReplacement stopped it).
@@ -2069,7 +2077,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const ended = videoRef.current?.ended;
     const failed = heldSeekFailed.current;
     portSeek.current = heldSeekFromPort.current;
-    try { seekToPosition(held, failed); } finally { portSeek.current = false; }
+    sendingWaitedSeek.current = true;
+    try { seekToPosition(held, failed); } finally { portSeek.current = false; sendingWaitedSeek.current = false; }
     // The old stream ran out while the seek waited: one in place has to be played again.
     if (ended && !reanchoring.current) playVideo();
   }, [clearPendingSeek, seekToPosition]);
