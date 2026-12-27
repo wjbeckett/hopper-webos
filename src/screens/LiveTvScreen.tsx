@@ -10,6 +10,7 @@ import {
   CHUNK_MS, HALF_HOUR, NOW_PLACE, PAGE_SIZE, VIEW_MS, cellAt, cellSpan, chunksFor, fillGaps, guideDay, guideTime,
   mergeCells, shiftView, stepAlong, timeOf, topRowFor, viewStartOf
 } from "../core/tvGuide";
+import { subscribeTvChanges, tvChanges } from "../core/tvChanges";
 import { contentMayTakeFocus, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
 
@@ -31,6 +32,12 @@ function keptGuide(session: Session): Kept {
   return kept.guide;
 }
 
+// The server changed the guide (#671): every piece kept is read again before it is used, while it
+// stays on screen until then. A piece already on its way may be from before the change.
+subscribeTvChanges(() => {
+  for (const entry of kept?.guide.entries.values() ?? []) entry.readAt = 0;
+});
+
 /**
  * The guide's data: pieces of CHUNK_MS by PAGE_SIZE channels, read as focus gets near them. Only
  * the rows on screen are put together from them.
@@ -42,10 +49,12 @@ function useGuide(session: Session, chunks: number[], pages: number[], now: numb
   const [, setVersion] = useState(0);
   const [failure, setFailure] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  const [changes, setChanges] = useState(tvChanges);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    const unsubscribe = subscribeTvChanges(() => setChanges(tvChanges()));
+    return () => { alive.current = false; unsubscribe(); };
   }, []);
 
   useEffect(() => {
@@ -56,12 +65,14 @@ function useGuide(session: Session, chunks: number[], pages: number[], now: numb
       if (held?.asked || (held?.page && at - held.readAt < STALE_MS) || (held?.failedAt && at - held.failedAt < RETRY_MS)) continue;
       const entry: Entry = { page: held?.page, readAt: held?.readAt ?? 0, asked: true };
       guide.entries.set(key, entry);
+      const asked = tvChanges();
       getTvGuide(session, chunk, chunk + CHUNK_MS, page * PAGE_SIZE, PAGE_SIZE).then(read => {
         // Kept even where the screen has gone, for the next visit.
         // The channels changed: everything read before lists them as they were.
         if (guide.revision && guide.revision !== read.revision) guide.entries.clear();
         Object.assign(guide, { total: read.total, revision: read.revision, offset: read.serverTime - Date.now() });
-        guide.entries.set(key, { page: read, readAt: Date.now(), asked: false });
+        // A read asked for before the server changed the guide is shown, and read again.
+        guide.entries.set(key, { page: read, readAt: asked === tvChanges() ? Date.now() : 0, asked: false });
         for (const old of guide.entries.keys()) {
           if (guide.entries.size <= KEPT) break;
           if (old !== key) guide.entries.delete(old);
@@ -76,7 +87,7 @@ function useGuide(session: Session, chunks: number[], pages: number[], now: numb
         setVersion(version => version + 1);
       });
     }
-  }, [session, chunks.join(), pages.join(), now, attempt]);
+  }, [session, chunks.join(), pages.join(), now, attempt, changes]);
 
   const entries = Array.from(guide.entries.values());
   const loaded = entries.some(entry => entry.page);

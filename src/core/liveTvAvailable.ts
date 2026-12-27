@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { mayPass } from "../api/errors";
 import { getTvAvailable } from "../api/tv";
 import type { Session } from "../types";
+import { subscribeTvChanges } from "./tvChanges";
 
 const RETRY_MS = 30_000;
 
@@ -23,7 +24,10 @@ export function useLiveTvAvailable(session: Session | null, epoch: number): bool
       );
     };
     ask();
-    return () => { alive = false; window.clearTimeout(timer); };
+    // The server changed Live TV (#671): it may have been turned on or off, or the profile may
+    // have gained its first channel or lost its last.
+    const unsubscribe = subscribeTvChanges(() => { window.clearTimeout(timer); ask(); });
+    return () => { alive = false; window.clearTimeout(timer); unsubscribe(); };
   }, [key, epoch]);
   return answer && answer.key === key ? answer.available : undefined;
 }
