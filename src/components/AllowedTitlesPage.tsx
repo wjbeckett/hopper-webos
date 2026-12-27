@@ -41,6 +41,8 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
   const [through, setThrough] = useState<ReadonlySet<string>>(new Set<string>());
   /** Removed here, and the server couldn't be asked whether a collection still allows them. */
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set<string>());
+  /** Allowed here, whether or not the pages read so far list it. */
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set<string>());
   const [collections, setCollections] = useState<AllowedCollection[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -144,13 +146,17 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
     return () => { current = false; window.clearTimeout(timer); };
   }, [query, run, session]);
 
-  async function tryAgain() {
-    if (busy.current) return;
-    await load();
-    // Try Again is gone once the lists are read.
+  /** Puts focus back in the list where the button that had it has gone. */
+  function keepFocus() {
     requestAnimationFrame(() => {
       if (!root.current?.contains(document.activeElement)) (root.current?.querySelector<HTMLElement>("[data-allowed-title]") ?? root.current?.querySelector("input"))?.focus();
     });
+  }
+
+  async function tryAgain() {
+    if (busy.current) return;
+    await load();
+    keepFocus();
   }
 
   async function showMore() {
@@ -170,6 +176,7 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
       if (cause instanceof ManagerPinCancelled) setLoadError(errorText(cause, "Couldn't load the allowed titles."));
       // A change since the first page makes the server refuse the cursor: read from the top.
       else await refresh();
+      keepFocus();
     }
     busy.current = false;
     if (alive.current) setLoading(false);
@@ -210,7 +217,7 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
     });
   }
 
-  const isAllowed = (id: string) => !through.has(id) && !unchecked.has(id) && Boolean(titles?.some(title => title.id === id));
+  const isAllowed = (id: string) => !through.has(id) && !unchecked.has(id) && (added.has(id) || Boolean(titles?.some(title => title.id === id)));
 
   const row = (key: string, name: string, detail: string, end: string, onPress: (element: HTMLElement) => void, extra: Record<string, unknown> = {}) => (
     <button key={key} type="button" data-tv-focusable="true" className="profile-form-switch" onClick={event => onPress(event.currentTarget)} {...extra}>
@@ -247,6 +254,7 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
             if (!allowed) void change(element, "Couldn't allow this title.", () => run(manager => allowTitle(session, manager, profileId, title.id)).then(() => {
               removed.current.delete(title.id);
               setThrough(new Set(removed.current));
+              setAdded(current => new Set(current).add(title.id));
             }));
           });
         })}
@@ -267,7 +275,9 @@ export function AllowedTitlesPage({ session, run, profileId, profileName, server
           const kept = through.has(title.id) || unchecked.has(title.id);
           const detail = unchecked.has(title.id) ? `${titleDetail(title)} · Removed, not checked` : titleDetail(title, kept);
           return row(`title/${title.id}`, title.title, detail, kept ? "" : "Remove", element => {
-            if (!kept) void change(element, "Couldn't change the allowed title.", () => run(manager => disallowTitle(session, manager, profileId, title.id)), title.id);
+            if (!kept) void change(element, "Couldn't change the allowed title.", () => run(manager => disallowTitle(session, manager, profileId, title.id)).then(() => {
+              setAdded(current => { const next = new Set(current); next.delete(title.id); return next; });
+            }), title.id);
           }, { "data-allowed-title": true, "aria-label": kept ? `${title.title}, ${detail}` : `Stop allowing ${title.title}` });
         })}
         {nextCursor ? (

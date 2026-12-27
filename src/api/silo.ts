@@ -772,7 +772,12 @@ export type AssignableLibrary = { id: number; name: string; type: string; sortOr
  * Household management acts as the primary profile (Android HouseholdManager):
  * only this request's profile headers change, never the device's selection.
  */
-export type HouseholdManager = { profileId: string; profileToken?: string };
+export type HouseholdManager = {
+  profileId: string;
+  profileToken?: string;
+  /** Which Manage session this is: a renewed token keeps it. Never sent. */
+  session?: number;
+};
 
 function managerHeaders(manager: HouseholdManager): Record<string, string> {
   return {
