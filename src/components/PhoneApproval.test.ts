@@ -107,6 +107,44 @@ describe("the allow-a-phone question keeps its place (#162)", () => {
   });
 });
 
+describe("a second phone's question (#637)", () => {
+  it("does not start on Allow when it takes the first one's place", async () => {
+    await ask();
+    await act(async () => hub.ask(`r${++request}`));
+    expect(document.activeElement).toBe(answerButton("refuse"));
+    // Nor when the player closing then mounts it again.
+    await render("section");
+    expect(document.activeElement).toBe(answerButton("refuse"));
+    await press("Enter");
+    expect(hub.answered).toEqual(["refuse"]);
+  });
+
+  it("starts on Allow once no phone had been waiting", async () => {
+    await ask();
+    await press("Enter");
+    await act(async () => hub.ask(`r${++request}`));
+    expect(document.activeElement).toBe(answerButton("allow"));
+  });
+});
+
+describe("focus once the question closes (#637)", () => {
+  it("goes to the screen's first control when there is no saved place to return to", async () => {
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get() { return this.parentElement; } });
+    const screen = document.body.appendChild(document.createElement("main"));
+    screen.className = "content-screen";
+    screen.innerHTML = "<button data-tv-focusable='true'>First</button>";
+    page.blur();
+    await ask();
+    // The player closes under it: the dialog is mounted again.
+    await render("section");
+    await press("Enter");
+    await frames();
+    expect(document.activeElement).toBe(screen.firstElementChild);
+    screen.remove();
+    delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+  });
+});
+
 describe("the question over the Devices picker (#526)", () => {
   it("keeps focus when the picker closes, and goes back to the page once answered", async () => {
     await openPicker();

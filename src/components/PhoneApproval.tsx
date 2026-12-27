@@ -12,6 +12,8 @@ const isEnter = (event: KeyboardEvent) => event.key === "Enter" || event.keyCode
  * the dialog in the page, which mounts it again.
  */
 let chosen: { id: string; answer: string } | null = null;
+/** The question last put up, while any phone is still waiting. */
+let shown: string | null = null;
 
 /**
  * "Allow <phone> to control this TV?" (#162): shown over any screen, the player included, when a
@@ -26,9 +28,20 @@ export function PhoneApproval() {
   const dialog = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const id = request?.id;
+  /** This dialog has had a question up, so closing it may leave focus to be found. */
+  const asked = useRef(false);
+
+  useEffect(() => {
+    if (!waiting) shown = null;
+  }, [waiting]);
 
   useEffect(() => {
     if (!id) return;
+    asked.current = true;
+    // A question that takes another's place starts on "Don't allow": an OK already on its way, meant
+    // for the first phone, must not allow the second (#637).
+    if (shown !== null && shown !== id) chosen = { id, answer: "refuse" };
+    shown = id;
     if (!returnFocus.current) {
       returnFocus.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     }
@@ -95,12 +108,14 @@ export function PhoneApproval() {
 
   // Focus goes back where it was once no phone is waiting.
   useEffect(() => {
-    if (request) return;
+    if (request || !asked.current) return;
+    asked.current = false;
     const previous = returnFocus.current;
     returnFocus.current = null;
     if (previous?.isConnected) requestAnimationFrame(() => previous.focus({ preventScroll: true }));
-    // Where focus was has gone meanwhile: the screen's own first control, rather than nowhere.
-    else if (previous) requestAnimationFrame(() => { if (document.activeElement === document.body) attemptFirstContentFocus(30); });
+    // Where focus was has gone, or was never known (the dialog was mounted again as the player
+    // closed): the screen's own first control, rather than nowhere. The PIN prompt takes its own.
+    else if (!asking) requestAnimationFrame(() => { if (document.activeElement === document.body) attemptFirstContentFocus(30); });
   }, [request]);
 
   if (!request) return null;
