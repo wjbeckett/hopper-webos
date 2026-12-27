@@ -133,3 +133,13 @@ export class ChannelTuner {
     this.at(due);
   }
 }
+
+/**
+ * What the channel shows while the viewer has a program paused (as Android TV's ChannelSession):
+ * the paused play stays, whatever the schedule does meanwhile, until Play. A newer measure of the
+ * same play is taken, and a channel that is gone is said at once.
+ */
+export function heldState(latest: TunerState, shown: TunerState, paused: boolean): TunerState {
+  if (!paused || shown.status !== "on_air" || latest.status === "not_found") return latest;
+  return latest.status === "on_air" && latest.playKey === shown.playKey ? latest : shown;
+}

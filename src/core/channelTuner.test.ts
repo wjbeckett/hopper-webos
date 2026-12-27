@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TvTune } from "../api/tv";
-import { ChannelTuner, livePosition, type TunerState } from "./channelTuner";
+import { ChannelTuner, heldState, livePosition, type TunerState } from "./channelTuner";
 
 const start = Date.parse("2026-12-27T18:00:00Z");
 const MIN = 60_000;
@@ -97,5 +97,28 @@ describe("channel tuner", () => {
 
   it("moves the live position on with the clock", () => {
     expect(livePosition({ ...(onAir("a", MIN) as Extract<TvTune, { status: "on_air" }>), receivedAt: start }, start + 30_000)).toBe(130);
+  });
+});
+
+describe("a paused channel", () => {
+  const air = (playKey: string): TunerState => ({ status: "on_air", playKey, tune: { status: "on_air", fileId: 7, itemId: "m", programId: playKey, title: playKey, startPosition: 0, slotEndAt: 0, serverTime: 0, receivedAt: 0 } });
+  const paused = air("a:1");
+
+  it("keeps the paused program when the next one comes on, or nothing does", () => {
+    expect(heldState(air("b:2"), paused, true)).toBe(paused);
+    expect(heldState({ status: "unavailable", reason: "between", retryAt: 1 }, paused, true)).toBe(paused);
+    expect(heldState({ status: "error", retryAt: 1 }, paused, true)).toBe(paused);
+  });
+
+  it("takes a newer measure of the same play, and a channel that is gone", () => {
+    const again = air("a:1");
+    expect(heldState(again, paused, true)).toBe(again);
+    expect(heldState({ status: "not_found" }, paused, true)).toEqual({ status: "not_found" });
+  });
+
+  it("follows the schedule once playing, and when nothing was playing", () => {
+    const next = air("b:2");
+    expect(heldState(next, paused, false)).toBe(next);
+    expect(heldState(next, { status: "tuning" }, true)).toBe(next);
   });
 });

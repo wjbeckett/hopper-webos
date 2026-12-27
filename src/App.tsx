@@ -979,6 +979,17 @@ export default function App() {
           event.preventDefault();
           return;
         }
+        // Live TV (#583), as Android TV's guide: Back goes to the top menu, and from there Home.
+        // A held Back takes one step: its repeats would otherwise go on Home from the menu.
+        if (section === "liveTv" && event.repeat) {
+          event.preventDefault();
+          return;
+        }
+        if (section === "liveTv" && !(activeElement instanceof HTMLElement && activeElement.closest(".tv-nav"))) {
+          focusTopNavigation(activeNav);
+          event.preventDefault();
+          return;
+        }
         if (section !== "home") {
           setSection("home");
           focusTopNavigation(nav.querySelector<HTMLElement>("[data-nav-primary='home']"));
