@@ -331,17 +331,27 @@ export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "index" | "code
   const sameLanguage = tracks.map((track, i) => ({ track, i })).filter(({ track }) => subtitleLanguageKey(track.language) === key);
   if (candidates.length === 0) return null;
   if (candidates.length === 1 && sameLanguage.length === 1) return candidates[0];
-  // A label that names this track and no other track in its language.
+  // A label that names one track and no other track in its language pairs the two, for every
+  // track of the language, so the order below never hands a labelled player track to another.
   const text = (value?: string | null) => value?.trim().toLowerCase() ?? "";
   const names = (track: Pick<AudioTrack, "title" | "embedded_title">) => [text(track.title), text(track.embedded_title)].filter(Boolean);
-  const own = names(tracks[position]);
-  const labelled = candidates.filter(i => { const label = text(element[i].label); return label && own.includes(label) && sameLanguage.every(({ track, i: at }) => at === position || !names(track).includes(label)); });
-  if (labelled.length === 1) return labelled[0];
-  // By order within the language: of every track, else of the ones the TV can decode.
-  for (const list of [sameLanguage, sameLanguage.filter(({ track }) => playable(track))]) {
-    if (list.length !== candidates.length) continue;
+  const labelledFor = (at: number) => {
+    const own = names(tracks[at]);
+    const labelled = candidates.filter(i => { const label = text(element[i].label); return label && own.includes(label) && sameLanguage.every(other => other.i === at || !names(other.track).includes(label)); });
+    return labelled.length === 1 ? labelled[0] : null;
+  };
+  const paired = new Map<number, number>();
+  for (const { i } of sameLanguage) { const match = labelledFor(i); if (match != null) paired.set(i, match); }
+  const mine = paired.get(position);
+  if (mine != null) return mine;
+  const taken = new Set(paired.values());
+  const open = candidates.filter(i => !taken.has(i));
+  const unpaired = sameLanguage.filter(({ i }) => !paired.has(i));
+  // By order within the language, among what labels left: of every track, else of the ones the TV can decode.
+  for (const list of [unpaired, unpaired.filter(({ track }) => playable(track))]) {
+    if (list.length !== open.length) continue;
     const at = list.findIndex(({ i }) => i === position);
-    return at >= 0 ? candidates[at] : null;
+    return at >= 0 ? open[at] : null;
   }
   return null;
 }

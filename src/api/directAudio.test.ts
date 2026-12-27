@@ -71,6 +71,14 @@ describe("elementAudioTrack by language (#666)", () => {
     expect(elementAudioTrack(pair, element, 1)).toBe(0);
   });
 
+  it("never gives a track the player's track that another track's label names", () => {
+    // An untitled default and a commentary; the player lists the commentary first.
+    const pair = [{ codec: "ac3", language: "eng", default: true }, { codec: "ac3", language: "eng", title: "Commentary" }];
+    const element = [{ language: "en", label: "Commentary" }, { language: "en", label: "" }];
+    expect(elementAudioTrack(pair, element, 1)).toBe(0);
+    expect(elementAudioTrack(pair, element, 0)).toBe(1);
+  });
+
   it("matches a label against the embedded title too", () => {
     const pair = [{ codec: "ac3", language: "eng", embedded_title: "Director" }, { codec: "ac3", language: "eng", embedded_title: "Stereo" }];
     expect(elementAudioTrack(pair, [{ language: "en", label: "stereo" }, { language: "en", label: "director" }], 1)).toBe(0);

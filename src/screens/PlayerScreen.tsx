@@ -1290,11 +1290,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const planned = plannedAudio?.index ?? Number(plannedAudio?.id.match(/audio:(\d+)$/)?.[1]);
       const shown = tracks.length ? currentAudioTrack(tracks, planned, playingEffectiveAudio.current) : undefined;
       const chosen = shown ? shown.index ?? tracks.indexOf(shown) : undefined;
-      if (isDirectPlay(next.plan) && !enableAudioTrack(video, chosen)) {
-        const defaultAt = Math.max(0, tracks.findIndex(track => track.default));
-        const fileDefault = tracks[defaultAt]?.index ?? defaultAt;
-        if (chosen != null && chosen !== fileDefault && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
-      }
+      // Not found in the TV's list: the file's default flag doesn't say which track the TV turned on,
+      // so the file goes over HLS, where Silo picks the track (once, as any failed direct play).
+      if (isDirectPlay(next.plan) && !enableAudioTrack(video, chosen) && chosen != null
+        && recoverStream.current({ classification: "audio_track_unmapped", message: "the chosen audio track could not be found in the file" })) return;
       // Paused by the viewer while it loaded (#357): stay on the first frame, with the controls up.
       // Another device's pause or hold (#526) leaves them as they are.
       if (pausedBeforeStart.current) {
