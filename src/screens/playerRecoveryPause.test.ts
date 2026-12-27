@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiError, NetworkError } from "../api/errors";
-import { replanPlaybackV3, reportProgress, startPlaybackV3 } from "../api/playback";
+import { replanPlaybackV3, reportProgress, startPlaybackV3, stopPlayback } from "../api/playback";
 import type { RemotePlayer } from "../control/hub";
 import { registerRemotePlayer } from "../control/hub";
 import type { Session, SiloItem } from "../types";
@@ -189,15 +189,26 @@ describe("what the next failure goes by", () => {
     expect(await starts()).toBe(true);
   });
 
-  it("is not a pause from before a seek that needs a new stream, when that stream fails before it plays", async () => {
+  it("is kept through a skip that needs a new stream, made while paused", async () => {
     await open(converted);
     await press("MediaPause", 19);
     await command({ name: "seek", seconds: 300 });
     expect(src()).toContain("/s/p2.");
-    expect(await starts()).toBe(true);
+    expect(await starts()).toBe(false);
     await tvError(3, false);
     await vi.waitFor(() => expect(src()).toContain("/s/p3."));
     expect(vi.mocked(reportProgress).mock.calls.slice(-1)[0][3]).toBe(false);
+    expect(await starts()).toBe(true);
+  });
+
+  it.each([["playing", false], ["paused and then played", true]])("is no pause for a skip that needs a new stream on a film that was %s", async (_name, paused) => {
+    await open(converted);
+    if (paused) {
+      await press("MediaPause", 19);
+      await press("MediaPlay", 415);
+    }
+    await command({ name: "seek", seconds: 300 });
+    expect(src()).toContain("/s/p2.");
     expect(await starts()).toBe(true);
   });
 
@@ -335,5 +346,49 @@ describe("what the next failure goes by", () => {
     if (!refused) expect(await starts()).toBe(false);
     await skip.answer();
     expect(await starts()).toBe(false);
+  });
+});
+
+describe("skips in place on a stream that was left paused (#625)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Paused, then a quality pick: the new stream stands on its first frame and never fires `playing`. */
+  async function pickWhilePaused() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    tvHls();
+    await open({ delivery: "server_transcode_hls", protocol: "hls" });
+    await press("MediaPause", 19);
+    await act(async () => { (vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer).command({ name: "set_quality", value: "720p" } as never); });
+    await wait(20);
+    await load();
+    const ranges = { length: 1, start: () => 0, end: () => 900 } as TimeRanges;
+    for (const [name, value] of [["buffered", ranges], ["seekable", ranges], ["readyState", 4]] as const) Object.defineProperty(video(), name, { configurable: true, get: () => value });
+  }
+  /** A skip that the video has finished. */
+  async function skip() {
+    await press("MediaFastForward", 417);
+    await act(async () => { video().dispatchEvent(new Event("seeked")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+  }
+
+  it("go on from where the last one landed, and so do a further pick and Back", async () => {
+    await pickWhilePaused();
+    await skip();
+    const first = video().currentTime;
+    expect(first).toBeGreaterThan(0);
+    await skip();
+    expect(video().currentTime).toBe(first * 2);
+    await act(async () => { (vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer).command({ name: "set_quality", value: "480p" } as never); });
+    await wait(20);
+    expect(vi.mocked(replanPlaybackV3).mock.calls.slice(-1)[0][3]).toBe(first * 2);
+  });
+
+  it("are what Back saves", async () => {
+    await pickWhilePaused();
+    await skip();
+    const landed = video().currentTime;
+    vi.mocked(stopPlayback).mockClear();
+    for (let i = 0; i < 3 && !vi.mocked(stopPlayback).mock.calls.length; i += 1) await press("GoBack", 461);
+    expect(vi.mocked(stopPlayback).mock.calls.slice(-1)[0][2]).toMatchObject({ position: landed });
   });
 });
