@@ -2164,7 +2164,7 @@ export default function App() {
   return (
     <>
     {channelLayer}
-    <div key="shell" className={`app-shell ${section === "library" || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
+    <div key="shell" className={`app-shell ${section === "library" || ((section === "favorites" || section === "watchlist") && route.name === "main" && !sectionBrowse) || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
       {section !== "settings" && section !== "profiles" && <TopNav
         active={section}
         libraries={inMenu}

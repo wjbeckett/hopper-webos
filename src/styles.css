@@ -3037,6 +3037,17 @@ textarea:hover:not(:focus) {
 /* The grid keeps 16 px inside its scroller for the focus ring, so its cards start at the edge. */
 .content-screen.library-screen:not(.home-screen), .content-screen.library-collections-screen:not(.home-screen) { padding-left: calc(var(--edge) - var(--space-16)); padding-right: calc(var(--edge) - var(--space-16)); }
 
+/* Favorites and Watchlist scroll inside the screen, below the top menu (in `.app-shell-library`), so
+   their cards are clipped under the menu as a library grid's are, never drawn beneath its text (#729). */
+.content-screen.personal-screen {
+  flex: 1 1 auto;
+  height: calc(100vh - 96px);
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
+}
+.content-screen.personal-screen::-webkit-scrollbar { display: none; }
+
 .content-screen.profile-selection-screen {
   display: flex;
   flex-direction: column;
