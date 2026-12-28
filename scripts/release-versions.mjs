@@ -41,13 +41,56 @@ export function previousRelease(releases, version, onHistory = () => true) {
 }
 
 /**
- * The candidates already made for `version` (tags v<version>-rc.N), drafts included, lowest
- * number first. A deleted one no longer counts.
+ * A release's candidate number for `version`: from its tag (v<version>-rc.N), else from the title
+ * the Release workflow gives it ("Hopper <version> RC N"). Null when it isn't one of that version's
+ * candidates. The title counts too because a published candidate can lose its tag: v1.6.0-rc.1
+ * showed "untagged-…" for a while, and a run that went by tags alone numbered the next build RC 1
+ * again.
+ */
+function candidateNumber(release, version) {
+  const tag = parseTag(release.tag_name);
+  if ((release.tag_name ?? "").startsWith(`v${version}-rc.`) && tag?.rc != null) return tag.rc;
+  const titled = /^Hopper (\d+\.\d+\.\d+) RC (\d+)$/.exec(release.name ?? "");
+  return titled && titled[1] === version ? Number(titled[2]) : null;
+}
+
+/**
+ * The candidates already made for `version` (tags v<version>-rc.N, or titled "Hopper <version>
+ * RC N"), drafts included, lowest number first. A deleted one no longer counts.
  */
 export function candidatesFor(releases, version) {
   return releases
-    .filter(release => release.tag_name.startsWith(`v${version}-rc.`) && parseTag(release.tag_name)?.rc != null)
-    .sort((a, b) => parseTag(a.tag_name).rc - parseTag(b.tag_name).rc);
+    .filter(release => candidateNumber(release, version) != null)
+    .sort((a, b) => candidateNumber(a, version) - candidateNumber(b, version));
+}
+
+/**
+ * The candidates for `version` whose tag isn't the one their number says (v<version>-rc.N): found
+ * by title only, such as a published candidate showing "untagged-…". The Release workflow stops
+ * on one rather than number or compare against a candidate it can't place.
+ */
+export function mistaggedCandidates(releases, version) {
+  return candidatesFor(releases, version).filter(release => release.tag_name !== `v${version}-rc.${candidateNumber(release, version)}`);
+}
+
+/** The candidate before `tag` (v1.6.0-rc.2 -> { tag: "v1.6.0-rc.1", label: "RC 1" }); null for RC 1 or a release. */
+export function previousCandidate(tag) {
+  const parsed = parseTag(tag);
+  if (!parsed || parsed.rc == null || parsed.rc < 2) return null;
+  const rc = parsed.rc - 1;
+  return { tag: `v${parsed.major}.${parsed.minor}.${parsed.patch}-rc.${rc}`, label: `RC ${rc}` };
+}
+
+/**
+ * A candidate's "New since RC N" list, for the banner: the lines of the pull requests merged since
+ * the previous candidate (`numbers`), Breaking first, then New and Changed, then Fixed, as the
+ * notes order their sections. `entries` are the notes' lines as { number, kind, line }; "none"
+ * (Behind the scenes) is left out. A list with nothing for viewers says so.
+ */
+export function newSinceSection(label, entries, numbers) {
+  const since = new Set(numbers);
+  const lines = ["breaking", "new", "fixed"].flatMap(kind => entries.filter(entry => entry.kind === kind && since.has(entry.number)).map(entry => entry.line));
+  return [`**New since ${label}**`, "", ...(lines.length ? lines : [`Nothing viewers will notice: only changes behind the scenes since ${label}.`]), ""];
 }
 
 /**
@@ -98,5 +141,5 @@ export function nextVersion(previous, kinds) {
 /** The next candidate's number for `version`: one more than the highest so far. */
 export function nextCandidate(releases, version) {
   const made = candidatesFor(releases, version);
-  return made.length ? parseTag(made[made.length - 1].tag_name).rc + 1 : 1;
+  return made.length ? candidateNumber(made[made.length - 1], version) + 1 : 1;
 }

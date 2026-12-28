@@ -20,8 +20,10 @@
 // Versions are compared by number, so 1.3.0 follows v1.2.670, the last release numbered by commit
 // count. Release candidates are pre-releases, so a candidate's notes, and the release it becomes,
 // cover everything since the last full release. With --prerelease the notes start with a
-// candidate banner and, from the second candidate on, a link to what changed since the last one,
-// between <!-- candidate --> markers that the Promote workflow removes. Each pull request's
+// candidate banner and, from the second candidate on, a "New since RC <n-1>" list (the lines of the
+// pull requests merged since the previous candidate's tag, v<version>-rc.<n-1>; left out with a
+// warning when that tag doesn't exist yet) and a link to what changed since the last one, between
+// <!-- candidate --> markers that the Promote workflow removes. Each pull request's
 // "## Release note" section (.github/pull_request_template.md) gives its line and section:
 //   Breaking: ...             -> Breaking changes, first
 //   New: ... / Changed: ...   -> New and improved
@@ -36,7 +38,7 @@
 //
 // Needs the GitHub CLI (`gh`), signed in or given GH_TOKEN, and a clone with full history.
 import { execFileSync } from "node:child_process";
-import { candidatesFor, highlight, nextCandidate, nextVersion, previousRelease, releaseNote } from "./release-versions.mjs";
+import { candidatesFor, highlight, mistaggedCandidates, newSinceSection, nextCandidate, nextVersion, previousCandidate, previousRelease, releaseNote } from "./release-versions.mjs";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all) => {
   if (arg.startsWith("--")) pairs.push([arg.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : "true"]);
@@ -60,8 +62,17 @@ const needsReleaseList = !args.previous || candidate;
 const releases = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`])).flat();
 
 // The candidates already made for this version, lowest number first; a new one is numbered after
-// them. A draft candidate counts too (a deleted one doesn't).
-const tagFor = v => candidate ? `v${v}-rc.${nextCandidate(releases, v)}` : `v${v}`;
+// them. A draft candidate counts too (a deleted one doesn't). One that has lost its tag stops the
+// script: numbering past it, or comparing against it, would be a guess.
+const tagFor = v => {
+  if (!candidate) return `v${v}`;
+  const lost = mistaggedCandidates(releases, v);
+  if (lost.length) {
+    for (const release of lost) console.error(`"${release.name}" has the tag ${release.tag_name || "(none)"}, not the one its number says. Set its tag on GitHub (edit the release) and run this again.`);
+    process.exit(1);
+  }
+  return `v${v}-rc.${nextCandidate(releases, v)}`;
+};
 if (version && args["print-tag"] === "true") {
   process.stdout.write(`${tagFor(version)}\n`);
   process.exit(0);
@@ -82,13 +93,16 @@ if (!previous) {
 const candidateRef = release => release.draft ? release.target_commitish : release.tag_name;
 const range = previous ? `${previous}..HEAD` : "HEAD";
 
-// Pull requests merged on main's first-parent line: merge commits, or squash commits ending "(#n)".
-const subjects = run("git", ["log", "--first-parent", "--pretty=%s", range]).split("\n").filter(Boolean);
-const numbers = [];
-for (const subject of subjects) {
-  const match = subject.match(/^Merge pull request #(\d+)/) ?? subject.match(/\(#(\d+)\)$/);
-  if (match && !numbers.includes(Number(match[1]))) numbers.push(Number(match[1]));
-}
+// Pull requests merged on main's first-parent line in `range`: merge commits, or squash commits ending "(#n)".
+const mergedIn = range => {
+  const found = [];
+  for (const subject of run("git", ["log", "--first-parent", "--pretty=%s", range]).split("\n").filter(Boolean)) {
+    const match = subject.match(/^Merge pull request #(\d+)/) ?? subject.match(/\(#(\d+)\)$/);
+    if (match && !found.includes(Number(match[1]))) found.push(Number(match[1]));
+  }
+  return found;
+};
+const numbers = mergedIn(range);
 
 const issueLabels = new Map();
 const labelsOfIssue = number => {
@@ -103,6 +117,8 @@ const labelsOfIssue = number => {
 // read stops the script: skipping it could give a patch release that should have been a minor one.
 const kinds = [];
 const sections = { breaking: [], new: [], fixed: [], behind: [], highlights: [] };
+// Every line under Breaking changes, New and improved and Fixed, for a candidate's "New since" list.
+const entries = [];
 for (const number of numbers.sort((a, b) => a - b)) {
   let pr;
   try { pr = api(`repos/${repo}/pulls/${number}`); } catch (error) {
@@ -121,7 +137,10 @@ for (const number of numbers.sort((a, b) => a - b)) {
   if (note) {
     kinds.push(note.kind);
     if (note.kind === "none") sections.behind.push(`- ${title} ${refs}`);
-    else sections[note.kind].push(`- ${note.text} ${refs}`);
+    else {
+      sections[note.kind].push(`- ${note.text} ${refs}`);
+      entries.push({ number, kind: note.kind, line: `- ${note.text} ${refs}` });
+    }
     continue;
   }
   const line = `- ${title} ${refs}`;
@@ -131,6 +150,7 @@ for (const number of numbers.sort((a, b) => a - b)) {
     : "none";
   kinds.push(kind);
   (kind === "none" ? sections.behind : sections[kind]).push(line);
+  if (kind !== "none") entries.push({ number, kind, line });
 }
 
 if (!version) {
@@ -161,6 +181,16 @@ if (candidate) {
     `> **Release candidate ${tag.slice(tag.lastIndexOf(".") + 1)}.** A test build of the next release. Please report problems in the app (Settings → Support & About → Report a Problem) or in an issue.`,
     ""
   );
+  // From RC 2 on: what the pull requests merged since the previous candidate's tag changed for
+  // viewers. A previous candidate without its tag (a draft not yet published, or one that lost it)
+  // gives no list rather than a guessed one.
+  const before = previousCandidate(tag);
+  if (before) {
+    let tagged = false;
+    try { run("git", ["rev-parse", "-q", "--verify", `refs/tags/${before.tag}^{commit}`]); tagged = true; } catch { tagged = false; }
+    if (tagged) out.push(...newSinceSection(before.label, entries, mergedIn(`${before.tag}..HEAD`)));
+    else console.error(`${process.env.GITHUB_ACTIONS ? "::warning::" : "Warning: "}There is no tag ${before.tag}, so the notes have no "New since ${before.label}" list. Fetch the tags, or publish ${before.label} first.`);
+  }
   const last = candidates[candidates.length - 1];
   if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...${tag}`, "");
   out.push("<!-- /candidate -->", "");

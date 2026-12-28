@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DISCORD_LIMIT, discordMessage, noteSections } from "./discord-release.mjs";
+import { DISCORD_LIMIT, discordMessage, newSince, noteSections } from "./discord-release.mjs";
 
 const url = "https://github.com/wjbeckett/hopper-webos/releases/tag/v1.3.0";
 
@@ -118,5 +118,62 @@ describe("discordMessage", () => {
     expect(content.length).toBeLessThanOrEqual(DISCORD_LIMIT);
     expect(content).toMatch(/…and \d+ more/);
     expect(content.endsWith(`<${url}>`)).toBe(true);
+  });
+});
+
+describe("New since the previous candidate", () => {
+  const rc2 = (list) => [
+    "<!-- candidate -->",
+    "> **Release candidate 2.** A test build of the next release.",
+    "",
+    ...list,
+    "**Changed since Hopper 1.6.0 RC 1:** https://github.com/wjbeckett/hopper-webos/compare/v1.6.0-rc.1...v1.6.0-rc.2",
+    "",
+    "<!-- /candidate -->",
+    "",
+    "## Highlights",
+    "",
+    "- Live TV. (#657; #583)",
+    "",
+    "## New and improved",
+    "",
+    "- OK only shows the controls. (#691)",
+    ""
+  ].join("\n");
+  const listed = ["**New since RC 1**", "", "- OK only shows the controls. (#691)", "- Back returns to the extra. (#692; #559)", ""];
+
+  it("reads the list from the banner, without PR numbers", () => {
+    expect(newSince(rc2(listed))).toEqual({ since: "RC 1", items: ["OK only shows the controls.", "Back returns to the extra."] });
+    expect(newSince(rc2(listed).replace(/\n/g, "\r\n"))?.items).toHaveLength(2);
+  });
+
+  it("is null without one, and empty when only changes behind the scenes came since", () => {
+    expect(newSince(rc2([]))).toBeNull();
+    expect(newSince(rc2(["**New since RC 1**", "", "Nothing viewers will notice: only changes behind the scenes since RC 1.", ""]))).toEqual({ since: "RC 1", items: [] });
+  });
+
+  it("puts the list in a candidate's post before Highlights, and keeps it out of the counts", () => {
+    const { content } = discordMessage({ name: "Hopper 1.6.0 RC 2", url, body: rc2(listed), candidate: true });
+    expect(content.split("\n\n").slice(0, 4)).toEqual([
+      "## Hopper 1.6.0 RC 2 is ready to test",
+      "Changed since Hopper 1.6.0 RC 1: <https://github.com/wjbeckett/hopper-webos/compare/v1.6.0-rc.1...v1.6.0-rc.2>",
+      "### New since RC 1\n- OK only shows the controls.\n- Back returns to the extra.",
+      "### Highlights\n- Live TV."
+    ]);
+    expect(content).toContain("In all, 1 improvement.");
+  });
+
+  it("leaves it out of a full release's post and when nothing came since", () => {
+    expect(discordMessage({ name: "Hopper 1.6.0", url, body: rc2(listed) }).content).not.toContain("New since");
+    const quiet = rc2(["**New since RC 1**", "", "Nothing viewers will notice: only changes behind the scenes since RC 1.", ""]);
+    expect(discordMessage({ name: "Hopper 1.6.0 RC 2", url, body: quiet, candidate: true }).content).not.toContain("New since");
+  });
+
+  it("trims a long list to Discord's limit", () => {
+    const long = ["**New since RC 1**", "", ...Array.from({ length: 60 }, (_, i) => `- Change ${i} with a fairly long description of what it does for viewers. (#${i})`), ""];
+    const { content } = discordMessage({ name: "Hopper 1.6.0 RC 2", url, body: rc2(long), roleId: "456", candidate: true });
+    expect(content.length).toBeLessThanOrEqual(DISCORD_LIMIT);
+    expect(content).toMatch(/### New since RC 1\n[\s\S]*…and \d+ more/);
+    expect(content.endsWith("in a GitHub issue.")).toBe(true);
   });
 });
