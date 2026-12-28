@@ -256,3 +256,27 @@ describe("choosing something else while the party plays", () => {
     expect(secondaryOf(room({ selectedContentId: "c" }))).not.toBe("choose-something-else");
   });
 });
+
+describe("a title this profile can't see (#549)", () => {
+  const guest = room({ selfRole: "guest", selfCanManageRoom: false, selectedContentId: "c", members: [member({ isHost: true, displayName: "Ana" }), member({ userId: "2", isSelf: true })] });
+  const host = room({ selectedContentId: "c" });
+
+  it("offers a guest nothing to ready up for or return to", () => {
+    expect(primaryAction(guest, caps)).toEqual({ kind: "ready", isReady: false });
+    expect(primaryAction(guest, caps, [], false, true)).toEqual({ kind: "none" });
+    expect(primaryAction({ ...guest, phase: "playing" }, caps, [], false, true)).toEqual({ kind: "none" });
+    expect(secondaryAction(guest, primaryAction(guest, caps, [], false, true))).toBe("suggest");
+  });
+
+  it("leaves the host Start and Change title", () => {
+    expect(primaryAction(host, caps, [], false, true)).toEqual({ kind: "start" });
+    expect(primaryAction({ ...host, phase: "playing" }, caps, [], false, true)).toEqual({ kind: "return-to-playback" });
+  });
+
+  it("names the title only as one you can't see, and says who picks again", () => {
+    expect(lobbyHero(guest, [], true).title).toBe("A title you can't see");
+    expect(lobbyHero(guest).title).toBeNull();
+    expect(lobbyBanner(guest, false, true)).toBe("This title isn't available to your profile. Ana will need to pick something else.");
+    expect(lobbyBanner(host, true, true)).toBe("This title isn't available to your profile. Choose something else so everyone can watch.");
+  });
+});

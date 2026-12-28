@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answeredWith, apiError, authExpired, errorReason, errorStatus, errorText, mayPass, NetworkError, PlainError, refusalText, responseError } from "./errors";
+import { accessRefused, answeredWith, ApiError, apiError, authExpired, errorReason, errorStatus, errorText, mayPass, NetworkError, PlainError, refusalText, responseError } from "./errors";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -81,5 +81,21 @@ describe("the line shown", () => {
     expect(refusalText(apiError("/profiles", 503, '{"detail":"dependency down"}'), what)).toBe(`${what} ${TROUBLE}`);
     expect(refusalText(apiError("/profiles", 409), what)).toBe(`${what} Something changed on the server. Try again.`);
     expect(refusalText(authExpired("/profiles"), what)).toContain("Sign in again.");
+  });
+});
+
+describe("accessRefused (#549)", () => {
+  it("counts 404, 410 and a 403 that is not a stale profile proof", () => {
+    expect(accessRefused(new ApiError({ status: 404, path: "/catalog/items/a" }))).toBe(true);
+    expect(accessRefused(new ApiError({ status: 410, path: "/catalog/items/a" }))).toBe(true);
+    expect(accessRefused(new ApiError({ status: 403, path: "/catalog/items/a", code: "forbidden" }))).toBe(true);
+    expect(accessRefused(new ApiError({ status: 403, path: "/catalog/items/a", code: "profile_verification_required" }))).toBe(false);
+  });
+
+  it("never counts no answer, a server fault or a failed refresh", () => {
+    expect(accessRefused(new NetworkError())).toBe(false);
+    expect(accessRefused(new ApiError({ status: 500, path: "/catalog/items/a" }))).toBe(false);
+    expect(accessRefused(new ApiError({ status: 401, path: "/catalog/items/a" }))).toBe(false);
+    expect(accessRefused(new ApiError({ status: 404, path: "/auth/refresh" }))).toBe(false);
   });
 });
