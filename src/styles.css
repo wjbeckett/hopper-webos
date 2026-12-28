@@ -4901,6 +4901,9 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
   z-index: 5;
   display: grid;
   grid-template-columns: 560px minmax(0, 1fr);
+  /* One row the height of the screen. Chrome 68 (webOS 5) grows the implicit auto row to the
+     longest pane, which pushes the end of the rail off the screen (#710). */
+  grid-template-rows: minmax(0, 1fr);
   column-gap: var(--space-48);
   align-items: start;
   max-width: none;

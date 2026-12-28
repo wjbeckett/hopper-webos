@@ -15,11 +15,13 @@ type Schedule = Pick<SiloItem, "AirTime" | "AirTimezone">;
 /** `date` and wall-clock `time` in `zone` as an instant. */
 function instantIn(zone: string, date: Date, hours: number, minutes: number) {
   const wall = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes);
-  const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  // hour12, not hourCycle: Chrome 68 (webOS 5) ignores hourCycle and gives a 12-hour clock (#710).
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour12: false, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
   /** What the zone's clocks are ahead of UTC by at `instant`. */
   const ahead = (instant: number) => {
     const part = (type: string) => Number(clock.formatToParts(instant).find(item => item.type === type)?.value);
-    return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute")) - instant;
+    // With hour12 off, some engines write midnight as 24.
+    return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour") % 24, part("minute")) - instant;
   };
   // Twice, because the first guess can be on the other side of a clock change.
   return wall - ahead(wall - ahead(wall));

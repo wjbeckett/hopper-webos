@@ -1,3 +1,5 @@
+// First, so the stand-ins for webOS 5 exist before any app code runs (#710).
+import "./platform/legacyPolyfills";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -26,7 +28,7 @@ if (/Web0S|webOS/i.test(navigator.userAgent)) document.documentElement.classList
 (window as Window & { __hopperBuild?: { version: string; commit: string } }).__hopperBuild = { version: __APP_VERSION__, commit: __APP_COMMIT__ };
 // This TV's Reduce Motion choice, on the page before the app is drawn.
 applyReduceMotion();
-// webOS 6 (Chrome 79) has no flex gap; it gets a stand-in stylesheet (platform/flexGap).
+// webOS 5 and 6 (Chrome 68 and 79) have no flex gap; it gets a stand-in stylesheet (platform/flexGap).
 loadFlexGapFallback();
 // Asked now so the answer is in before the first playback request (platform/displayHdr).
 void probeDisplayHdr();

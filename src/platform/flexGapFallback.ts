@@ -2,7 +2,7 @@ import postcss, { type AtRule, type Container, type Root, type Rule } from "post
 
 /**
  * Build-time only (vite.config.ts): makes the stylesheet that stands in for flex `gap` on TVs
- * whose browser ignores it. Flex `gap` arrived in Chrome 84; webOS 6 runs Chrome 79. Grid `gap`
+ * whose browser ignores it. Flex `gap` arrived in Chrome 84; webOS 5 and 6 run Chrome 68 and 79. Grid `gap`
  * works there and is left alone.
  *
  * Each rule that puts a gap on a flex container gets a margin rule for its children, in the

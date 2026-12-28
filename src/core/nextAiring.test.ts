@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatAirDate } from "./episodeLabel";
 import { airingDay, airingSeasons, nextAiringDay, nextEpisodeText, onViewersDay } from "./nextAiring";
 
@@ -19,6 +19,31 @@ describe("the viewer's day an episode airs on (#455)", () => {
     expect(airingDay("2026-12-01", show, "UTC")).toBe("2026-12-02");
     // 8 March 2026, the day the clocks go forward: 03:30 is 07:30 UTC.
     expect(airingDay("2026-03-08", { AirTime: "03:30", AirTimezone: "America/New_York" }, "America/Los_Angeles")).toBe("2026-03-07");
+  });
+
+  describe("on older engines (#710)", () => {
+    const Native = Intl.DateTimeFormat;
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Intl as Chrome 68 (webOS 5) has it: hourCycle ignored, and midnight written as 24 with hour12 off. */
+    function oldIntl() {
+      vi.spyOn(Intl, "DateTimeFormat").mockImplementation(((locale?: string, options: Intl.DateTimeFormatOptions = {}) => {
+        const { hourCycle: _ignored, ...rest } = options;
+        const format = new Native(locale, rest);
+        const formatToParts = (instant?: number | Date) => format.formatToParts(instant).map(part =>
+          part.type === "hour" && rest.hour12 === false && Number(part.value) === 0 ? { ...part, value: "24" } : part);
+        return Object.assign(Object.create(format), { formatToParts });
+      }) as unknown as typeof Intl.DateTimeFormat);
+    }
+
+    it("still moves the date with the network's time", () => {
+      oldIntl();
+      expect(airingDay("2026-12-24", NEW_YORK, "Australia/Sydney")).toBe("2026-12-25");
+      expect(airingDay("2026-12-25", { AirTime: "00:30", AirTimezone: "Asia/Tokyo" }, "Europe/London")).toBe("2026-12-24");
+      expect(airingDay("2026-12-01", { AirTime: "19:30", AirTimezone: "America/New_York" }, "UTC")).toBe("2026-12-02");
+      // 1 pm in New York is 6 pm UTC: a 12-hour clock read as 1 am put it on the next day.
+      expect(airingDay("2026-12-24", { AirTime: "13:00", AirTimezone: "America/New_York" }, "UTC")).toBe("2026-12-24");
+    });
   });
 
   it("leaves a date alone without a time, a zone, or a zone the TV knows", () => {

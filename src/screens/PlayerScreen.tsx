@@ -150,6 +150,10 @@ const CHAPTER_SLEEP_TICK_MS = 200;
 const SLEEP_GROUP_MS = 5000;
 const CLEAN_SEEK_HOLD_THRESHOLD_MS = 300;
 const NEXT_UP_COUNTDOWN_SECONDS = 10;
+/** CSS clamp() needs Chrome 79; webOS 5 (Chrome 68) drops a style that uses it (#710). */
+const CSS_CLAMP = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("left", "clamp(1px, 2px, 3px)");
+/** Where the scrub preview sits: under the playhead, kept 168px from each end where clamp() exists. */
+const scrubPreviewLeft = (fraction: number) => CSS_CLAMP ? `clamp(168px, ${fraction * 100}%, calc(100% - 168px))` : `${fraction * 100}%`;
 // Marker band colors mirror TvPlayerScrubber's track bands.
 const BAND_COLORS: Record<string, string> = { intro: "#22D3EE", recap: "#8BC34A", credits: "#FFB74D", preview: "#BA68C8" };
 
@@ -4942,7 +4946,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null || timelineOnly.current} data-focused={scrubberFocused || timelineOnly.current}
           role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
           onFocus={() => setScrubberFocused(true)} onBlur={() => setScrubberFocused(false)}>
-          {tileSeconds != null && (previewCard || scanRate != null) ? <div className="scrub-preview-stack" data-fast={scanRate != null} style={{ left: `clamp(168px, ${playedFraction * 100}%, calc(100% - 168px))` }}>
+          {tileSeconds != null && (previewCard || scanRate != null) ? <div className="scrub-preview-stack" data-fast={scanRate != null} style={{ left: scrubPreviewLeft(playedFraction) }}>
             {previewCard ? <div className="scrub-preview-card">
               <div className="trickplay-frame" style={previewCard} />
               <span className="scrub-preview-time">{formatClock(tileSeconds)}</span>

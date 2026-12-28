@@ -100,7 +100,7 @@ Write the fix following `CLAUDE.md`. The rules that most often catch a fix out:
 - **One issue per PR.** Leave unrelated cleanup alone, and mention it instead.
 - **Layering.** No raw API URLs in UI components. Native Silo API only.
 - **Remote first.** Every control reachable by D-pad, and one OK press triggers one action.
-- **Chrome 87.** No CSS `:has()`. SVG transforms need `transform-box: fill-box`.
+- **Chrome 68 (webOS 5) is the oldest.** No CSS `:has()`. SVG transforms need `transform-box: fill-box`. A built-in newer than Chrome 68 needs a guard or a stand-in in `src/platform/legacyPolyfills.ts` (CLAUDE.md, "webOS runtime gotchas").
 - **`services/pairing` is Node 12.** ES5-style: no optional chaining, no `??`.
 - **Nothing personal.** No server URLs, tokens or private library screenshots.
 

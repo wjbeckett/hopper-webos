@@ -1,5 +1,5 @@
 /**
- * Flex `gap` arrived in Chrome 84, and webOS 6 runs Chrome 79. On a browser without it the
+ * Flex `gap` arrived in Chrome 84, and webOS 5 and 6 run Chrome 68 and 79. On a browser without it the
  * build's stand-in stylesheet (`flex-gap.css`, made by platform/flexGapFallback.ts) is loaded
  * ahead of the main one. Browsers with flex gap never load it.
  */

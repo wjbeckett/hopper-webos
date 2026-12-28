@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolveBuildVersion } from "./src/platform/buildVersion";
-import { classicScriptsHtml } from "./src/platform/classicScripts";
+import { classicScriptsHtml, isolateChunk } from "./src/platform/classicScripts";
+import { cssMathFallback } from "./src/platform/cssMathFallback";
 import { licensesText, readLicenses, unlistedPackages } from "./scripts/licenses.mjs";
 import { flexGapFallback } from "./src/platform/flexGapFallback";
 
@@ -54,7 +55,8 @@ export default defineConfig({
       }
     },
     {
-      // The stand-in for flex gap on Chrome 79 (webOS 6), loaded only there (platform/flexGap.ts).
+      // The stand-in for flex gap on Chrome 68 and 79 (webOS 5 and 6), loaded only where flex gap is
+      // missing (platform/flexGap.ts), and plain values ahead of CSS min/max/clamp for webOS 5.
       // After Vite's own plugins: with cssCodeSplit off, Vite emits the one stylesheet in its
       // generateBundle.
       name: "hopper-flex-gap-fallback",
@@ -63,15 +65,26 @@ export default defineConfig({
       generateBundle(_options, bundle) {
         const css = Object.values(bundle).filter(file => file.type === "asset" && file.fileName.endsWith(".css"));
         if (css.length !== 1) this.error(`expected one stylesheet in the bundle, found ${css.length}`);
-        const source = (css[0] as { source: string | Uint8Array }).source;
-        this.emitFile({ type: "asset", fileName: "flex-gap.css", source: flexGapFallback(typeof source === "string" ? source : new TextDecoder().decode(source)) });
+        const asset = css[0] as { source: string | Uint8Array };
+        const text = typeof asset.source === "string" ? asset.source : new TextDecoder().decode(asset.source);
+        // webOS 5 (Chrome 68) has no CSS min(), max() or clamp() and drops every declaration that
+        // uses one, so both stylesheets get a plain one ahead of each (platform/cssMathFallback.ts).
+        asset.source = cssMathFallback(text);
+        this.emitFile({ type: "asset", fileName: "flex-gap.css", source: cssMathFallback(flexGapFallback(text)) });
       }
     },
     {
-      // webOS 6 won't load an installed app's module scripts or crossorigin tags (#223), so the
+      // webOS 5 and 6 won't load an installed app's module scripts or crossorigin tags (#223), so the
       // built page loads the SystemJS chunks with plain scripts (platform/classicScripts.ts).
       name: "hopper-classic-scripts",
       apply: "build",
+      // Each chunk's top-level helpers in a scope of its own (isolateChunk, webOS 5).
+      generateBundle: {
+        order: "post",
+        handler(_options, bundle) {
+          for (const file of Object.values(bundle)) if (file.type === "chunk") file.code = isolateChunk(file.code);
+        }
+      },
       transformIndexHtml: {
         order: "post",
         handler: html => classicScriptsHtml(html, readFileSync(resolve(__dirname, "node_modules/systemjs/dist/s.min.js"), "utf8"))
@@ -128,10 +141,12 @@ export default defineConfig({
     }
   },
   build: {
-    // webOS 6 (Chrome 79) is the oldest supported TV. esbuild lowers newer syntax (optional
-    // chaining, ??) and simple CSS such as `inset: 0` for it; see docs/DECISIONS.md.
-    target: "chrome79",
-    // SystemJS chunks, not ES modules: webOS 6 won't load an installed app's module scripts (#223).
+    // webOS 5 (Chrome 68) is the oldest supported TV (#710). esbuild lowers newer syntax (class
+    // fields, optional chaining, ??) and simple CSS such as `inset: 0` for
+    // it; library functions newer than Chrome 68 come from platform/legacyPolyfills.ts. See
+    // docs/DECISIONS.md.
+    target: "chrome68",
+    // SystemJS chunks, not ES modules: webOS 5 and 6 won't load an installed app's module scripts (#223).
     // Lazy screens and hls.js stay separate files. One stylesheet, linked from index.html, so no
     // chunk loads CSS of its own.
     cssCodeSplit: false,

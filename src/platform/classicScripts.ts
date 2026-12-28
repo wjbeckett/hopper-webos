@@ -1,5 +1,5 @@
 /**
- * webOS 6 (Chrome 79) won't load an installed app's own files in CORS mode (#223). An installed
+ * webOS 5 and 6 (Chrome 68 and 79) won't load an installed app's own files in CORS mode (#223). An installed
  * app's page is a file:// page, and Chrome 79 allows CORS requests only to http(s), data and
  * chrome URLs, so `<script type="module">` and any tag with `crossorigin` are blocked there. The
  * page then stays on the splash for good: the splash is inline, the app never starts. webOS 22
@@ -15,7 +15,7 @@ const MODULE_SCRIPT = /[ \t]*<script type="module" crossorigin src="([^"]+)"><\/
 const MODULE_PRELOAD = /[ \t]*<link rel="modulepreload"[^>]*>\n?/g;
 
 /**
- * Two changes to SystemJS, run in the page right after it. ES5, for Chrome 79.
+ * Two changes to SystemJS, run in the page right after it. ES5, for Chrome 68.
  *
  * - SystemJS marks a chunk crossorigin unless its URL starts with `location.origin + "/"`. An
  *   installed webOS app's origin need not match its file:///media/... path, and every chunk is the
@@ -68,6 +68,16 @@ export function patchSystem() {
       });
     });
   };
+}
+
+/**
+ * For Chrome 68 (webOS 5, #710) esbuild lowers class fields, and Rollup puts its helpers ahead of
+ * `System.register` as top-level `var`s. In a plain script those are globals every chunk shares:
+ * a lazy chunk's helper can replace the main chunk's of the same minified name. A chunk with
+ * anything ahead of `System.register` gets a function of its own around it.
+ */
+export function isolateChunk(code: string) {
+  return code.startsWith("System.register(") ? code : `(function(){\n${code}\n})();\n`;
 }
 
 const SYSTEM_PATCH = `(${patchSystem.toString()})();`;
