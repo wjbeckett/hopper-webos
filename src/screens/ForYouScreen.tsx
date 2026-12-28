@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import { useCallback, useEffect, useState } from "react";
 import { getForYouRails } from "../api/silo";
 import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
@@ -64,7 +65,7 @@ export function ForYouScreen({
       emptyMark="✦"
       emptyTitle="Nothing to recommend yet"
       emptyDescription="As you watch more, personalized picks will appear here."
-      restoreKey={`for-you|${session.serverUrl}|${session.profileId ?? ""}`}
+      restoreKey={`for-you|${profileScope(session)}`}
     />
     </RecommendationsContext.Provider>
   );

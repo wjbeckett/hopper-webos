@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAudiobookGroupsPage, imageUrl } from "../api/silo";
 import { ApiError, errorText } from "../api/errors";
@@ -46,7 +47,7 @@ export function AudiobookGroupsScreen({ session, library, kind, onOpen }: {
   const focusIndex = useRef<number | null>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
-  const scopeKey = `${session.serverUrl}|${session.profileId ?? ""}|${library.id}|${kind}`;
+  const scopeKey = `${profileScope(session)}|${library.id}|${kind}`;
 
   useEffect(() => {
     let alive = true;

@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import { localDolbyVisionEnabled, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
 import { advertisableDolbyVisionProfiles } from "../platform/dolbyVision";
@@ -93,7 +94,7 @@ export type BandwidthProbeSettings = { automatic: boolean; maxAgeSeconds: number
 const probeSettings = new Map<string, BandwidthProbeSettings>();
 
 async function playbackInstallationId(session: Session): Promise<string> {
-  const key = `${session.serverUrl}|${session.profileId ?? ""}`;
+  const key = profileScope(session);
   const cached = installations.get(key);
   if (cached) {
     // Another server may have been in use since: its feature list must not gate this one's requests.
@@ -147,11 +148,11 @@ export function pinMediaFile(pin: boolean, preparation?: { roomId: string; trans
 /** The server's speed-test settings for this sign-in, reading the capabilities once. */
 export async function bandwidthProbeSettings(session: Session): Promise<BandwidthProbeSettings> {
   await playbackInstallationId(session);
-  return probeSettings.get(`${session.serverUrl}|${session.profileId ?? ""}`) ?? { automatic: true, maxAgeSeconds: null, targetKbps: null };
+  return probeSettings.get(profileScope(session)) ?? { automatic: true, maxAgeSeconds: null, targetKbps: null };
 }
 
 function cachedInstallationId(session: Session): string {
-  const key = `${session.serverUrl}|${session.profileId ?? ""}`;
+  const key = profileScope(session);
   const id = installations.get(key);
   if (!id) throw new Error("Playback installation has not been negotiated.");
   return id;
@@ -858,7 +859,7 @@ function requirePlan(decision: Decision): PlaybackPlan {
 const WATCH_CACHE_MS = 60_000;
 const watchCache = new Map<string, { at: number; value: Promise<WatchDetail> }>();
 
-const watchKey = (session: Session, item: SiloItem) => `${session.serverUrl}|${session.profileId ?? ""}|${item.LibraryId ?? ""}|${item.Id}`;
+const watchKey = (session: Session, item: SiloItem) => `${profileScope(session)}|${item.LibraryId ?? ""}|${item.Id}`;
 
 export function getWatchDetail(session: Session, item: SiloItem, options?: { fresh?: boolean }): Promise<WatchDetail> {
   // A title read in a library (#230) may list fewer versions, so it is cached apart from the same

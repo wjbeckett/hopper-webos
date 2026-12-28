@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import { useEffect, useState } from "react";
 import { getMetadataAiOnView, type MetadataAiOnView } from "../api/silo";
 import type { Session } from "../types";
@@ -6,7 +7,7 @@ import type { Session } from "../types";
 const metadataAiOnView = new Map<string, Promise<MetadataAiOnView>>();
 
 export function useMetadataAiOnView(session: Session) {
-  const key = `${session.serverUrl}|${session.profileId ?? ""}`;
+  const key = profileScope(session);
   const [onView, setOnView] = useState<MetadataAiOnView>("off");
   useEffect(() => {
     let alive = true;

@@ -117,9 +117,13 @@ export type AccentChoice = "server" | "none" | string;
 const PROFILE_KEY = "hopper-profile-accent-v1";
 export const ACCENT_CHANGED_EVENT = "hopper-accent-changed";
 
-function profileStoreKey(serverUrl: string, profileId: string) {
-  return `${serverUrl}|${profileId}`;
+/** An account's profile in the store (#558: profile IDs are only unique within an account). */
+function profileStoreKey(serverUrl: string, userId: string, profileId: string) {
+  return `${serverUrl}|${userId}|${profileId}`;
 }
+
+/** The key before the account was part of it. */
+const legacyStoreKey = (serverUrl: string, profileId: string) => `${serverUrl}|${profileId}`;
 
 function readProfileStore(): Record<string, string> {
   try {
@@ -128,34 +132,48 @@ function readProfileStore(): Record<string, string> {
   } catch { return {}; }
 }
 
-export function profileAccentChoice(serverUrl: string, profileId: string | undefined): AccentChoice {
+function writeProfileStore(store: Record<string, string>) {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(store)); } catch { /* Storage blocked: the choice applies until the app closes. */ }
+}
+
+export function profileAccentChoice(serverUrl: string, userId: string, profileId: string | undefined): AccentChoice {
   if (!profileId) return "server";
-  const stored = readProfileStore()[profileStoreKey(serverUrl, profileId)];
+  const store = readProfileStore();
+  const key = profileStoreKey(serverUrl, userId, profileId);
+  const legacy = legacyStoreKey(serverUrl, profileId);
+  // A pick saved before accounts were part of the key goes to the first account that reads it.
+  if (userId && !(key in store) && legacy in store) {
+    store[key] = store[legacy];
+    delete store[legacy];
+    writeProfileStore(store);
+  }
+  const stored = store[key];
   if (stored === "none") return "none";
   return normalizeHex(stored) ?? "server";
 }
 
-export function setProfileAccentChoice(serverUrl: string, profileId: string, choice: AccentChoice) {
+export function setProfileAccentChoice(serverUrl: string, userId: string, profileId: string, choice: AccentChoice) {
   const store = readProfileStore();
-  const key = profileStoreKey(serverUrl, profileId);
+  const key = profileStoreKey(serverUrl, userId, profileId);
   const hex = normalizeHex(choice);
   if (choice === "none") store[key] = "none";
   else if (hex) store[key] = hex;
   else delete store[key];
-  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(store)); } catch { /* Storage blocked: the choice applies until the app closes. */ }
+  delete store[legacyStoreKey(serverUrl, profileId)];
+  writeProfileStore(store);
   window.dispatchEvent(new Event(ACCENT_CHANGED_EVENT));
 }
 
-/** Forgets the accent picks of these profiles (#181: signing out of their account). */
-export function forgetProfileAccents(serverUrl: string, profileIds: string[]) {
+/** Forgets the accent picks of these profiles of an account (#181: signing out of it), and any saved before accounts were part of the key. */
+export function forgetProfileAccents(serverUrl: string, userId: string, profileIds: string[]) {
   const store = readProfileStore();
   let changed = false;
   for (const id of profileIds) {
-    const key = profileStoreKey(serverUrl, id);
-    if (key in store) { delete store[key]; changed = true; }
+    for (const key of [profileStoreKey(serverUrl, userId, id), legacyStoreKey(serverUrl, id)]) {
+      if (key in store) { delete store[key]; changed = true; }
+    }
   }
-  if (!changed) return;
-  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(store)); } catch { /* Storage blocked: nothing more to do. */ }
+  if (changed) writeProfileStore(store);
 }
 
 /** The accent to show: the profile's choice on this TV, else the server's. */

@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ShuffleButton, useShuffle } from "../components/ShuffleButton";
@@ -117,7 +118,7 @@ function buildFilterGroups(selection: FilterSelection): CatalogQueryGroup[] {
 
 /** One browse screen: what focus and a chosen genre are remembered under while an item is open. */
 function browseSurfaceKey(session: Session, libraryKey: string, typeKey: string, collectionId: string | undefined, presetKey: string | undefined) {
-  return `${session.serverUrl}|${session.profileId ?? ""}|${libraryKey}|${typeKey}|${collectionId ?? ""}|${presetKey ?? ""}`;
+  return `${profileScope(session)}|${libraryKey}|${typeKey}|${collectionId ?? ""}|${presetKey ?? ""}`;
 }
 
 function sortItems(items: SiloItem[], sort: BrowseSort, order: SortOrder) {
@@ -287,7 +288,7 @@ export function LibraryScreen({
   const itemTypesKey = itemTypes?.join(",") ?? "";
   const browseType = itemTypes?.length === 1 ? itemTypes[0] : undefined;
   const browseTypeKey = browseType ?? "";
-  const browseRequestKey = `${session.serverUrl}|${session.profileId ?? ""}|${browseLibraryKey}|${browseTypeKey}|${sort}|${order}|${filterGroupsKey}|${matchAll}|${namePrefix ?? ""}|${reloadNonce}|${collection?.id ?? ""}|${presetKey ?? ""}`;
+  const browseRequestKey = `${profileScope(session)}|${browseLibraryKey}|${browseTypeKey}|${sort}|${order}|${filterGroupsKey}|${matchAll}|${namePrefix ?? ""}|${reloadNonce}|${collection?.id ?? ""}|${presetKey ?? ""}`;
   const prefsKey = persistsPrefs ? browsePrefsKey(session, browseLibraryKey, browseType) : null;
   const [appliedPrefsKey, setAppliedPrefsKey] = useState(prefsKey);
   const [preserve, setPreserve] = useState(() => readPreserve(prefsKey));

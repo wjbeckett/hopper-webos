@@ -45,7 +45,7 @@ const { customRow } = await import("../core/newRow");
 const { cachedHomeRails, storeHomeRails } = await import("../core/homeRailsCache");
 let count = 0;
 let session: Session;
-const localKey = () => `silo-webos-home-sections.${session.serverUrl}.p1`;
+const localKey = () => `silo-webos-home-sections.${session.serverUrl}.u.p1`;
 const ids = (rows: { id: string }[]) => rows.map(row => row.id);
 
 beforeEach(() => {

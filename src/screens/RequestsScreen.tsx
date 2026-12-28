@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TvButton } from "../components/TvButton";
 import {
@@ -52,7 +53,7 @@ export function RequestsScreen({ session }: { session: Session }) {
   /** Bumped by every change this screen makes to the list, so an older re-read can't undo it. */
   const listVersion = useRef(0);
   /** The server and profile now shown; a re-read for another one is dropped. */
-  const scope = `${session.serverUrl}|${session.profileId ?? ""}`;
+  const scope = profileScope(session);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const [actionError, setActionError] = useState("");

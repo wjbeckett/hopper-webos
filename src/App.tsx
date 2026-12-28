@@ -1,3 +1,4 @@
+import { profileScope } from "./core/profileScope";
 import { getEffectiveSettings } from "./api/settings";
 import { errorText, mayPass, PlainError } from "./api/errors";
 import { showAppNotice } from "./core/appNotice";
@@ -176,7 +177,8 @@ type BrowseDetail =
 const DEV_SERVER_URL = "/__silo";
 
 /** `libraryId` is saved for a pinned library's page (#621), which the section alone doesn't name. */
-type SavedNavigation = { serverUrl: string; profileId: string; section: AppSection; route: DetailRoute; libraryId?: number };
+/** `userId`: the account (#558); a route saved before it was kept has none, and opens for the account that reads it. */
+type SavedNavigation = { serverUrl: string; userId?: string; profileId: string; section: AppSection; route: DetailRoute; libraryId?: number };
 
 function safeBrowsingRoute(route: DetailRoute): DetailRoute {
   // A party is held in memory only, so a launch never reopens one.
@@ -633,7 +635,7 @@ export default function App() {
       let saved: SavedNavigation | null = null;
       try { saved = JSON.parse(localStorage.getItem(NAVIGATION_KEY) ?? "null") as SavedNavigation | null; }
       catch { localStorage.removeItem(NAVIGATION_KEY); }
-      if (!saved || saved.serverUrl !== session.serverUrl || saved.profileId !== session.profileId) return;
+      if (!saved || saved.serverUrl !== session.serverUrl || saved.profileId !== session.profileId || (saved.userId != null && saved.userId !== session.userId)) return;
 
       const choices = readLibraryChoices(session);
       const shown = menuLibraries(libraries);
@@ -690,6 +692,7 @@ export default function App() {
     if (!session?.profileId || !navigationRestored) return;
     const saved: SavedNavigation = {
       serverUrl: session.serverUrl,
+      userId: session.userId,
       profileId: session.profileId,
       section,
       route: safeBrowsingRoute(route),
@@ -697,7 +700,7 @@ export default function App() {
     };
     // Without the pages behind this one: a launch opens the page alone, and a Back chain has no limit.
     localStorage.setItem(NAVIGATION_KEY, JSON.stringify(saved, (key, value) => key === "back" || key === "chainStart" ? undefined : value));
-  }, [navigationRestored, route, section, selectedLibraryId, session?.profileId, session?.serverUrl]);
+  }, [navigationRestored, route, section, selectedLibraryId, session?.profileId, session?.serverUrl, session?.userId]);
 
   // The screensaver (#209): after the chosen minutes with no key press or pointer movement, on any
   // screen but the player, while someone is signed in. The key that closes it goes no further, and
@@ -833,11 +836,12 @@ export default function App() {
   // The accent (#201): the profile's own choice on this TV, else the server's colour, shown at
   // once from the last one seen and then from the server's current one.
   const accentServer = session?.serverUrl;
+  const accentUser = session?.userId ?? "";
   const accentProfile = session?.profileId;
   useEffect(() => {
     if (!accentServer) { applyAccent(null); return; }
     let serverAccent: string | null = cachedAccent(accentServer);
-    const apply = () => applyAccent(resolveAccent(profileAccentChoice(accentServer, accentProfile), serverAccent));
+    const apply = () => applyAccent(resolveAccent(profileAccentChoice(accentServer, accentUser, accentProfile), serverAccent));
     apply();
     let alive = true;
     getServerAccent(accentServer).then(accent => {
@@ -848,7 +852,7 @@ export default function App() {
     }).catch(() => undefined);
     window.addEventListener(ACCENT_CHANGED_EVENT, apply);
     return () => { alive = false; window.removeEventListener(ACCENT_CHANGED_EVENT, apply); };
-  }, [accentServer, accentProfile]);
+  }, [accentServer, accentUser, accentProfile]);
 
   useEffect(() => {
     const onBack = (event: KeyboardEvent) => {
@@ -2053,8 +2057,8 @@ export default function App() {
     // A saved guide page waits for the server to say Live TV is there before it asks for anything.
     body = liveTvAvailable
       ? liveTvView === "on_now"
-        ? <LiveOnNowScreen key={`${session.serverUrl}|${session.profileId}|on-now`} session={session} docked={channelLayer && route.name === "channel" ? route.channel.id : undefined} onWatch={watchChannel} />
-        : <LiveTvScreen key={`${session.serverUrl}|${session.profileId}`} session={session} docked={channelLayer != null} onWatch={watchChannel} />
+        ? <LiveOnNowScreen key={`${profileScope(session)}|on-now`} session={session} docked={channelLayer && route.name === "channel" ? route.channel.id : undefined} onWatch={watchChannel} />
+        : <LiveTvScreen key={profileScope(session)} session={session} docked={channelLayer != null} onWatch={watchChannel} />
       : <LoadingState label="Loading Live TV" />;
   }   else if (section === "calendar") body = <CalendarScreen session={session} onOpen={openItem} />;
   else if (section === "requests") body = <RequestsScreen session={session} />; else {
@@ -2084,7 +2088,7 @@ export default function App() {
         <LibraryCollectionsScreen
           session={session}
           libraries={matchingLibraries}
-          scopeKey={`${session.serverUrl}|${session.profileId ?? ""}|${section}|${matchingLibraries.map(library => library.id).join(",")}`}
+          scopeKey={`${profileScope(session)}|${section}|${matchingLibraries.map(library => library.id).join(",")}`}
           onOpen={({ library, collection }) => setBrowseDetail({ kind: "collection", library, collection })}
         />
       );

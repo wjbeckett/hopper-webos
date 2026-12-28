@@ -800,7 +800,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [cueAppearance, setCueAppearance] = useState<SubtitleAppearance | null>(null);
   // Subtitle brightness per dynamic range (#262); `known` false on a server without the setting.
   const [brightness, setBrightness] = useState<{ value: SubtitleBrightness; deviceOnly: boolean; known: boolean }>({ value: DEFAULT_SUBTITLE_BRIGHTNESS, deviceOnly: false, known: false });
-  const [subtitleMatchesDevice] = useState(() => getSubtitleMatchesDevice(session.profileId));
+  const [subtitleMatchesDevice] = useState(() => getSubtitleMatchesDevice(session));
   const [appearance, setAppearance] = useState<SubtitleAppearance | null>(null);
   const [appearanceDeviceOnly, setAppearanceDeviceOnly] = useState(false);
   const [audioDelayMs, setAudioDelayMs] = useState(localAudioSyncMs);
@@ -1250,7 +1250,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
     bufferingInitiated.current = false;
-    localStorage.setItem(ACTIVE_PLAYBACK_KEY, JSON.stringify({ sessionId: next.plan.session_id, serverUrl: session.serverUrl, profileId: session.profileId }));
+    localStorage.setItem(ACTIVE_PLAYBACK_KEY, JSON.stringify({ sessionId: next.plan.session_id, serverUrl: session.serverUrl, userId: session.userId, profileId: session.profileId }));
     setPlan(next.plan);
     const video = videoRef.current;
     if (!video) return;
@@ -1843,8 +1843,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   useEffect(() => {
     try {
-      const stale = JSON.parse(localStorage.getItem(ACTIVE_PLAYBACK_KEY) ?? "null") as { sessionId?: string; serverUrl?: string; profileId?: string } | null;
-      if (stale?.sessionId && stale.serverUrl === session.serverUrl && stale.profileId === session.profileId) {
+      const stale = JSON.parse(localStorage.getItem(ACTIVE_PLAYBACK_KEY) ?? "null") as { sessionId?: string; serverUrl?: string; userId?: string; profileId?: string } | null;
+      if (stale?.sessionId && stale.serverUrl === session.serverUrl && stale.profileId === session.profileId && (stale.userId == null || stale.userId === session.userId)) {
         void stopPlayback(session, stale.sessionId).catch(() => undefined).finally(() => {
           try {
             const current = JSON.parse(localStorage.getItem(ACTIVE_PLAYBACK_KEY) ?? "null") as { sessionId?: string } | null;
@@ -1923,7 +1923,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       setAppearance(loadedAppearance);
       setAppearanceDeviceOnly(appearanceSource === "profile_device" || appearanceSource === "device");
       setCueAppearance(loadedAppearance);
-      if (getSubtitleMatchesDevice(session.profileId)) void deviceCaptioningAppearance(loadedAppearance).then(value => { if (alive) setCueAppearance(value); });
+      if (getSubtitleMatchesDevice(session)) void deviceCaptioningAppearance(loadedAppearance).then(value => { if (alive) setCueAppearance(value); });
       setHideUnwatchedOverview(settings.get("catalog.hide_unwatched_episode_overviews")?.value === true);
       setHideUnwatchedImages(settings.get("catalog.hide_unwatched_episode_images")?.value === true);
       setSkipSeconds({ back: validSkip(settings.get("player.video_skip_back_seconds")?.value, DEFAULT_SKIP_BACK_SECONDS), forward: validSkip(settings.get("player.video_skip_forward_seconds")?.value, DEFAULT_SKIP_FORWARD_SECONDS) });
@@ -3417,7 +3417,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!appearance) return;
     const next = { ...appearance, [key]: value } as SubtitleAppearance;
     setAppearance(next);
-    if (getSubtitleMatchesDevice(session.profileId)) void deviceCaptioningAppearance(next).then(value => setCueAppearance(value));
+    if (getSubtitleMatchesDevice(session)) void deviceCaptioningAppearance(next).then(value => setCueAppearance(value));
     else setCueAppearance(next);
     setStyleView("list");
     const save = appearanceDeviceOnly ? putDeviceSubtitleAppearance(session, next) : putProfileSubtitleAppearance(session, next);

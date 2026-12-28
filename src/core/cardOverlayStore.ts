@@ -1,10 +1,11 @@
+import { profileScope } from "./profileScope";
 import { useSyncExternalStore } from "react";
 import { getCardOverlaySettings } from "../api/settings";
 import type { Session } from "../types";
 import { customOverlays, resolveOverlayPrefs, type CardOverlayPrefs, type CustomOverlay } from "./cardOverlays";
 
 /**
- * The card overlay settings in force (#175), read once per server and profile and shared by every
+ * The card overlay settings in force (#175), read once per server, account and profile (#558) and shared by every
  * card: no card makes a request of its own. Until they arrive (or if they can't be read) no
  * badges are drawn.
  */
@@ -20,7 +21,7 @@ function set(next: State) {
 }
 
 export function loadCardOverlays(session: Session) {
-  const key = `${session.serverUrl}|${session.profileId ?? ""}`;
+  const key = profileScope(session);
   if (loadedFor === key) return;
   loadedFor = key;
   set({ enabled: false, prefs: null, custom: [] });
