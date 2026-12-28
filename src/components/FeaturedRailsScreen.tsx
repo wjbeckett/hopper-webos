@@ -209,11 +209,9 @@ function FeaturedRails({
     publishedState.current.set(next.Id, next);
     setWatchVersion(version => version + 1);
   }), []);
-  const displayRails = useMemo(() => rails.map(rail => {
-    if (!rail.title.toLocaleLowerCase().includes("continue watching")) return rail;
-    const kept = rail.items.filter(item => item.UserData?.Played !== true);
-    return kept.length === rail.items.length ? rail : { ...rail, items: kept };
-  }), [rails, watchVersion]);
+  // The rows are the server's, card for card: Continue Watching holds rewatches of watched titles
+  // too, and a title finished here leaves when the rows are read again.
+  const displayRails = rails;
 
   // The first frame with Home's rows after a launch, for the launch timeline (scripts/speed-budget.mjs).
   useEffect(() => {
