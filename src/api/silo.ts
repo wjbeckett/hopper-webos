@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import type { AdvisoryAgeSupport } from "../core/profileAccess";
 import type { CustomOverlayEntry } from "../core/cardOverlays";
 import { titleArtEnabled } from "../core/titleArt";
@@ -2329,7 +2330,7 @@ export async function skipShuffle(session: Session, shuffleId: string, nextConte
  */
 const ratingsCapabilities = new Map<string, Promise<{ sources: string[] }>>();
 export function getRatingsCapability(session: Session): Promise<{ sources: string[] }> {
-  const key = `${session.serverUrl}|${session.profileId ?? ""}`;
+  const key = profileScope(session);
   let cached = ratingsCapabilities.get(key);
   if (!cached) {
     cached = requestV2<{ state?: string; allowed?: boolean; sources?: Array<{ source?: string }> }>(session, "/capabilities/ratings")

@@ -1,3 +1,4 @@
+import { adoptLegacyKey, type ProfileOwner } from "../core/profileScope";
 import type { SubtitleAppearance } from "../api/settings";
 import { lunaCall } from "./luna";
 
@@ -33,12 +34,21 @@ export async function deviceCaptioningAppearance(base: SubtitleAppearance): Prom
   };
 }
 
-const flagKey = (profileId: string | undefined) => `silo.subtitleMatchesDevice.${profileId ?? ""}`;
+/** Following the TV's captions, per server, account and profile (#558). */
+export const subtitleMatchesDeviceKey = (serverUrl: string, userId: string, profileId: string) => `silo.subtitleMatchesDevice.${serverUrl}.${userId}.${profileId}`;
+/** The key before the server and account were part of it. */
+export const legacySubtitleMatchesDeviceKey = (profileId: string) => `silo.subtitleMatchesDevice.${profileId}`;
 
-export function getSubtitleMatchesDevice(profileId: string | undefined) {
-  try { return localStorage.getItem(flagKey(profileId)) === "1"; } catch { return false; }
+function flagKey(owner: ProfileOwner) {
+  const key = subtitleMatchesDeviceKey(owner.serverUrl, owner.userId, owner.profileId ?? "");
+  adoptLegacyKey(key, legacySubtitleMatchesDeviceKey(owner.profileId ?? ""));
+  return key;
 }
 
-export function setSubtitleMatchesDevice(profileId: string | undefined, enabled: boolean) {
-  try { localStorage.setItem(flagKey(profileId), enabled ? "1" : "0"); } catch { /* storage unavailable */ }
+export function getSubtitleMatchesDevice(owner: ProfileOwner) {
+  try { return localStorage.getItem(flagKey(owner)) === "1"; } catch { return false; }
+}
+
+export function setSubtitleMatchesDevice(owner: ProfileOwner, enabled: boolean) {
+  try { localStorage.setItem(flagKey(owner), enabled ? "1" : "0"); } catch { /* storage unavailable */ }
 }

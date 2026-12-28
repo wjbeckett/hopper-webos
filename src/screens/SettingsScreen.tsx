@@ -437,7 +437,7 @@ export function SettingsScreen({
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
   const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
-  const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.profileId));
+  const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.userId, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
   const [confirmAccount, setConfirmAccount] = useState<{ server: ServerEntry; account: Account; index: number } | null>(null);
@@ -472,7 +472,7 @@ export function SettingsScreen({
   const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string } | null>(null);
   const [subtitleAppearance, setSubtitleAppearance] = useState<SubtitleAppearance>(DEFAULT_SUBTITLE_APPEARANCE);
   const [subtitleDeviceOnly, setSubtitleDeviceOnly] = useState(false);
-  const [subtitleMatchesDevice, setSubtitleMatchesDeviceState] = useState(() => getSubtitleMatchesDevice(session.profileId));
+  const [subtitleMatchesDevice, setSubtitleMatchesDeviceState] = useState(() => getSubtitleMatchesDevice(session));
   const [previewAppearance, setPreviewAppearance] = useState<SubtitleAppearance | null>(null);
   useEffect(() => {
     if (!subtitleMatchesDevice) { setPreviewAppearance(null); return; }
@@ -1325,8 +1325,8 @@ export function SettingsScreen({
           onPick: value => {
             setPicker(null);
             const choice = typeof value === "string" ? value : "server";
-            setProfileAccentChoice(session.serverUrl, profileId, choice);
-            setAccentChoice(profileAccentChoice(session.serverUrl, profileId));
+            setProfileAccentChoice(session.serverUrl, session.userId, profileId, choice);
+            setAccentChoice(profileAccentChoice(session.serverUrl, session.userId, profileId));
             refocus("accent-colour");
           }
         })}><span>Accent Colour</span><strong>{label}</strong></button>
@@ -1562,7 +1562,7 @@ export function SettingsScreen({
     const deviceOnly = subtitleDeviceOnly || Boolean(brightness?.deviceOnly);
     const box = a.backgroundStyle === "box";
     return <section className="settings-group"><h3>Appearance</h3>
-      {toggleRow("subtitle-match-device", "Use Device Settings", subtitleMatchesDevice, () => { const next = !subtitleMatchesDevice; setSubtitleMatchesDeviceState(next); setSubtitleMatchesDevice(session.profileId, next); })}
+      {toggleRow("subtitle-match-device", "Use Device Settings", subtitleMatchesDevice, () => { const next = !subtitleMatchesDevice; setSubtitleMatchesDeviceState(next); setSubtitleMatchesDevice(session, next); })}
       {toggleRow("subtitle-device-only", "This device only", deviceOnly, () => void setSubtitleDeviceOnlyBoth(!deviceOnly))}
       {subtitleMatchesDevice ? null : <>
         {pills("fontSize", "Font Size", [["small", "S"], ["medium", "M"], ["large", "L"], ["xlarge", "XL"], ["xxlarge", "2XL"]].map(([value, label]) => ({ label, value })))}

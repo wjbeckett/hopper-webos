@@ -1,3 +1,4 @@
+import { adoptLegacyKey } from "./profileScope";
 import type { Session } from "../types";
 
 export type BrowsePrefs = {
@@ -7,10 +8,19 @@ export type BrowsePrefs = {
   matchAll: boolean;
 };
 
+/** Where an account's browse prefs start; `forgetAccountData` clears under it. */
+export const browsePrefsPrefix = (serverUrl: string, userId: string, profileId: string) => `silo.browsePrefs.${serverUrl}.${userId}.${profileId}.`;
+/** The same before the account was part of the key (#558). */
+export const legacyBrowsePrefsPrefix = (serverUrl: string, profileId: string) => `silo.browsePrefs.${serverUrl}.${profileId}.`;
+
 export function browsePrefsKey(session: Session, libraryKey: string, type?: string) {
   if (!session.profileId) return null;
-  const scope = type ? `.type-${type.toLowerCase()}` : "";
-  return `silo.browsePrefs.${session.serverUrl}.${session.profileId}.${libraryKey || "all"}${scope}`;
+  const rest = `${libraryKey || "all"}${type ? `.type-${type.toLowerCase()}` : ""}`;
+  const key = browsePrefsPrefix(session.serverUrl, session.userId, session.profileId) + rest;
+  const legacy = legacyBrowsePrefsPrefix(session.serverUrl, session.profileId) + rest;
+  adoptLegacyKey(`${key}.preserve`, `${legacy}.preserve`);
+  adoptLegacyKey(`${key}.state`, `${legacy}.state`);
+  return key;
 }
 
 export function readPreserve(key: string | null) {

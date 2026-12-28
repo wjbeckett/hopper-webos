@@ -1,3 +1,4 @@
+import { profileScope } from "../core/profileScope";
 import { useCallback, useEffect, useState } from "react";
 import { getLibrariesRails } from "../api/silo";
 import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
@@ -78,7 +79,7 @@ export function LibraryRecommendationsScreen({
       emptyMark="✦"
       emptyTitle={`No ${title} recommendations yet`}
       emptyDescription="There aren’t any picks for this library right now."
-      restoreKey={`recommended|${session.serverUrl}|${session.profileId ?? ""}|${libraries.map(library => library.id).join(",")}`}
+      restoreKey={`recommended|${profileScope(session)}|${libraries.map(library => library.id).join(",")}`}
     />
     </RecommendationsContext.Provider>
   );

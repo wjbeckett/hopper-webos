@@ -1,3 +1,4 @@
+import { adoptLegacyKey } from "./profileScope";
 import type { HomeRail, Session } from "../types";
 
 /**
@@ -30,8 +31,15 @@ export type RowOverride = {
  */
 export type HomeRowEdit = { order?: string[]; hidden: Record<string, boolean>; added?: HomeRow[]; removed?: HomeRow[] };
 
+/** The layout a TV kept before the server had it, per account and profile (#558). */
+export const homeLayoutKey = (serverUrl: string, userId: string, profileId: string) => `silo-webos-home-sections.${serverUrl}.${userId}.${profileId}`;
+/** The same before the account was part of the key. */
+export const legacyHomeLayoutKey = (serverUrl: string, profileId: string) => `silo-webos-home-sections.${serverUrl}.${profileId}`;
+
 function layoutKey(session: Session) {
-  return `silo-webos-home-sections.${session.serverUrl}.${session.profileId ?? ""}`;
+  const key = homeLayoutKey(session.serverUrl, session.userId, session.profileId ?? "");
+  adoptLegacyKey(key, legacyHomeLayoutKey(session.serverUrl, session.profileId ?? ""));
+  return key;
 }
 
 export function readHomeSectionLayout(session: Session): HomeSectionLayout {
