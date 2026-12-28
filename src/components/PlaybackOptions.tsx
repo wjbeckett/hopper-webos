@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { saveAudioChoice } from "../api/playback";
-import { autoSubtitleIndex, clearSubtitleChoice, saveSubtitleChoice } from "../api/subtitlePreference";
+import { autoSubtitleIndex, clearSubtitleChoice, profileSubtitleLanguage, saveSubtitleChoice } from "../api/subtitlePreference";
 import { combinedSubtitleIndexes } from "../core/autoSubtitle";
+import { catalogOrderTraits, subtitleDisplayOrder } from "../core/subtitleOrder";
 import type { AudioTrack, FileVersion, PlaybackChoices, SubtitleTrack, WatchDetail } from "../api/playback";
 import { catalogSubtitleUnplayable, editionAutoVersion, getWatchDetail, hasEditionChoices, playbackEditions, prewarmPlayback, selectPlaybackVersion } from "../api/playback";
 import type { Session, SiloItem } from "../types";
@@ -252,6 +253,11 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
   const audioTracks = active?.audio_tracks ?? [];
   const subtitleTracks = active?.subtitle_tracks ?? [];
   const selectionIndexes = combinedSubtitleIndexes(subtitleTracks);
+  // The preferred language's tracks first (#547), by the language this title resolves to when the
+  // dialog first has it: a pick made here saves a new one, and the rows mustn't move under focus.
+  const orderLanguage = useRef<string | null | undefined>(undefined);
+  if (orderLanguage.current === undefined && detail) orderLanguage.current = profileSubtitleLanguage(session, detail);
+  const subtitleOrder = subtitleDisplayOrder(subtitleTracks.map(catalogOrderTraits), orderLanguage.current);
 
   function apply(next: PlaybackChoices) {
     if (seriesKey) {
@@ -336,9 +342,11 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
             <div className="browse-panel-section-heading">SUBTITLES</div>
             {row(choices.subtitleIndex == null && !choices.subtitleOff, "Auto", "Use your subtitle preferences", () => pickSubtitle({ subtitleIndex: undefined, subtitleOff: false }), "s-auto")}
             {row(Boolean(choices.subtitleOff), "Off", "Start without subtitles", () => pickSubtitle({ subtitleIndex: undefined, subtitleOff: true }), "s-off")}
-            {subtitleTracks.map((track, ordinal) => {
-              // Rows stay in place; one the server can't show is never picked (#167). A row sends its
-              // selection index (externals first), not its place in the list.
+            {subtitleOrder.map(ordinal => {
+              // One the server can't show stays listed and is never picked (#167). A row sends its
+              // selection index (externals first), not its place on screen, and an untitled one
+              // keeps the number of its place in the file.
+              const track = subtitleTracks[ordinal];
               const unplayable = catalogSubtitleUnplayable(track);
               const selection = selectionIndexes[ordinal];
               return row(

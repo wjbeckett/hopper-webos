@@ -54,8 +54,8 @@ function otherVariant(track: string | undefined, wanted: string | null | undefin
   return Number(want != null && want !== variant(track));
 }
 
-/** By the flag or the name: many tracks say SDH only in their title. */
-const hearingImpaired = (flag: boolean | undefined, name: string | null | undefined) =>
+/** By the flag or the name: many tracks say SDH only in their title. Subtitle lists order by it too (`subtitleOrder.ts`). */
+export const hearingImpaired = (flag: boolean | undefined, name: string | null | undefined) =>
   Boolean(flag) || /closed caption|hearing[ -]impaired|(^|[^a-z0-9])(cc|sdh)([^a-z0-9]|$)/i.test(name ?? "");
 const isHearingImpaired = (track: AutoSubtitleCandidate) => hearingImpaired(track.hearingImpaired, track.title);
 const signatureHearingImpaired = (signature: SubtitleTrackSignature) => hearingImpaired(signature.hearing_impaired, signature.label);
