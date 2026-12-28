@@ -2537,7 +2537,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         const next = magnitudes[0];
         if (next == null) return;
         setCleanSeek(current => current ? { ...current, rate: next * sign } : current);
-        previous = next;
+        previous = next * sign;
         ramp(magnitudes.slice(1));
       }, RAMP_STEP_MS);
     };
