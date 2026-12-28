@@ -49,7 +49,7 @@ describe("CSS min/max/clamp fallback for webOS 5 (#710)", () => {
 
   it("moves a custom property into @supports, and keeps two from one rule in one block in order", () => {
     expect(squash(cssMathFallback(":root { --edge: clamp(44px, 5vw, 96px); --top: min(1px, 2px); color: red }")))
-      .toBe(":root { --edge: 5vw; --top: 1px; color: red } @supports (width: min(1px, 2px)) { :root { --edge: clamp(44px, 5vw, 96px); --top: min(1px, 2px) } }");
+      .toBe(":root { --edge: 5vw; --top: 1px; color: red } @supports (width: min(1px, 2px)) { :root { --edge: clamp(44px, 5vw, 96px); --top: min(1px, 2px); color: red } }");
   });
 
   it("leaves a var() declaration alone when a later one in the rule wins anyway", () => {
@@ -60,6 +60,17 @@ describe("CSS min/max/clamp fallback for webOS 5 (#710)", () => {
   it("copies a later longhand into @supports too, so it still wins over the moved shorthand", () => {
     expect(squash(cssMathFallback(".a { padding: clamp(10px, 1vw, 30px) var(--e); padding-top: 4px }")))
       .toBe(".a { padding: 1vw var(--e); padding-top: 4px } @supports (width: min(1px, 2px)) { .a { padding: clamp(10px, 1vw, 30px) var(--e); padding-top: 4px } }");
+  });
+
+  it("copies every later declaration, so a longhand with another name still wins", () => {
+    expect(squash(cssMathFallback(".a { gap: clamp(8px, 1vw, var(--g)); row-gap: 0; color: red }")))
+      .toBe(".a { gap: 1vw; row-gap: 0; color: red } @supports (width: min(1px, 2px)) { .a { gap: clamp(8px, 1vw, var(--g)); row-gap: 0; color: red } }");
+  });
+
+  it("puts no @supports block inside @keyframes", () => {
+    const css = "@keyframes k { from { --x: min(1px, 2px); width: max(var(--w), 10px) } to { width: min(1px, 2px) } }";
+    expect(squash(cssMathFallback(css)))
+      .toBe("@keyframes k { from { --x: min(1px, 2px); width: max(var(--w), 10px) } to { width: 1px; width: min(1px, 2px) } }");
   });
 
   it("gives the same result when run over its own output", () => {

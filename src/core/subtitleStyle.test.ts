@@ -21,7 +21,7 @@ describe("subtitle position", () => {
     expect(100 - top).toBeGreaterThanOrEqual(4 * 1.15 * height);
   });
 
-  // webOS 6 is Chrome 79 and webOS 22 Chrome 87; the individual transform properties came in 104 (#482).
+  // webOS 5 is Chrome 68, webOS 6 Chrome 79 and webOS 22 Chrome 87; the individual transform properties came in 104 (#482).
   it("uses nothing newer than the oldest TVs understand", () => {
     expect(subtitleCueCss({ ...DEFAULT_SUBTITLE_APPEARANCE, position: "top" })).not.toMatch(/(^|[;{]\s*)(translate|rotate|scale|inset)\s*:/m);
   });

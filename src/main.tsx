@@ -1,4 +1,4 @@
-// First, so the stand-ins for webOS 5 exist before any other module runs (#710).
+// First, so the stand-ins for webOS 5 exist before any app code runs (#710).
 import "./platform/legacyPolyfills";
 import React from "react";
 import ReactDOM from "react-dom/client";

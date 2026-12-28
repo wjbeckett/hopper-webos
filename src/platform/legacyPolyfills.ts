@@ -5,7 +5,8 @@
  *
  * Each stand-in is installed only where the browser has none of its own, so webOS 6 and later
  * (Chrome 79+) keep their native versions and this module only runs its checks there. It must stay
- * the first import in main.tsx, so it runs before any other module.
+ * the first import in main.tsx, so it runs before any app code. (The JSX runtime and esbuild's
+ * helpers run before it, and use none of these.)
  *
  *   Array.prototype.flat, flatMap   Chrome 69
  *   stable Array.prototype.sort     Chrome 70

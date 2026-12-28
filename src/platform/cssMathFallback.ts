@@ -165,20 +165,21 @@ export function cssMathFallback(css: string): string {
     const rule = decl.parent;
     if (decl.prop.startsWith("--") || /var\(/.test(decl.value)) {
       if (rule?.type !== "rule") return;
+      // An @supports block can't go inside @keyframes; such a frame keeps its value as written.
+      if (rule.parent?.type === "atrule" && /keyframes$/i.test((rule.parent as AtRule).name)) return;
       // A later declaration of the same property in the rule wins on every browser anyway.
       const later: Declaration[] = [];
       for (let next = decl.next(); next; next = next.next()) if (next.type === "decl") later.push(next);
       if (later.some(other => other.prop === decl.prop)) return;
-      // A later longhand of it (padding-top after padding) or shorthand goes with it, so it still wins.
-      const related = later.filter(other => other.prop.startsWith(`${decl.prop}-`) || decl.prop.startsWith(`${other.prop}-`));
-      const moved = [decl, ...related].map(each => each.clone());
-      // One block per rule: a second declaration joins the block made for the first, in order.
+      // Every later declaration in the rule goes with it, so a longhand or shorthand after it
+      // (row-gap after gap, top after inset, line-height after font) still wins.
+      // One block per rule. A second declaration is already in the block made for the first, which
+      // copied everything after it as written.
       const selector = (rule as Rule).selector;
       const next = rule.next();
       const made = next?.type === "atrule" && next.name === "supports" && next.params === SUPPORTS_MATH
-        && next.first?.type === "rule" && next.first.selector === selector ? next.first : null;
-      if (made) made.append(...moved);
-      else rule.after(postcss.atRule({ name: "supports", params: SUPPORTS_MATH }).append(postcss.rule({ selector }).append(...moved)));
+        && next.first?.type === "rule" && next.first.selector === selector;
+      if (!made) rule.after(postcss.atRule({ name: "supports", params: SUPPORTS_MATH }).append(postcss.rule({ selector }).append(...[decl, ...later].map(each => each.clone()))));
       decl.value = plain;
       return;
     }
