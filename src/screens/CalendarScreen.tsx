@@ -130,6 +130,8 @@ export function CalendarScreen({ session, onOpen }: {
     refocus.current = null;
     if (index == null) return;
     const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active.isConnected && active.closest(".calendar-screen .library-grid .media-card")) return;
       const count = document.querySelectorAll(".calendar-screen .library-grid .media-card").length;
       focusReturnedCard(Math.max(0, Math.min(index, count - 1)));
     });
