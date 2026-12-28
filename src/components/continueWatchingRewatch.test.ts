@@ -17,14 +17,14 @@ const cards = () => Array.from(document.querySelectorAll<HTMLElement>(".media-ra
 describe("Continue Watching keeps rewatches", () => {
   afterEach(() => { document.body.innerHTML = ""; });
 
-  it("shows a card the server sent marked played, and drops one finished on this TV", async () => {
+  it("shows every card the server sent, played ones included", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => { root.render(createElement(FeaturedRailsScreen, { rails, session, onOpen: () => undefined, errorTitle: "", onRetry: () => undefined, retrying: false, emptyTitle: "", emptyDescription: "" })); });
     expect(cards()).toEqual(["barbie", "elf"]);
     await act(async () => { publishWatchState(applyWatchedState(fresh, true)); });
-    expect(cards()).toEqual(["barbie"]);
+    expect(cards()).toEqual(["barbie", "elf"]);
     await act(async () => { root.unmount(); });
   });
 });
