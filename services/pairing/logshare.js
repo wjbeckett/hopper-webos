@@ -19,6 +19,8 @@ var MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
 var MAX_DOWNLOADS = 5;
 var MAX_REQUESTS = 50;
 var OPEN_MS = 10 * 60 * 1000;
+var LOAD_MS = 60 * 1000; // loaded parts that are never opened are dropped after this
+var MAX_CONNECTIONS = 8; // the service's sockets are shared with pairing and the phone remote
 
 /** The TV's private IPv4 addresses, for the address the app shows. */
 function lanAddresses() {
@@ -55,6 +57,13 @@ function createLogShare(options) {
   var size = 0;
   var share = null; // { code, build, document, downloads, requests, server, sockets, timer }
   var generation = 0;
+  var loadTimer = null;
+
+  function dropParts() {
+    parts = [];
+    size = 0;
+    if (loadTimer) { timers.clearTimeout(loadTimer); loadTimer = null; }
+  }
 
   function notFound(res) {
     res.writeHead(404, { "Content-Length": "0", "Connection": "close" });
@@ -63,8 +72,7 @@ function createLogShare(options) {
 
   function close(reason) {
     generation += 1;
-    parts = [];
-    size = 0;
+    dropParts();
     var closing = share;
     share = null;
     if (!closing) return;
@@ -103,21 +111,32 @@ function createLogShare(options) {
 
   function listen(port, done) {
     var candidate = httpModule.createServer(handle);
+    // Idle connections that never send a request mustn't use up the shared service's sockets.
+    candidate.maxConnections = MAX_CONNECTIONS;
+    candidate.headersTimeout = 10000;
+    candidate.keepAliveTimeout = 1000;
+    if (candidate.setTimeout) candidate.setTimeout(15000);
     candidate.once("error", function (e) {
       if (e.code === "EADDRINUSE" && port !== 0) listen(port < LAST_PORT ? port + 1 : 0, done);
       else done(e);
     });
-    candidate.listen(port, "0.0.0.0", function () { done(null, candidate); });
+    candidate.listen(port, "0.0.0.0", function () {
+      // The retry above is for listening only; later errors go to the handler open() adds.
+      candidate.removeAllListeners("error");
+      done(null, candidate);
+    });
   }
 
   return {
     /** One part of the document; part 0 starts a new one. False once it is over the size cap. */
     load: function (text, part) {
-      if (part === 0) { parts = []; size = 0; }
+      if (part === 0) dropParts();
       var bytes = Buffer.from(String(text || ""), "utf8");
-      if (size + bytes.length > MAX_DOCUMENT_BYTES) { parts = []; size = 0; return false; }
+      if (size + bytes.length > MAX_DOCUMENT_BYTES) { dropParts(); return false; }
       parts.push(bytes);
       size += bytes.length;
+      // Parts that are never opened don't stay in memory.
+      if (!loadTimer) loadTimer = timers.setTimeout(function () { loadTimer = null; parts = []; size = 0; }, LOAD_MS);
       return true;
     },
     /** Serves the loaded document. done(err, { port, code, addresses }). */
@@ -138,7 +157,6 @@ function createLogShare(options) {
           socket.on("close", function () { current.sockets = current.sockets.filter(function (s) { return s !== socket; }); });
         });
         server.on("error", function () { if (share === current) close("error"); });
-        if (server.setTimeout) server.setTimeout(15000);
         current.timer = timers.setTimeout(function () { if (share === current) close("expired"); }, OPEN_MS);
         share = current;
         done(null, { port: server.address().port, code: current.code, addresses: lanAddresses() });

@@ -76,6 +76,20 @@ describe("redactSecrets (#733)", () => {
     expect(redactSecrets("ticket=t-9 sent")).toBe('ticket="[redacted]" sent');
   });
 
+  it("blanks proofs, secrets and sign-in codes in camelCase or snake_case, and the room ticket", () => {
+    const text = JSON.stringify({ pinProof: "s1", roomProof: "s2", deviceCode: "s3", device_code: "s4", user_code: "s5", binding_secret: "s6", bindingSecret: "s7" });
+    const out = redactSecrets(text);
+    for (const secret of ["s1", "s2", "s3", "s4", "s5", "s6", "s7"]) expect(out).not.toContain(`"${secret}"`);
+    expect(out).toContain('"pinProof":"[redacted]"');
+    expect(redactSecrets("protocols silo.room.v2, ticket.AbC-123_x")).toBe("protocols silo.room.v2, ticket.[redacted]");
+    expect(redactSecrets("/activate?device_code=XYZ&x=1")).toBe("/activate?device_code=[redacted]&x=1");
+  });
+
+  it("keeps ordinary codes", () => {
+    expect(redactSecrets("error code 404")).toBe("error code 404");
+    expect(redactSecrets('{"status_code":500,"code":"playback_session_ended","error_code":"x"}')).toBe('{"status_code":500,"code":"playback_session_ended","error_code":"x"}');
+  });
+
   it("blanks bearer headers and anything shaped like a JWT", () => {
     expect(redactSecrets("Authorization: Bearer abc.def")).not.toContain("abc.def");
     expect(redactSecrets("saw eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl here")).toBe("saw [redacted] here");

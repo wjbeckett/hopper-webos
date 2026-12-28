@@ -546,7 +546,7 @@ export function SettingsScreen({
     if (!showLogShare) { setLogShare(null); return; }
     let alive = true;
     let close: (() => void) | null = null;
-    const hide = () => { if (document.hidden) setShowLogShare(false); };
+    const hide = () => { if (document.hidden) { setShowLogShare(false); refocus("report-problem"); } };
     document.addEventListener("visibilitychange", hide);
     getTvInfo()
       .catch(() => ({}))

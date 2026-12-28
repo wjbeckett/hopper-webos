@@ -15,6 +15,7 @@ function fakeHttp() {
       return {
         once(name, handler) { handlers[name] = handler; },
         on() {},
+        removeAllListeners() {},
         listen(port, host, ready) { listened.push({ port, host }); ready(); },
         address: () => ({ port: 52830 }),
         close() { this.closed = true; }
@@ -130,6 +131,26 @@ describe("the log share (#733)", () => {
     const share = createLogShare({ http: fakeHttp(), timers: fakeTimers(), onClosed() {} });
     expect(share.load("a".repeat(MAX_DOCUMENT_BYTES - 1), 0)).toBe(true);
     expect(share.load("bb", 1)).toBe(false);
+    let error;
+    share.open("1", err => { error = err; });
+    expect(error.message).toBe("no_document");
+  });
+
+  it("drops loaded parts that are never opened after a minute", () => {
+    const timers = fakeTimers();
+    const share = createLogShare({ http: fakeHttp(), timers, onClosed() {} });
+    share.load("orphan", 0);
+    expect(timers.pending[0].ms).toBe(60 * 1000);
+    timers.fire();
+    let error;
+    share.open("1", err => { error = err; });
+    expect(error.message).toBe("no_document");
+  });
+
+  it("drops loaded parts when it closes", () => {
+    const share = createLogShare({ http: fakeHttp(), timers: fakeTimers(), onClosed() {} });
+    share.load("orphan", 0);
+    share.close();
     let error;
     share.open("1", err => { error = err; });
     expect(error.message).toBe("no_document");

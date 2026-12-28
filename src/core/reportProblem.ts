@@ -50,15 +50,19 @@ export function reportProblemUrl(app: App, tv: string, details: string[] = []): 
  * summary has no titles or addresses; `redactSecrets` goes over the whole document again anyway, so
  * no token, PIN proof or room proof gets in from an older entry or a line logged as plain text.
  */
-const SECRET_NAMES = "access_token|refresh_token|profile_token|id_token|device_token|token|pin_proof|pin|room_token|room_proof|proof|ticket|password|passcode|secret|api_key|apikey|signature|sig|authorization|cookie|x-room-token|x-silo-profile-token";
+// Names ending in token, proof or secret, in any case (pinProof, binding_secret), plus the device
+// sign-in codes. Other names ending in "code" (status_code, error code) are left alone.
+const SECRET_NAMES = "pin|ticket|password|passcode|api_key|apikey|signature|sig|authorization|cookie|device_?code|user_?code|[a-z0-9_-]*(?:token|proof|secret)";
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
   // Header style: Authorization: Bearer …
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]"],
+  // The room socket's ticket, offered as a `ticket.<value>` subprotocol.
+  [/\bticket\.[A-Za-z0-9._~+/=-]+/gi, "ticket.[redacted]"],
   // Query and form values: ?token=…, &access_token=…, ;sig=…
-  [new RegExp(`([?&;#](?:${SECRET_NAMES}|[a-z0-9_-]*token)=)[^&\\s"'#<>]*`, "gi"), "$1[redacted]"],
+  [new RegExp(`([?&;#](?:${SECRET_NAMES})=)[^&\\s"'#<>]*`, "gi"), "$1[redacted]"],
   // JSON or object fields: "refresh_token":"…", 'pin_proof': '…', token: "…", X-Room-Token: …
-  [new RegExp(`((?<![?&;#\\w-])(["']?)(?:${SECRET_NAMES}|[a-z0-9_-]*token)\\2\\s*[:=]\\s*)("(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\s,;}&"']+)`, "gi"), "$1\"[redacted]\""],
+  [new RegExp(`((?<![?&;#\\w-])(["']?)(?:${SECRET_NAMES})\\2\\s*[:=]\\s*)("(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\s,;}&"']+)`, "gi"), "$1\"[redacted]\""],
   // Anything shaped like a JWT, wherever it is.
   [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[redacted]"]
 ];
