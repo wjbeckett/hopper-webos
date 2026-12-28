@@ -4397,6 +4397,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (event.key === "Enter" || event.key === "OK" || event.key === " ") {
         event.preventDefault(); event.stopPropagation();
         if (snapshot.panel) return; // the keydown already pressed the row
+        // OK during a seek held with the controls hidden lands it there, ahead of the pills, as on tvOS
+        // (handleTVSelect) and Android TV, also once the pointer has brought the controls up. The arrow's
+        // release then has nothing left to land.
+        if (snapshot.cleanSeek && event.key !== " ") { commitCleanSeek(); return; }
         const onPill = document.activeElement instanceof HTMLElement && pillRef.current?.contains(document.activeElement) === true;
         if (onPill) { selectPill(); return; }
         // The timed pill owns Select when no control does (it is not reliably in the focus tree, so
@@ -4407,9 +4411,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // So does the offer during a film's credits, or while the pointer or Up has put focus on it.
         if ((!snapshot.hud || document.activeElement?.closest(".player-ending-offer")) && filmEndingRef.current.pressTakesOffer()) { openFilmEnding(); return; }
         if (!snapshot.hud) {
-          // On a channel that plays, OK only brings the controls, as on Android TV and tvOS (#583).
-          // Paused, the controls are up there, with Play focused.
-          if (!channelRef.current || viewerPaused()) togglePlayPause();
+          // OK only brings the controls up, on Play or Pause, playing or paused, on a channel and in a party,
+          // as on Android TV (the unmapped-key branch) and tvOS (handleTVSelect): the next OK presses the button.
+          // A keyboard's Space plays or pauses at once, as on Android TV (KEYCODE_SPACE is PlayPause there).
+          if (event.key === " ") togglePlayPause();
+          else noteViewerActivity();
           revealHud("transport");
           return;
         }

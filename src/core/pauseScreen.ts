@@ -62,9 +62,10 @@ export function pauseTimeLeft(position: number, duration: number, now: Date): st
 }
 
 /**
- * Whether a key goes on to do its own work while the pause screen shows: OK, and the media keys, which
- * do what they say (LG's checklist). Every other key only brings the controls back, and so does Pause,
- * as the title is paused already.
+ * Whether a key goes on to the player while the pause screen shows: the media keys, which do what they
+ * say (LG's checklist), a keyboard's Space, which plays, and OK, which the player turns into bringing the
+ * controls back on Play, as with the controls hidden at any other time (Android TV, tvOS). Every other
+ * key only brings the controls back here, and so does Pause, as the title is paused already.
  */
 export function pauseScreenKeyActs(key: string, mediaKey: string | undefined): boolean {
   return key === "Enter" || key === "OK" || key === " " || (mediaKey != null && mediaKey !== "pause");

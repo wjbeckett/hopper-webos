@@ -199,6 +199,29 @@ describe("a seek held with the controls hidden", () => {
     expect(video().currentTime).toBeGreaterThanOrEqual(0);
   });
 
+  it.each([["", false], [" after the pointer has brought the controls up", true]])("lands where it is on OK, without pausing%s, as on tvOS", async (_when, pointer) => {
+    answers = playable;
+    await hidden();
+    await vi.waitFor(() => expect(video().getAttribute("src")).toContain("/file.mp4"), { timeout: 5000 });
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+    pause.mockClear();
+    await press("keydown", "ArrowRight");
+    await wait(1000);
+    if (pointer) await movePointer();
+    expect(scanning()).toBe(true);
+    video().currentTime = -1;
+    await press("keydown", "Enter");
+    await press("keyup", "Enter");
+    expect(scanning()).toBe(false);
+    expect(video().currentTime).toBeGreaterThanOrEqual(0);
+    // The arrow's release has nothing left to land.
+    video().currentTime = -1;
+    await press("keyup", "ArrowRight");
+    expect(video().currentTime).toBe(-1);
+    expect(pause).not.toHaveBeenCalled();
+    if (!pointer) expect(controlsUp()).toBe(false);
+  });
+
   it("stays one short skip when the pointer moves during a tap", async () => {
     await hidden();
     await press("keydown", "ArrowRight");
