@@ -228,18 +228,27 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
   onClose: () => void;
 }) {
   const firstRef = useRef<HTMLButtonElement>(null);
+  // The pages pass a new onClose each time they draw, and a pick makes them draw, so nothing here
+  // may run again when it changes: focus would go back to the first row (#695).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  // The first row takes focus once: on opening, or when the rows arrive if they were still loading.
+  const loaded = detail != null;
+  useEffect(() => {
+    if (loaded) requestAnimationFrame(() => firstRef.current?.focus());
+  }, [loaded]);
 
   useEffect(() => {
-    requestAnimationFrame(() => firstRef.current?.focus());
     const onKey = (event: KeyboardEvent) => {
       if (!["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) && event.keyCode !== 461 && event.keyCode !== 10009) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      onClose();
+      closeRef.current();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, []);
 
   const versions = detail?.versions ?? [];
   const editions = playbackEditions(versions, detail?.playback_variants);
