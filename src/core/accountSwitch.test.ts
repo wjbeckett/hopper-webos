@@ -27,4 +27,9 @@ describe("withoutProfile", () => {
     expect([next.profileId, next.profileToken, next.profileAvatar, next.profileIsChild]).toEqual([undefined, undefined, undefined, undefined]);
     expect(session.profileId).toBe("p");
   });
+
+  it("keeps the profile it closed as the last used, and an earlier one through a second close (#550)", () => {
+    expect(withoutProfile(session).lastProfileId).toBe("p");
+    expect(withoutProfile(withoutProfile(session)).lastProfileId).toBe("p");
+  });
 });

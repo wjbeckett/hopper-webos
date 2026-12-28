@@ -5324,6 +5324,8 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .profile-selection-card { min-height: 150px; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: var(--space-12); padding: 8px; border: 0; border-radius: var(--radius-16); color: var(--text-soft); background: transparent; font: inherit; cursor: pointer; transition: color .16s ease, transform .18s ease-out; position: relative; }
 /* A profile tile plus its manage-mode Delete button (Android TvProfileTile). */
 .profile-selection-cell { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); width: 100%; }
+/* "Last used" under the name (#550, Android TV's TvProfileTile). */
+.profile-last-used { color: var(--text-dim); font-size: var(--text-20); line-height: 1.25; white-space: nowrap; }
 .profile-delete-button { min-height: 0; padding: 6px 14px; font-size: var(--text-20); }
 .profile-edit-badge {
   position: absolute;

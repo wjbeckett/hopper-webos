@@ -64,6 +64,45 @@ describe("the profile picker after the active profile is deleted (#636)", () => 
   });
 });
 
+describe("the last used profile (#550)", () => {
+  /** Change Account closed this account's profile: the session carries it as the last used. */
+  const session = { serverUrl: "http://silo.test", accessToken: "a", refreshToken: "r", userId: "u", username: "will", lastProfileId: "2" } as Session;
+  const profiles: SiloProfile[] = [
+    { id: "1", name: "Owner", hasPin: false, isPrimary: true, isChild: false },
+    { id: "2", name: "Sam", hasPin: false, isPrimary: false, isChild: false },
+    { id: "3", name: "Alex", hasPin: true, isPrimary: false, isChild: false }
+  ];
+
+  async function show(from: Session = session) {
+    await act(async () => root.render(createElement(ProfileSelectionScreen, {
+      session: from, onSelect: () => undefined, onChangeAccount: () => undefined, onSignOut: () => undefined, onLeaveChild: (_: string, action: () => void) => action()
+    })));
+    await act(async () => answer(profiles));
+    await frames();
+  }
+
+  it("is marked and has focus", async () => {
+    await show();
+    expect(document.activeElement).toBe(button("Sam, last used"));
+    expect(button("Sam, last used").textContent).toContain("Last used");
+    expect(host.querySelectorAll(".profile-last-used")).toHaveLength(1);
+  });
+
+  it("is the open profile when the picker opens from it", async () => {
+    await show({ ...session, profileId: "1" });
+    expect(document.activeElement).toBe(button("Owner, last used"));
+  });
+
+  it("gives way to the profile whose PIN pad was left", async () => {
+    await show();
+    await act(async () => button("Alex, PIN protected").click());
+    await frames();
+    await act(async () => button("‹ Profiles").click());
+    await frames();
+    expect(document.activeElement).toBe(button("Alex, PIN protected"));
+  });
+});
+
 describe("Left and Right in the profile form (#636)", () => {
   /** The form's limits, laid out as on screen: each control's left edge, top and width. */
   function form() {
