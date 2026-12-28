@@ -103,6 +103,7 @@ Deliberate differences from the official TV apps (Android TV unless an entry say
 - When `/watch` lists no file and the profile has a quality limit, the player's error names the limit: "There's no file to play for this title. This profile is limited to 1080p, so higher-quality files are hidden." Android TV says "No playable versions available" and gives no reason. Decided by the maintainer on 2026-12-27 (#635).
 - Live TV covers the channels the server makes from its own library. Tuner and playlist channels come later (#585). Decided by the maintainer on 2026-12-26 (#583).
 - A Live TV channel docks in the corner of the guide on Back, as on tvOS (#662), except from the player's failure dialog, where Back still stops the channel. tvOS docks a failed channel too and writes the failure in the small picture; in Hopper the failure and its Try Again are the player's own dialog, which the corner doesn't show, so the corner would be a black box. The picture moves between full screen and the corner at once, with no animation, because the video is a hardware layer on webOS and an animated size would be redrawn on every frame. Decided by the maintainer on 2026-12-28.
+- "Who's watching?" marks and focuses the profile used last on each account (#550), where Android TV remembers one profile across all accounts. With several accounts on one TV, a single memory would point at a profile from another account, which isn't on the screen. Decided by the maintainer on 2026-12-28.
 
 ## Not planned
 
