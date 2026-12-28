@@ -59,6 +59,8 @@ type Props = {
   /** A card from "Also in" (#206): a collection, or a title from its preview row. */
   onOpenCollection: OpenItem;
   restoreCastIndex?: number;
+  /** The trailer or extra played last (#559): its card takes focus on the way back. */
+  restoreExtraKey?: string;
   onOpenPerson: (person: DetailPerson, index: number) => void;
   onPlayExtra: (trailer: DetailTrailer) => void;
   /** Opens Watch Party after More → Watch Party or Add to party (#329). */
@@ -70,7 +72,7 @@ function code(episode: SiloItem) {
   return episodeLabel(episode.EpisodeLabels, episode.AirDate, `S${episode.ParentIndexNumber ?? 0}:E${episode.IndexNumber ?? 0}${rangeSuffix(episode)}`);
 }
 
-export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
+export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, onShuffle, onOpenSimilar, onOpenCollection, restoreCastIndex, restoreExtraKey, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
   const [show, setShow] = useState(series);
   /** A child's profile (#450): the certificate and the length are the only facts, and nothing is requested. */
   const child = childsApp(session);
@@ -219,7 +221,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
     if (opened?.ParentIndexNumber != null) setMode(String(opened.ParentIndexNumber));
     else if (activeSeason) setMode(String(seasonNumber(activeSeason)));
     if (target) setFocusedEpisodeId(target.Id);
-    if (restoreCastIndex != null || returnedToRow.current) {
+    if (restoreCastIndex != null || restoreExtraKey != null || returnedToRow.current) {
       // Try Again had focus and has gone with the episodes in (#435): nothing else would take it.
       requestAnimationFrame(() => { if (loadFailed.current && document.activeElement === document.body) playRef.current?.focus({ preventScroll: true }); });
       return;
@@ -699,7 +701,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
         </div></div>}
         <div className="series-related">
           {extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
-          {extras ? <TrailersSection trailers={extras.trailers} child={child} onPlayLocal={onPlayExtra} /> : null}
+          {extras ? <TrailersSection trailers={extras.trailers} child={child} restoreKey={restoreExtraKey} onPlayLocal={onPlayExtra} /> : null}
           <AlsoInSection session={session} itemId={series.Id} libraryId={series.LibraryId} onOpen={onOpenCollection} />
           {similar.length ? <MediaRail rail={{ id: "similar", title: "Recommended Series", items: similar }} session={session} onOpen={onOpenSimilar} slide /> : null}
           {child ? null : <FactsSection facts={factsFor(extras)} />}

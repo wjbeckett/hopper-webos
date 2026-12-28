@@ -149,10 +149,10 @@ type DetailRoute =
   | { name: "main" }
   /** `back` on a title: the page it was opened from; none when a main screen opened it. */
   /** `rowPlace`: the card in the page's rows that Back returns to (#439). */
-  | { name: "details"; item: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
+  | { name: "details"; item: SiloItem; castIndex?: number; extraKey?: string; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
   /** A movie box set's page (#171); Back returns to `back`. */
   | { name: "boxset"; boxSetId: string; libraryId: string; title?: string; rowPlace?: RowPlace; back: DetailRoute }
-  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
+  | { name: "series"; item: SiloItem; selectedEpisode?: SiloItem; castIndex?: number; extraKey?: string; rowPlace?: RowPlace; chainStart?: TitleRoute; back?: DetailRoute }
   /** `place`: the title last opened from the filmography, as it was sorted and split, which Back returns to. */
   | { name: "person"; personId?: string; personName: string; place?: FilmographyPlace; back: DetailRoute }
   /** Watch Party (#329): the hub, or the lobby of the party this TV is in. */
@@ -1424,7 +1424,7 @@ export default function App() {
 
   /** A page being left for another or for the player. The cast or row card it was entered on belongs to that visit. */
   function pageAsLeft<T extends DetailRoute>(page: T): T {
-    return "castIndex" in page || "rowPlace" in page ? { ...page, castIndex: undefined, rowPlace: undefined } : page;
+    return "castIndex" in page || "rowPlace" in page || "extraKey" in page ? { ...page, castIndex: undefined, extraKey: undefined, rowPlace: undefined } : page;
   }
 
   /**
@@ -1511,9 +1511,12 @@ export default function App() {
     return firstEpisodeOfSeason(nextSeasonEpisodes);
   }
 
-  function playExtra(trailer: { contentId?: string; title: string }) {
+  function playExtra(trailer: { key: string; contentId?: string; title: string }) {
     if (!trailer.contentId) return;
-    setRoute({ name: "player", item: { Id: trailer.contentId, Name: trailer.title, Type: "Extra" }, startPosition: 0, back: pageAsLeft(route) });
+    // Back from it returns to its card (#559, Android TV #1523), as from a cast card.
+    const page = pageAsLeft(route);
+    const back = page.name === "details" || page.name === "series" ? { ...page, extraKey: trailer.key } : page;
+    setRoute({ name: "player", item: { Id: trailer.contentId, Name: trailer.title, Type: "Extra" }, startPosition: 0, back });
   }
 
   async function startShuffle(kind: string, id: string | number) {
@@ -1957,7 +1960,8 @@ export default function App() {
         series={route.item}
         initialEpisode={route.selectedEpisode}
         restoreCastIndex={route.castIndex}
-        onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
+        restoreExtraKey={route.extraKey}
+        onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...pageAsLeft(route), castIndex: index } })}
         onPlayExtra={playExtra}
         onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
         onShuffle={startShuffle}
@@ -2000,7 +2004,8 @@ export default function App() {
         session={session}
         item={route.item}
         restoreCastIndex={route.castIndex}
-        onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...route, castIndex: index } })}
+        restoreExtraKey={route.extraKey}
+        onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...pageAsLeft(route), castIndex: index } })}
         onPlayExtra={playExtra}
         onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: pageAsLeft(route) })}
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}

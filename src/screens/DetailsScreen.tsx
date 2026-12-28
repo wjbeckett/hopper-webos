@@ -39,6 +39,8 @@ type Props = {
   /** The box set row's Explore all: the box set's page (#171). */
   onOpenBoxSet: (boxSetId: string, libraryId: string, title: string) => void;
   restoreCastIndex?: number;
+  /** The trailer or extra played last (#559): its card takes focus on the way back. */
+  restoreExtraKey?: string;
   onOpenPerson: (person: DetailPerson, index: number) => void;
   onPlayExtra: (trailer: DetailTrailer) => void;
   /** Opens Watch Party after More → Watch Party or Add to party (#329). */
@@ -61,7 +63,7 @@ function audiobookDuration(detail: SiloItem) {
   return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
 
-export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, onOpenBoxSet, restoreCastIndex, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
+export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, onOpenBoxSet, restoreCastIndex, restoreExtraKey, onOpenPerson, onPlayExtra, onWatchParty }: Props) {
   const [detail, setDetail] = useState(item);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, item.Id]);
@@ -182,7 +184,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   /** Shown on the way back to a card in the rows below (#439), which takes focus instead of Play. */
   const returnedToRow = useReturnedToRow();
   useEffect(() => {
-    if (restoreCastIndex != null || returnedToRow.current) { returnedToRow.current = false; return; }
+    if (restoreCastIndex != null || restoreExtraKey != null || returnedToRow.current) { returnedToRow.current = false; return; }
     const frame = requestAnimationFrame(() => playRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [item.Id]);
@@ -387,7 +389,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
       </div>
       <div className="details-related">
         {detail.Type !== "AudioBook" && extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
-        {extras ? <TrailersSection trailers={extras.trailers} child={child} onPlayLocal={onPlayExtra} /> : null}
+        {extras ? <TrailersSection trailers={extras.trailers} child={child} restoreKey={restoreExtraKey} onPlayLocal={onPlayExtra} /> : null}
         {/* Android TV's order: Cast & Crew, Trailers, the box set, More Like This. Explore all opens the box set's page. */}
         {boxSet && boxSet.items.length > 1 ? (
           <MediaRail

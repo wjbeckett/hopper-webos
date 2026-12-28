@@ -1,7 +1,7 @@
 import { releaseWhenRemoved } from "../core/lazyImage";
 import { hideThemeMusic, showThemeMusic } from "../core/themeMusic";
 import { useEffect, useState } from "react";
-import { placeRailItem } from "../navigation/spatial";
+import { heroEntry, placeRailItem } from "../navigation/spatial";
 import { getDetailExtras } from "../api/silo";
 import type { DetailExtras, DetailPerson, DetailTrailer } from "../api/silo";
 import { openYoutube } from "../platform/youtube";
@@ -69,20 +69,37 @@ export function CastSection({ cast, restoreIndex, onOpen }: {
   );
 }
 
-export function TrailersSection({ trailers: all, child, onPlayLocal }: {
+export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal }: {
   trailers: DetailTrailer[];
   /** A child's profile (#450) gets no YouTube trailers. */
   child: boolean;
+  /** The card played last, which takes focus on the way back from the player (#559). */
+  restoreKey?: string;
   onPlayLocal: (trailer: DetailTrailer) => void;
 }) {
   const trailers = child ? childTrailers(all) : all;
+  useEffect(() => {
+    if (restoreKey == null) return;
+    const frame = requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(`.detail-trailer-card[data-trailer-key="${CSS.escape(restoreKey)}"]`);
+      if (card) {
+        card.scrollIntoView({ block: "center", inline: "nearest" });
+        placeRailItem(card);
+        card.focus({ preventScroll: true });
+      } else if (document.activeElement === document.body) {
+        // The card has gone: the hero's button, as on a first visit.
+        heroEntry(document)?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [restoreKey, trailers.length]);
   if (!trailers.length) return null;
   return (
     <section className="detail-section">
       <h2>Trailers &amp; More</h2>
       <div className="detail-trailer-track" data-slide="true"><div className="rail-strip">
         {trailers.map(trailer => (
-          <button key={trailer.key} type="button" data-tv-focusable="true" className="detail-trailer-card"
+          <button key={trailer.key} type="button" data-tv-focusable="true" className="detail-trailer-card" data-trailer-key={trailer.key}
             onClick={() => trailer.kind === "youtube" && trailer.youtubeKey ? openYoutube(trailer.youtubeKey) : onPlayLocal(trailer)}>
             <span className="detail-trailer-art">
               {trailer.thumbnail ? <img ref={releaseWhenRemoved} src={trailer.thumbnail} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : null}
