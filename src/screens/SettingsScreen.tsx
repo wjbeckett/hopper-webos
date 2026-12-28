@@ -49,6 +49,7 @@ import { libraryKind, libraryViews, openingView, readLibraryChoices, writeLibrar
 import { SCREENSAVER_DELAYS, screensaverLabel, screensaverMinutes, setScreensaverMinutes } from "../core/screensaver";
 import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoice } from "../core/accent";
 import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
+import { browserLanguageName } from "../core/languageNames";
 import { applyTextAppearance } from "../core/textAppearance";
 
 /** Hopper's own policy (docs/privacy.md, published with GitHub Pages). It links to Silo's for the server. */
@@ -183,12 +184,7 @@ function unsetLanguageLabel(key: string) {
 }
 
 function languageLabel(code: string) {
-  try {
-    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(code);
-    return name && name !== code ? name : code.toUpperCase();
-  } catch {
-    return code.toUpperCase();
-  }
+  return code.trim() ? browserLanguageName(code) : code;
 }
 
 const languageSuggestions = new Map<string, string[]>();

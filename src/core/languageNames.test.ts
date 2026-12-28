@@ -1,7 +1,23 @@
-import { describe, expect, it } from "vitest";
-import { languageSearchCode, languageTranslationCode, providerSearchCode, searchLanguages, translationLanguages } from "./languageNames";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { browserLanguageName, languageSearchCode, languageTranslationCode, providerSearchCode, searchLanguages, translationLanguages } from "./languageNames";
 
 const codes = (list: Array<{ code: string }>) => list.map(option => option.code);
+
+describe("browserLanguageName (#705)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names a language without Intl.DisplayNames, as on webOS 6", () => {
+    vi.stubGlobal("Intl", { ...Intl, DisplayNames: undefined });
+    expect(browserLanguageName("fr")).toBe("French");
+    expect(browserLanguageName("pt-BR")).toBe("Portuguese (Brazil)");
+    expect(browserLanguageName("xx")).toBe("XX");
+  });
+
+  it("uses the browser's name where it has one", () => {
+    expect(browserLanguageName("fr")).toBe("French");
+    expect(browserLanguageName("cy")).toBe("Welsh");
+  });
+});
 
 describe("subtitle language pickers", () => {
   it("names the regional variants", () => {
