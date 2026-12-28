@@ -1,5 +1,5 @@
 /**
- * The version as Settings → Support & About, Report a Problem and exported logs show it (#339):
+ * The version as Settings → Support & About, Report a Problem and the log sent to a phone show it (#339):
  * "1.3.0 (build 712, abc1234)" for a release, "1.3.0 (dev build 712, abc1234)" for a development
  * build made after 1.3.0. The build number and commit are left out when the build had no git.
  */
