@@ -10,14 +10,18 @@ name: Release
 #   2. tests, builds and packages the app with the pairing service (`npm run webos:package`),
 #      with the version in HOPPER_VERSION, which vite.config.ts stamps into appinfo.json;
 #   3. writes release notes from the same lines (scripts/release-notes.mjs);
-#   4. creates a DRAFT release v<version> with the IPK and SHA256SUMS attached.
-# Review the draft, fill in Highlights, and publish it: publishing creates the tag on the commit
-# that was built. With "pre-release" ticked it is the next release candidate for that version,
-# tagged v<version>-rc.<n> ("Hopper 1.3.0 RC 1"); once one has been tested, the Promote workflow
-# makes that same build the release. From RC 2 on, the notes list what is new since the previous
-# candidate's tag; a candidate that has lost its tag (titled "Hopper <version> RC n" but tagged
-# otherwise) stops the run until its tag is set. Candidates are numbered per version: if a "New:" pull request
-# lands after a 1.3.1 candidate, the next run makes 1.4.0 RC 1. Nobody edits a version number.
+#   4. tags the commit it built v<version> (or v<version>-rc.<n>), a lightweight tag pushed
+#      through the API, and creates a DRAFT release on that tag with the IPK and SHA256SUMS
+#      attached. The tag is made here, not left to publishing: 1.6.0 RC 1 and RC 3 were drafts
+#      whose tag didn't exist yet, and publishing them in GitHub's web page left them "untagged-…".
+# Review the draft, fill in Highlights, and publish it. With "pre-release" ticked it is the next
+# release candidate for that version, tagged v<version>-rc.<n> ("Hopper 1.3.0 RC 1"); once one has
+# been tested, the Promote workflow makes that same build the release. From RC 2 on, the notes
+# list what is new since the previous candidate's tag; a candidate that has lost its tag (titled
+# "Hopper <version> RC n" but tagged otherwise) stops the run until its tag is set. Candidates are
+# numbered per version: if a "New:" pull request lands after a 1.3.1 candidate, the next run makes
+# 1.4.0 RC 1. Nobody edits a version number. A deleted draft leaves its tag behind; delete the tag
+# too before running this again, or the run stops on it once main has moved on.
 # See docs/MAINTAINING.md, "Releases".
 
 on:
@@ -64,18 +68,25 @@ jobs:
             echo "::error::The version $version is not MAJOR.MINOR.PATCH."
             exit 1
           fi
-          exists() { gh release view "$1" >/dev/null 2>&1 || git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
+          # A release (a draft included), or a tag. With "reuse", a tag on this commit with no
+          # release doesn't count: it is this workflow's own, from an earlier attempt that stopped
+          # before the draft was made, and the run uses it again.
+          exists() {
+            gh release view "$1" >/dev/null 2>&1 && return 0
+            tagged="$(git rev-parse -q --verify "refs/tags/$1^{commit}")" || return 1
+            [ "$2" != reuse ] || [ "$tagged" != "$GITHUB_SHA" ]
+          }
           # A released version, or one with a draft release waiting, gets no more builds. The
           # version comes from the previous full release, so this happens when a draft full
-          # release is waiting (publish or delete it), or a release of this version exists off
-          # main's history.
-          if exists "v$version"; then
+          # release is waiting (publish or delete it, and its tag with it), or a release of this
+          # version exists off main's history.
+          if exists "v$version" ${{ inputs.prerelease && 'strict' || 'reuse' }}; then
             echo "::error::Version $version already has a release or tag v$version. Publish or delete the draft, or see docs/MAINTAINING.md, \"Releases\"."
             exit 1
           fi
           tag="$(node scripts/release-notes.mjs --version "$version" ${{ inputs.prerelease && '--prerelease' || '' }} --print-tag)"
-          if [ "$tag" != "v$version" ] && exists "$tag"; then
-            echo "::error::A release or tag $tag already exists."
+          if [ "$tag" != "v$version" ] && exists "$tag" reuse; then
+            echo "::error::A release $tag, or a tag $tag on another commit, already exists. A deleted draft leaves its tag behind: delete the tag too, then run this again."
             exit 1
           fi
           title="Hopper $version"
@@ -117,6 +128,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      - name: Tag the build
+        # The tag is made before the draft, so publishing the draft never has to create it (when
+        # it did, 1.6.0 RC 1 and RC 3 came out "untagged-…"). A lightweight tag through the API,
+        # with the workflow's token: a tag pushed with that token starts no workflow, and none
+        # here is started by tags anyway. A tag already on this commit is an earlier attempt's;
+        # one on another commit stops the run.
+        run: |
+          # On an error gh prints GitHub's answer to stdout, so only a successful lookup counts.
+          existing=""
+          # The ref first, then the commit it points at (peeled, should it be an annotated tag).
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            existing="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+          fi
+          if [ -z "$existing" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            echo "Tagged $GITHUB_SHA as $TAG."
+          elif [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $TAG already exists on another commit ($existing), not the one built ($GITHUB_SHA)."
+            exit 1
+          else
+            echo "$TAG is already on $GITHUB_SHA (an earlier attempt)."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+
       - name: Draft the release
         # Made with the maintainer's RELEASE_TOKEN, so the draft is theirs: GitHub sends no release
         # event when a draft written by the workflow's own token is published, and the Announce
@@ -133,8 +170,10 @@ jobs:
             echo "::warning::GitHub refused RELEASE_TOKEN (expired or revoked?). The draft is the workflow's, so publishing it won't post to Discord: run Announce release by hand afterwards, and renew the token (docs/MAINTAINING.md, \"Discord\")."
           fi
           export GH_TOKEN
+          # --verify-tag: the draft goes on the tag made above, never on one gh or GitHub makes.
           gh release create "${{ steps.version.outputs.tag }}" \
             --draft \
+            --verify-tag \
             --target "$GITHUB_SHA" \
             --title "${{ steps.version.outputs.title }}" \
             --notes-file release-notes.md \
