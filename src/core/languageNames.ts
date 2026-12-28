@@ -51,6 +51,19 @@ export function languageDisplayName(code?: string | null) {
   return regions.length ? `${name} (${regions.join(", ")})` : name;
 }
 
+/**
+ * A language's English name from the browser, which knows every language, where it has
+ * `Intl.DisplayNames` (Chrome 81). webOS 6 (Chrome 79) hasn't, so there, and for a code the browser
+ * doesn't know, the name comes from the list above (#705). A language in neither keeps its code.
+ */
+export function browserLanguageName(code: string) {
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(code);
+    if (name && name !== code) return name;
+  } catch { /* No Intl.DisplayNames, or a code it refuses. */ }
+  return languageDisplayName(code);
+}
+
 export type LanguageOption = { code: string; name: string };
 
 /**
