@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cornerKept, cornerKey, pickWhileCornered, waitingBack } from "./liveCorner";
+import { cornerKept, cornerKey, failedPlayAfter, pickWhileCornered, waitingBack } from "./liveCorner";
 
 describe("pickWhileCornered", () => {
   it("brings the playing channel back full screen without tuning it again", () => {
@@ -48,5 +48,17 @@ describe("cornerKey", () => {
     expect(cornerKey("ArrowDown", "close", "guide")).toBe("content");
     expect(cornerKey("ArrowUp", "expand", "on_now")).toBe("menu");
     expect(cornerKey("Enter", "expand", "guide")).toBeNull();
+  });
+});
+
+describe("a program that fails in the corner (#664)", () => {
+  it("is remembered until its own player recovers", () => {
+    expect(failedPlayAfter(null, "p1", true)).toBe("p1");
+    expect(failedPlayAfter("p1", "p1", false)).toBeNull();
+  });
+
+  it("is not cleared by an earlier play's player going", () => {
+    expect(failedPlayAfter("p2", "p1", false)).toBe("p2");
+    expect(failedPlayAfter("p1", "p2", true)).toBe("p2");
   });
 });

@@ -28,6 +28,16 @@ export function waitingBack(state: TunerState): "corner" | "leave" {
   return state.status === "not_found" ? "leave" : "corner";
 }
 
+/**
+ * The play whose player shows its failure dialog (#664), which the corner can't show and so states in
+ * words. A play's own news only: one that ends its failure clears it, and an earlier play's word
+ * never clears a later play's failure.
+ */
+export function failedPlayAfter(current: string | null, playKey: string, failed: boolean): string | null {
+  if (failed) return playKey;
+  return current === playKey ? null : current;
+}
+
 /** The corner lasts while the Live TV page is open; leaving it stops the channel (tvOS: onDisappear). */
 export function cornerKept(section: string): boolean {
   return section === "liveTv";
