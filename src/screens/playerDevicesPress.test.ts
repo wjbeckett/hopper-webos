@@ -97,14 +97,17 @@ async function openPlayback() {
   await vi.waitFor(() => expect(find("button[aria-label^='Playback']")).not.toBeNull(), PLAYER_UP);
   await click(find("button[aria-label^='Playback']")!);
   await vi.waitFor(() => expect(find("[data-hud-row='devices']")).not.toBeNull(), PLAYER_UP);
+  // The menu puts focus on its first row on the next frame. Moving to Devices before that frame
+  // lost focus to Info, whose OK opens Info rather than the picker (#648).
+  await vi.waitFor(() => expect(document.activeElement?.closest("[data-hud-pane]")).not.toBeNull(), PLAYER_UP);
   await act(async () => { find("[data-hud-row='devices']")!.focus(); });
+  expect(document.activeElement).toBe(find("[data-hud-row='devices']"));
 }
 
 async function openPicker() {
   await openPlayback();
   await click(find("[data-hud-row='devices']")!);
-  await later();
-  expect(find(".remote-picker")).not.toBeNull();
+  await vi.waitFor(() => expect(find(".remote-picker")).not.toBeNull());
 }
 
 describe("the Devices row (#526)", () => {
@@ -115,8 +118,9 @@ describe("the Devices row (#526)", () => {
       (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, cancelable: true }));
     }
     environment.IS_REACT_ACT_ENVIRONMENT = true;
+    await vi.waitFor(() => expect(find(".remote-picker")).not.toBeNull());
+    // Time for a press that leaked into the picker to reach the server.
     await later();
-    expect(find(".remote-picker")).not.toBeNull();
     expect(sent).toEqual([]);
   });
 });
