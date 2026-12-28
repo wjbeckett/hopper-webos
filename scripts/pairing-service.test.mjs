@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const require = createRequire(import.meta.url);
 const dgram = require("dgram");
 const os = require("os");
-const { createAdvertiser } = require("../services/pairing/mdns.js");
+const { createAdvertiser, questions } = require("../services/pairing/mdns.js");
 
 let advertiser;
 afterEach(() => { advertiser.stop(); });
@@ -42,6 +42,19 @@ function txtOf(packet) {
   }
   return null;
 }
+
+describe("reading mDNS questions", () => {
+  it("a cut-off mDNS question packet is ignored instead of looping forever", () => {
+    // Header claims one question, then nothing follows it.
+    const headerOnly = Buffer.alloc(12);
+    headerOnly.writeUInt16BE(1, 4);
+    expect(questions(headerOnly)).toEqual([]);
+
+    // Header claims one question, and the name stops mid-label.
+    const midLabel = Buffer.concat([headerOnly, Buffer.from([5, 0x61, 0x62])]);
+    expect(questions(midLabel)).toEqual([]);
+  });
+});
 
 describe("the phone setup TXT record", () => {
   it("says a setup TV takes several accounts, with no limit (#181)", () => {
