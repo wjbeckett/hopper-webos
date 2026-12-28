@@ -12,6 +12,7 @@ import type { OpenOptions, Session, SiloItem } from "../types";
 import { episodeLabel } from "../core/episodeLabel";
 import { rangeSuffix } from "../core/episodeRange";
 import { childsApp } from "../core/childProfile";
+import { cardYears } from "../core/cardYears";
 import { cardPlays } from "../core/titlePlay";
 import { droppedSeriesId } from "../core/homeDismissal";
 import { checkSpeedBeforePlay } from "../core/bandwidthProbe";
@@ -49,7 +50,7 @@ function subtitle(item: SiloItem) {
   // A movie box set (#171): what it is and how many films it holds.
   if (item.BoxSet) return `Box Set · ${item.BoxSet.movieCount} ${item.BoxSet.movieCount === 1 ? "film" : "films"}`;
   if (item.Type === "Episode") return [item.SeriesName, episodeCode(item)].filter(Boolean).join(" · ") || "Episode";
-  return [item.Type, item.ProductionYear].filter(Boolean).join(" · ") || "Media";
+  return [item.Type, cardYears(item)].filter(Boolean).join(" · ") || "Media";
 }
 
 export const MediaCard = memo(function MediaCard({ session, item, image, onOpen, landscape = false, variant, square, caption, offersPlay = true, menu = true, onRemove, rowTitle }: Props) {
@@ -59,7 +60,7 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
   const watched = live.UserData?.Played === true || progress >= 100;
   // An episode's title says nothing about its show, so a grid names that too (silo-android#1354).
   const showEpisode = caption == null && browse && live.Type === "Episode" && Boolean(live.SeriesName);
-  const metaText = caption ?? (showEpisode ? subtitle(live) : browse ? live.ProductionYear || "" : subtitle(live));
+  const metaText = caption ?? (showEpisode ? subtitle(live) : browse ? cardYears(live) ?? "" : subtitle(live));
   const [menuOpen, setMenuOpen] = useState(false);
   const playable = offersPlay && cardPlays(item);
   const [menuFavorite, setMenuFavorite] = useState(false);

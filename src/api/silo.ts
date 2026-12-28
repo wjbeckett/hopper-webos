@@ -269,6 +269,9 @@ type NativeItem = Record<string, unknown> & {
   spanned_episodes?: Array<{ content_id?: string; episode_number?: number; title?: string; overview?: string }>;
   episode_count?: number;
   season_count?: number;
+  /** A series' airing state ("returning", "ended", "cancelled") and last air date, YYYY-MM-DD (CatalogItem). */
+  show_status?: string;
+  last_air_date?: string;
   air_date?: string;
   air_time?: string | null;
   air_timezone?: string | null;
@@ -584,6 +587,8 @@ function toItem(item: NativeItem): SiloItem {
       ? item.spanned_episodes.filter(part => part.content_id && typeof part.episode_number === "number").map(part => ({ Id: String(part.content_id), IndexNumber: part.episode_number as number, Name: part.title ?? "", Overview: part.overview }))
       : undefined,
     ProductionYear: item.release_year ?? item.year,
+    ShowStatus: item.show_status || undefined,
+    LastAirDate: item.last_air_date || undefined,
     DateAdded: item.added_at ?? item.date_added,
     ReleaseDate: item.sort_metrics?.release_date ?? item.release_date,
     AirDate: item.air_date,
