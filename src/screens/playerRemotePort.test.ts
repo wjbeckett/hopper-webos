@@ -628,7 +628,8 @@ describe("the viewer's presses in a group (#526)", () => {
   afterEach(() => unregister());
 
   it.each([
-    ["OK", () => key("Enter"), "pause"],
+    // The first OK only brings the controls up, on Pause; the second presses it.
+    ["OK, the second time", async () => { await key("Enter"); expect(sent()).toEqual([]); expect(controls()).toBe(true); await key("Enter"); }, "pause"],
     ["the Pause key", () => key("MediaPause", 19), "pause"],
     ["the Play key while playing", () => key("MediaPlay", 415), "play"],
     ["a skip", () => key("ArrowRight"), "seek30"],

@@ -88,3 +88,87 @@ describe("OK on a menu row that closes the menu (#470)", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("OK with the controls hidden only brings them up, as on Android TV and tvOS", () => {
+  afterEach(() => vi.useRealTimers());
+  const video = () => host.querySelector("video")!;
+  const shown = () => host.querySelector(".player-chrome")!.classList.contains("visible");
+  const key = (type: "keydown" | "keyup", name: string, keyCode = 0) => act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, { key: name, keyCode, bubbles: true, cancelable: true }));
+  });
+  const tap = async (name: string, keyCode = 0) => { await key("keydown", name, keyCode); await key("keyup", name, keyCode); };
+  let paused: boolean;
+  let pause: ReturnType<typeof vi.fn>;
+  beforeEach(async () => {
+    paused = false;
+    pause = vi.fn(() => { paused = true; });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(pause as never);
+    play.mockImplementation(() => { paused = false; return Promise.resolve(); });
+    Object.defineProperty(video(), "paused", { configurable: true, get: () => paused });
+    Object.defineProperty(video(), "readyState", { configurable: true, get: () => 4 });
+    await act(async () => { for (const type of ["play", "playing"]) video().dispatchEvent(new Event(type)); });
+    // Back while it plays hides the controls.
+    await tap("Escape");
+    expect(shown()).toBe(false);
+    play.mockClear();
+  });
+  /** Pauses, then lets the controls hide by themselves and the pause screen fade in. */
+  async function pausedAndHidden() {
+    vi.useFakeTimers();
+    await tap("MediaPause", 19);
+    await act(async () => { video().dispatchEvent(new Event("pause")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    pause.mockClear();
+    expect(shown()).toBe(false);
+  }
+
+  it("playing: the first OK shows them on Pause and leaves the title playing; the second pauses", async () => {
+    await tap("Enter");
+    expect(shown()).toBe(true);
+    expect(pause).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Pause"));
+    await tap("Enter");
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("paused, with the pause screen up: the first OK shows them on Play and doesn't play; the second plays", async () => {
+    await pausedAndHidden();
+    expect(host.querySelector(".player-pause")?.getAttribute("data-shown")).toBe("true");
+    await tap("Enter");
+    expect(shown()).toBe(true);
+    expect(play).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Play"));
+    await tap("Enter");
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("one press is one activation: a release without its key-down does nothing", async () => {
+    await key("keyup", "Enter");
+    expect(shown()).toBe(false);
+    expect(pause).not.toHaveBeenCalled();
+  });
+
+  it.each([["Pause", "MediaPause", 19], ["Play/Pause", "MediaPlayPause", 10252]])("the remote's %s key still pauses at once", async (_name, name, keyCode) => {
+    await tap(name, keyCode);
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["Play", "MediaPlay", 415], ["Play/Pause", "MediaPlayPause", 10252]])("the remote's %s key still plays from the pause screen at once", async (_name, name, keyCode) => {
+    await pausedAndHidden();
+    await tap(name, keyCode);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("a keyboard's Space still pauses at once, as on Android TV", async () => {
+    await tap(" ");
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(shown()).toBe(true);
+  });
+
+  it("a Magic Remote click on the picture still pauses at once (#437)", async () => {
+    await act(async () => { video().click(); });
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(shown()).toBe(true);
+  });
+});
