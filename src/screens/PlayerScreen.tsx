@@ -176,6 +176,11 @@ export type ChannelPlayback = {
   corner?: "guide" | "on_now";
   /** Back with nothing left to close: the channel goes to the corner. */
   onCorner: () => void;
+  /**
+   * The failure dialog came up or went (#664). In the corner it doesn't show, so the corner says
+   * the program can't play, as tvOS writes it in the small picture; full screen, it shows again.
+   */
+  onFailed?: (failed: boolean) => void;
 };
 
 /** A channel's play is labelled, and Silo may play another version than the one asked for. */
@@ -3351,7 +3356,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       ui.current = { ...ui.current, panel: null };
       menuOrigin.current = null;
       hideHud();
-    } else revealHud("transport");
+    // A failed channel comes back to its failure dialog, which takes focus itself (#664).
+    } else if (!failedRef.current) revealHud("transport");
   }, [corner, hideHud, revealHud]);
 
   // For callbacks that outlive a render.
@@ -4479,10 +4485,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     };
   }, [cancelScrub, commitCleanSeek, commitScrub, focusTransport, keepWatching, openPartyLobby, performRelativeSeek, revealHud, stopAutoSeek, stopCleanSeek]);
 
+  // A channel hears of it, for its corner (#664).
+  useEffect(() => { channelRef.current?.onFailed?.(failedShown); }, [failedShown]);
+
   // The failure dialog takes over the player: menus and seeks end, the controls hide, and focus is on
-  // Try Again. Again when the Watch Party lobby over the player closes.
+  // Try Again. Again when the Watch Party lobby over the player closes, and when a channel that
+  // failed in the corner of the guide comes back full screen (#664); in the corner the guide keeps focus.
   useEffect(() => {
-    if (!failedShown || partyLobby) return;
+    if (!failedShown || partyLobby || corner) return;
     cancelScrub();
     stopCleanSeek();
     setPanel(null);
@@ -4493,7 +4503,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     hideTimer.current = undefined;
     setHud(false);
     failedDialog.current?.querySelector<HTMLElement>("button")?.focus();
-  }, [failedShown, partyLobby, cancelScrub, stopCleanSeek]);
+  }, [failedShown, partyLobby, corner, cancelScrub, stopCleanSeek]);
 
   // First focus lands on the transport's Play/Pause once the shell is
   // interactive, matching the overlay's default focus target.

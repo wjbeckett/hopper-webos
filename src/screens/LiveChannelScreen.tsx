@@ -9,7 +9,7 @@ import { ChannelTuner, heldState, livePosition, type OnAir, type TunerState } fr
 import { rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
 import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime } from "../core/tvGuide";
-import { cornerKey, waitingBack, type CornerControl } from "../core/liveCorner";
+import { cornerKey, failedPlayAfter, waitingBack, type CornerControl } from "../core/liveCorner";
 import { SleepCarryContext } from "../core/sleepCarry";
 import { channelKeyStep } from "../navigation/channelKeys";
 import { focusTopNavigation } from "../navigation/spatial";
@@ -48,6 +48,8 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   const returnFocus = useRef<HTMLElement | null>(null);
   /** The play the viewer paused, which stays on screen until Play (#583, as Android TV). */
   const [paused, setPaused] = useState<{ channelId: string; playKey: string } | null>(null);
+  /** The play whose player shows its failure dialog, which the corner can't show (#664). */
+  const [failedPlay, setFailedPlay] = useState<string | null>(null);
   // A channel picked in the guide around the corner (#662) starts unpaused: coming back to one paused
   // earlier, its new tuner may name a play by the same key.
   useEffect(() => setPaused(null), [channel.id]);
@@ -199,7 +201,8 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
               return moved;
             },
             corner: corner ? view : undefined,
-            onCorner: toCorner
+            onCorner: toCorner,
+            onFailed: failed => setFailedPlay(current => failedPlayAfter(current, onAir.playKey, failed))
           }}
           onBack={(_position, exit) => {
             onLeave();
@@ -211,7 +214,7 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
           onBack={() => { if (waitingBack(state) === "corner") toCorner(); else onLeave(); }} />
       )}
       {listOpen && !corner ? <ChannelList channels={channels} current={channel.id} zone={zone} onPick={choose} onClose={closeList} /> : null}
-      {corner ? <CornerDock view={view} line={line} title={title} paused={paused?.channelId === channel.id} onExpand={onExpand} onClose={onLeave} /> : null}
+      {corner ? <CornerDock view={view} line={line} title={title} paused={paused?.channelId === channel.id} failed={onAir != null && failedPlay === onAir.playKey} onExpand={onExpand} onClose={onLeave} /> : null}
     </>
   );
 }
@@ -225,6 +228,9 @@ function waitingText(state: TunerState, zone?: string): string {
   }
 }
 
+/** The corner's line for a program whose player failed (tvOS's tv.player.startFailed.title). */
+const CORNER_FAILED = "This program can't be played right now";
+
 /** Where focus goes from the corner back into the page: the guide's Now button, else On Now's card. */
 function focusPage(view: "guide" | "on_now", toGrid = false) {
   const target = view === "guide"
@@ -237,13 +243,15 @@ function focusPage(view: "guide" | "on_now", toGrid = false) {
  * The corner's controls over the picture (tvOS's LiveTVDock): the picture itself, which goes full
  * screen, and a close button beside it at the screen's edge, which stops the channel. In the guide the
  * program's title goes under it; On Now puts the channel's card there (LiveOnNowScreen). The
- * player's own text never shows in the corner.
+ * player's own text never shows in the corner. A program that failed there says so in the picture,
+ * as tvOS does (#664); the picture then opens the player's failure dialog, with Try Again.
  */
-function CornerDock({ view, line, title, paused, onExpand, onClose }: {
+function CornerDock({ view, line, title, paused, failed, onExpand, onClose }: {
   view: "guide" | "on_now";
   line: string;
   title?: string;
   paused: boolean;
+  failed: boolean;
   onExpand: () => void;
   onClose: () => void;
 }) {
@@ -260,10 +268,11 @@ function CornerDock({ view, line, title, paused, onExpand, onClose }: {
   }
   return (
     <div ref={box} className={`live-corner live-corner-${view}`}>
-      <button type="button" className="live-corner-picture" data-tv-focusable="true" data-live-corner="expand" aria-label={`${line}${paused ? ", paused" : ""}. Watch full screen`}
+      <button type="button" className="live-corner-picture" data-tv-focusable="true" data-live-corner="expand" aria-label={`${line}${failed ? `. ${CORNER_FAILED}` : paused ? ", paused" : ""}. Watch full screen`}
         onClick={onExpand} onKeyDown={event => onKeyDown(event, "expand")}>
         <span className="live-corner-station">{paused ? `Paused · ${line}` : line}</span>
         <span className="live-corner-hint">Full screen</span>
+        {failed ? <span className="live-corner-failed" role="status">{CORNER_FAILED}</span> : null}
       </button>
       <button type="button" className="live-corner-close" data-tv-focusable="true" data-live-corner="close" aria-label="Stop watching"
         onClick={() => { focusPage(view, true); onClose(); }} onKeyDown={event => onKeyDown(event, "close")}>✕</button>
