@@ -30,6 +30,7 @@ let loop = false;
 let available: boolean | null = null;
 let availableAt = 0;
 let capabilityRead: Promise<void> | null = null;
+let capabilityRetry: number | undefined;
 let identity = 0;
 let page: object | null = null;
 let selection: ThemeSelection | null = null;
@@ -165,7 +166,15 @@ function readCapability() {
   const current = session;
   capabilityRead = requestV2<{ state?: string; allowed?: boolean }>(current, "/catalog/themes/capabilities")
     .then(result => { if (asked === identity) { available = result.state === "available" && result.allowed !== false; availableAt = Date.now(); } })
-    .catch(error => { if (asked === identity && answeredWith(error, 404)) { available = false; availableAt = Date.now(); } })
+    .catch(error => {
+      if (asked !== identity) return;
+      // Any failure counts as a read, so the page doesn't ask again at once (#701). A 404 is an
+      // answer; anything else keeps what was known and asks again once the wait is over.
+      availableAt = Date.now();
+      if (answeredWith(error, 404)) { available = false; return; }
+      window.clearTimeout(capabilityRetry);
+      capabilityRetry = window.setTimeout(() => { if (asked !== identity) return; availableAt = 0; if (page) apply(); }, CAPABILITY_TTL_MS);
+    })
     .finally(() => { capabilityRead = null; apply(); });
 }
 
@@ -184,6 +193,7 @@ export function setThemeMusicSession(next: Session | null) {
   available = null;
   availableAt = 0;
   capabilityRead = null;
+  window.clearTimeout(capabilityRetry);
   window.clearTimeout(releaseTimer);
   stopPlayer(true);
 }
