@@ -315,7 +315,7 @@ export default function App() {
   const [forgotPin, setForgotPin] = useState<{ serverUrl: string; userId: string; returning: Session | null } | null>(null);
   const forgotPinRef = useRef(forgotPin);
   forgotPinRef.current = forgotPin;
-  const [, setRelocked] = useState(0);
+  const [relocked, setRelocked] = useState(0);
 
   useEffect(() => installSpatialNavigation(), [route.name, authRoute, session]);
   useEffect(() => installPointerNavigation(), []);
@@ -407,7 +407,8 @@ export default function App() {
     if (!adultHere.current) return;
     adultHere.current = false;
     if (!sessionRef.current && leavingNeedsPin(null) && !leaveChangeAccount()) setAuthRoute(signedOutEntry());
-    setRelocked(count => count + 1);
+    // Only where that locks something: the count starts the full-screen picker afresh (#693).
+    if (locked()) setRelocked(count => count + 1);
   };
   useEffect(() => onPinForgotten(() => {
     const held = childHeld();
@@ -1769,13 +1770,20 @@ export default function App() {
   }
 
   // Over every signed-in screen: the connection-lost dialog and the allow-a-phone question (#162).
-  const overlays = <><ConnectionLost serverName={serverRegistry.active()?.name ?? "the server"} /><PhoneApproval />{cardStarting ? <CardPlayStarting onCancel={cancelCardPlay} /> : null}{screensaverOn && session ? <Screensaver session={session} onEmpty={() => { setScreensaverOn(false); rearmScreensaver.current(); }} /> : null}</>;
+  const overlays = <><ConnectionLost serverName={serverRegistry.active()?.name ?? "the server"} /><PhoneApproval />{cardStarting ? <CardPlayStarting onCancel={cancelCardPlay} /> : null}{screensaverOn && session ? <Screensaver session={session} onEmpty={() => {
+    setScreensaverOn(false);
+    // It still means the TV sat idle. On the picker, where it often has nothing to show, no key wakes
+    // it, and waking is what locks the picker again (#693).
+    if (profileError) relock.current();
+    rearmScreensaver.current();
+  }} /> : null}</>;
 
   if (profileError) {
     return (
       <>
       <ProfileSelectionScreen
-        key={connectionEpoch}
+        // `relocked` closes a PIN pad or manage mode an adult left open here (#693).
+        key={`${connectionEpoch}:${relocked}`}
         session={session}
         onSelect={activateProfile}
         onLeaveChild={leaveChild}

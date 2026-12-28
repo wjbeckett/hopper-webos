@@ -126,6 +126,52 @@ describe("what leaving a child's profile takes", () => {
     expect(lock.leavingNeedsPin(null)).toBe(false);
   });
 
+  it("keeps a child held through a move to another server or account, until an adult's profile opens there (#693)", async () => {
+    await lock.setHouseholdPin("4821");
+    lock.noteProfile(child);
+    // Another server's sign-in, opened at its picker without a profile.
+    const other = { serverUrl: "https://other.test", userId: "u2" };
+    const switched = session({ ...other, lastProfileId: "mum" });
+    lock.noteProfile(switched);
+    expect(lock.childHeld()).toEqual(other);
+    expect(lock.leavingNeedsPin(switched)).toBe(true);
+    expect(lock.leavingNeedsPin(null)).toBe(true);
+    // A child's profile there holds it there; an adult's releases it.
+    lock.noteProfile(session({ ...other, profileId: "kid2", profileIsChild: true }));
+    expect(lock.childHeld()).toEqual(other);
+    lock.noteProfile(session({ ...other, profileId: "mum", profileIsChild: false }));
+    expect(lock.childHeld()).toBeNull();
+    expect(lock.leavingNeedsPin(switched)).toBe(false);
+  });
+
+  it("asks nothing after a move from an adult's profile", async () => {
+    await lock.setHouseholdPin("4821");
+    lock.noteProfile(adult);
+    const switched = session({ serverUrl: "https://other.test", userId: "u2" });
+    lock.noteProfile(switched);
+    expect(lock.childHeld()).toBeNull();
+    expect(lock.leavingNeedsPin(switched)).toBe(false);
+    expect(lock.leavingNeedsPin(null)).toBe(false);
+  });
+
+  it("holds nothing after a move from a child's profile when no PIN is set", () => {
+    lock.noteProfile(child);
+    const switched = session({ serverUrl: "https://other.test", userId: "u2" });
+    lock.noteProfile(switched);
+    expect(lock.childHeld()).toBeNull();
+    expect(lock.leavingNeedsPin(switched)).toBe(false);
+  });
+
+  it("lets a sign-in release the child, so its picker asks nothing", async () => {
+    await lock.setHouseholdPin("4821");
+    lock.noteProfile(child);
+    // App's login() releases the child before the new sign-in opens: whoever signed in has the account.
+    lock.releaseChild();
+    const signedIn = session({ serverUrl: "https://other.test", userId: "u2" });
+    lock.noteProfile(signedIn);
+    expect(lock.leavingNeedsPin(signedIn)).toBe(false);
+  });
+
   it("keeps Settings and the picker from a child, and only those", () => {
     const sections = ["home", "forYou", "calendar", "requests", "library", "collections", "movies", "series", "music", "audiobooks", "search", "favorites", "watchlist", "history", "profiles", "settings"];
     expect(sections.filter(lock.needsAdult)).toEqual(["profiles", "settings"]);

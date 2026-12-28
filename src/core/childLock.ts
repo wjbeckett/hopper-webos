@@ -169,7 +169,10 @@ export function childHeld(): HeldBy | null {
 /** Notes which kind of profile is open, for a launch or a sign-in screen later. */
 export function noteProfile(session: Session) {
   if (session.profileId && session.profileIsChild === undefined) return;
-  if (session.profileId && session.profileIsChild) localStorage.setItem(HELD_KEY, JSON.stringify({ serverUrl: session.serverUrl, userId: session.userId }));
+  // A sign-in without a profile (another server or account was chosen, #693) doesn't say an adult
+  // has the TV: the child is still held, now at this account's picker, until an adult's profile opens.
+  const stillHeld = !session.profileId && householdPinSet() && childHeld() !== null;
+  if ((session.profileId && session.profileIsChild) || stillHeld) localStorage.setItem(HELD_KEY, JSON.stringify({ serverUrl: session.serverUrl, userId: session.userId }));
   else releaseChild();
 }
 
@@ -180,12 +183,13 @@ export function releaseChild() {
 
 /**
  * Whether leaving needs the PIN: one is set, and a child's profile is open, or was the last one
- * open where nobody is signed in now. A profile whose kind isn't known yet counts as a child's.
+ * open where nobody is signed in now or the sign-in has no profile yet. A profile whose kind
+ * isn't known yet counts as a child's.
  */
 export function leavingNeedsPin(session: Session | null): boolean {
   if (!householdPinSet()) return false;
-  if (!session) return childHeld() !== null;
-  return Boolean(session.profileId) && session.profileIsChild !== false;
+  if (!session?.profileId) return childHeld() !== null;
+  return session.profileIsChild !== false;
 }
 
 /** Main screens a locked child's profile doesn't open: all of Settings, and the profile picker. */
