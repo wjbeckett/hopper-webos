@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isBackKey, takeBackRepeats } from "../navigation/heldBack";
 
-const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 /** How far one Up or Down press moves the full text (Android TV's popup uses the same step). */
 const SCROLL_STEP = 180;
 
@@ -60,14 +60,15 @@ export function ExpandableOverview({ className, preview, text, title }: {
     if (!open) return;
     const frame = requestAnimationFrame(() => dialogRef.current?.focus({ preventScroll: true }));
     const onKey = (event: KeyboardEvent) => {
-      const back = BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
+      const back = isBackKey(event);
       const step = event.key === "ArrowDown" ? SCROLL_STEP : event.key === "ArrowUp" ? -SCROLL_STEP : 0;
       // The dialog is the popup's only stop; Tab (a keyboard) must not reach the page behind it.
       if (event.key === "Tab") { event.preventDefault(); event.stopImmediatePropagation(); return; }
       if (!back && !step) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (back) close();
+      // A held Back closes only the popup (#703).
+      if (back) { takeBackRepeats(); close(); }
       else dialogRef.current?.scrollBy({ top: step, behavior: event.repeat ? "auto" : "smooth" });
     };
     window.addEventListener("keydown", onKey, true);

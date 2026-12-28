@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isBackKey, takeBackRepeats } from "../navigation/heldBack";
 import { LoadingState } from "./LoadingState";
 
-const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 const SCROLL_STEP = 360;
 
 /**
@@ -25,13 +25,14 @@ export function LicensesDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const frame = requestAnimationFrame(() => dialogRef.current?.focus({ preventScroll: true }));
     const onKey = (event: KeyboardEvent) => {
-      const back = BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
+      const back = isBackKey(event);
       const step = event.key === "ArrowDown" ? SCROLL_STEP : event.key === "ArrowUp" ? -SCROLL_STEP : 0;
       if (event.key === "Tab" || event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopImmediatePropagation(); return; }
       if (!back && !step) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (back) closeRef.current();
+      // A held Back closes only the licences, not Settings behind them (#703).
+      if (back) { takeBackRepeats(); closeRef.current(); }
       else dialogRef.current?.scrollBy({ top: step, behavior: event.repeat ? "auto" : "smooth" });
     };
     window.addEventListener("keydown", onKey, true);
