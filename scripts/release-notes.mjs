@@ -22,8 +22,9 @@
 // cover everything since the last full release. With --prerelease the notes start with a
 // candidate banner and, from the second candidate on, a "New since RC <n-1>" list (the lines of the
 // pull requests merged since the previous candidate's tag, v<version>-rc.<n-1>; left out with a
-// warning when that tag doesn't exist yet) and a link to what changed since the last one, between
-// <!-- candidate --> markers that the Promote workflow removes. Each pull request's
+// warning when that tag doesn't exist yet or a pull request since it couldn't be read) and a
+// link to what changed since the last one, between <!-- candidate --> markers that the Promote
+// workflow removes. Each pull request's
 // "## Release note" section (.github/pull_request_template.md) gives its line and section:
 //   Breaking: ...             -> Breaking changes, first
 //   New: ... / Changed: ...   -> New and improved
@@ -119,10 +120,14 @@ const kinds = [];
 const sections = { breaking: [], new: [], fixed: [], behind: [], highlights: [] };
 // Every line under Breaking changes, New and improved and Fixed, for a candidate's "New since" list.
 const entries = [];
+// Pull requests that couldn't be read (skipped when --version is given), so the "New since" list
+// never reads their absence as "nothing viewers will notice".
+const unread = [];
 for (const number of numbers.sort((a, b) => a - b)) {
   let pr;
   try { pr = api(`repos/${repo}/pulls/${number}`); } catch (error) {
     if (!version) { console.error(`Couldn't read pull request #${number}: ${error.message}`); process.exit(1); }
+    unread.push(number);
     continue;
   }
   if (!pr.merged_at) continue;
@@ -188,8 +193,12 @@ if (candidate) {
   if (before) {
     let tagged = false;
     try { run("git", ["rev-parse", "-q", "--verify", `refs/tags/${before.tag}^{commit}`]); tagged = true; } catch { tagged = false; }
-    if (tagged) out.push(...newSinceSection(before.label, entries, mergedIn(`${before.tag}..HEAD`)));
-    else console.error(`${process.env.GITHUB_ACTIONS ? "::warning::" : "Warning: "}There is no tag ${before.tag}, so the notes have no "New since ${before.label}" list. Fetch the tags, or publish ${before.label} first.`);
+    const warn = text => console.error(`${process.env.GITHUB_ACTIONS ? "::warning::" : "Warning: "}${text}`);
+    const since = tagged ? mergedIn(`${before.tag}..HEAD`) : [];
+    const missed = since.filter(number => unread.includes(number));
+    if (!tagged) warn(`There is no tag ${before.tag}, so the notes have no "New since ${before.label}" list. Fetch the tags, or publish ${before.label} first.`);
+    else if (missed.length) warn(`Couldn't read ${missed.map(n => `#${n}`).join(", ")}, so the notes have no "New since ${before.label}" list. Run Release again.`);
+    else out.push(...newSinceSection(before.label, entries, since));
   }
   const last = candidates[candidates.length - 1];
   if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...${tag}`, "");
