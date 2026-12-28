@@ -140,7 +140,7 @@ export function PersonalScreen({
     if (!target || !cursor || loading || moreError || sortWaiting || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) void loadMore();
-    }, { rootMargin: "1600px 0px" });
+    }, { root: target.closest(".personal-screen"), rootMargin: "1600px 0px" });
     observer.observe(target);
     return () => observer.disconnect();
   }, [cursor, loading, moreError, sortWaiting, loadMore, items.length]);
