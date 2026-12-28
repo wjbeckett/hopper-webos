@@ -12,7 +12,7 @@ independently and is not affiliated with Silo or LG.
 
 - **You need a Silo server.** Hopper doesn't provide any content. It connects to a Silo server that you
   or someone in your household runs. Without one, there is nothing to sign in to.
-- **Your TV needs webOS 6 or later** (LG TVs from 2021 on).
+- **Your TV needs webOS 5 or later** (LG TVs from 2020 on).
 - **Problems with your library itself** (missing titles, metadata, users, transcoding settings) are
   managed on your Silo server, not in Hopper.
 

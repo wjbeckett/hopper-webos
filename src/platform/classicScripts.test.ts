@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { classicScriptsHtml, patchSystem } from "./classicScripts";
+import { classicScriptsHtml, isolateChunk, patchSystem } from "./classicScripts";
 
 const built = `<!doctype html>
 <html>
@@ -34,6 +34,31 @@ describe("classicScriptsHtml (#223)", () => {
     expect(() => classicScriptsHtml(built.replace(/<script type="module"[^\n]*\n/, ""), loader)).toThrow(/one entry script/);
     expect(() => classicScriptsHtml(built.replace("<body>", "<body><img crossorigin src=x>"), loader)).toThrow(/crossorigin/);
     expect(() => classicScriptsHtml(built, "x</script>y")).toThrow(/inlined/);
+  });
+});
+
+describe("isolateChunk (#710)", () => {
+  it("keeps a chunk's top-level helpers out of the page's globals", () => {
+    const chunk = "var __hopperHelper=(a)=>a;System.register([],function(){return{execute:function(){}}});";
+    const registered: unknown[] = [];
+    const page = window as unknown as Record<string, unknown>;
+    page.System = { register: (...args: unknown[]) => registered.push(args) };
+    try {
+      // Run as a plain script runs: at the top level of the page.
+      window.eval(isolateChunk(chunk));
+      expect(registered).toHaveLength(1);
+      expect("__hopperHelper" in page).toBe(false);
+      window.eval(chunk);
+      expect("__hopperHelper" in page).toBe(true);
+    } finally {
+      delete page.System;
+      delete page.__hopperHelper;
+    }
+  });
+
+  it("leaves a chunk that starts with System.register alone", () => {
+    const chunk = "System.register([],function(){return{execute:function(){}}});";
+    expect(isolateChunk(chunk)).toBe(chunk);
   });
 });
 
