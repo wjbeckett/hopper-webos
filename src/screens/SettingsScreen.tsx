@@ -783,13 +783,18 @@ export function SettingsScreen({
   /** Resolves true once the value is saved; a refused write has already put up its error. */
   async function savePlaybackSetting(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const saved = await savePlaybackSettingValue(definition, value);
-    // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
-    if (definition.key === "playback.preferred_quality") void loadPreferredResolution(session);
-    // Every video start sends Maximum Bitrate as its cap (#330).
-    if (definition.key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
-    // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
-    if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
+    playbackSettingChanged(definition.key);
     return saved;
+  }
+
+  /** Playback keeps its own copy of some settings: a save and Use Profile Setting both refresh it (#698). */
+  function playbackSettingChanged(key: string) {
+    // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
+    if (key === "playback.preferred_quality") void loadPreferredResolution(session);
+    // Every video start sends Maximum Bitrate as its cap (#330).
+    if (key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
+    // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
+    if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
   }
 
   async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown): Promise<boolean> {
@@ -826,7 +831,7 @@ export function SettingsScreen({
     bumpWrite(key);
     try {
       await clearScopedSetting(session, key, "profile_device");
-      if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
+      playbackSettingChanged(key);
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
