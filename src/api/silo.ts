@@ -1851,12 +1851,24 @@ function toCollection(item: NativeCollection, groupName?: string, groupKind?: st
   };
 }
 
-export async function getFavorites(session: Session): Promise<SiloItem[]> {
-  return unpack(await requestV2<NativeList>(session, "/favorites?limit=100")).Items;
-}
-
-export async function getWatchlist(session: Session): Promise<SiloItem[]> {
-  return unpack(await requestV2<NativeList>(session, "/watchlist?limit=100")).Items;
+/** One page of the profile's favorites or watchlist, newest first, as the server orders them (#694). */
+export async function getPersonalListPage(
+  session: Session,
+  kind: "favorites" | "watchlist",
+  cursor?: string,
+  limit = 100
+): Promise<{ items: SiloItem[]; nextCursor?: string }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
+  const page = await requestV2<NativeItem[] | NativeCatalogPage>(session, `/${kind}?${params}`);
+  const next = Array.isArray(page) ? undefined : page.page;
+  if (next?.has_more && !next.next_cursor) {
+    throw new Error(`Silo returned another ${kind} page without a continuation cursor.`);
+  }
+  return {
+    items: unpack(page).Items,
+    nextCursor: next?.has_more ? next.next_cursor : undefined
+  };
 }
 
 async function personalItemExists(session: Session, kind: "favorites" | "watchlist", contentId: string) {
