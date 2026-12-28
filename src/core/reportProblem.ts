@@ -5,6 +5,9 @@
  * (#269, `core/playbackSummary`).
  * Never the server address, account or logs. Hopper sends nothing: the viewer opens the link on
  * their phone, reads what it filled in and submits the form themselves.
+ *
+ * Also the document for Send Full Log to Phone (#733), below: the whole log, which a phone on the
+ * same network downloads from the TV (`platform/logShare`) and the viewer sends on themselves.
  */
 import { versionLabel } from "./appVersion";
 
@@ -38,4 +41,81 @@ export function reportProblemUrl(app: App, tv: string, details: string[] = []): 
     url = build(app, tv, kept);
   }
   return url;
+}
+
+/*
+ * The full log for Report a Problem's share to a phone (#733). The viewer downloads it on a phone on
+ * the same network and sends it on themselves. The log is already cleaned when it is recorded
+ * (`core/clientLogs`: addresses become [URL], secret-looking keys [redacted]), and the playback
+ * summary has no titles or addresses; `redactSecrets` goes over the whole document again anyway, so
+ * no token, PIN proof or room proof gets in from an older entry or a line logged as plain text.
+ */
+// Names ending in token, proof or secret, in any case (pinProof, binding_secret), plus the device
+// sign-in codes. Other names ending in "code" (status_code, error code) are left alone.
+const SECRET_NAMES = "pin|ticket|password|passcode|api_key|apikey|signature|sig|authorization|cookie|device_?code|user_?code|[a-z0-9_-]*(?:token|proof|secret)";
+
+const SECRET_PATTERNS: Array<[RegExp, string]> = [
+  // Header style: Authorization: Bearer …
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]"],
+  // The room socket's ticket, offered as a `ticket.<value>` subprotocol.
+  [/\bticket\.[A-Za-z0-9._~+/=-]+/gi, "ticket.[redacted]"],
+  // Query and form values: ?token=…, &access_token=…, ;sig=…
+  [new RegExp(`([?&;#](?:${SECRET_NAMES})=)[^&\\s"'#<>]*`, "gi"), "$1[redacted]"],
+  // JSON or object fields: "refresh_token":"…", 'pin_proof': '…', token: "…", X-Room-Token: …
+  [new RegExp(`((?<![?&;#\\w-])(["']?)(?:${SECRET_NAMES})\\2\\s*[:=]\\s*)("(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\s,;}&"']+)`, "gi"), "$1\"[redacted]\""],
+  // Anything shaped like a JWT, wherever it is.
+  [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, "[redacted]"]
+];
+
+export function redactSecrets(text: string): string {
+  return SECRET_PATTERNS.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement), text);
+}
+
+export type LogShareEntry = { at: string; level: string; message: string };
+
+export type LogShareInput = {
+  app: App;
+  tv: string;
+  /** `playbackSummaryLines()`. */
+  summary: string[];
+  /** Other facts about the TV and app, as "Name: value" lines. */
+  diagnostics: string[];
+  /** `getClientLogEntries()`, oldest first. */
+  log: LogShareEntry[];
+  /** When the file was made, as an ISO time. */
+  madeAt: string;
+};
+
+/** The plain-text file a phone downloads: version, summary, diagnostics, then the log. */
+export function logShareDocument(input: LogShareInput): string {
+  const lines = [
+    "Hopper for webOS log",
+    `Hopper: ${versionLabel(input.app)}`,
+    `TV: ${input.tv || "unknown"}`,
+    `Made: ${input.madeAt}`,
+    "",
+    "== Playback summary ==",
+    ...(input.summary.length ? input.summary : ["(nothing played since Hopper started)"]),
+    "",
+    "== Diagnostics ==",
+    ...(input.diagnostics.length ? input.diagnostics : ["(none)"]),
+    "",
+    `== Log (${input.log.length} entries) ==`,
+    ...(input.log.length ? input.log.map(entry => `${entry.at} ${entry.level.toUpperCase()} ${entry.message}`) : ["(empty: turn on Debug Logging, repeat the problem, then share again)"]),
+    ""
+  ];
+  return redactSecrets(lines.join("\n"));
+}
+
+/** The build number for the file's name, else the version. */
+export function logShareBuild(app: App): string {
+  return app.build || app.version;
+}
+
+/** What the share's dialog says once it has stopped, or couldn't start. */
+export function logShareClosedText(reason: string): string {
+  if (reason === "expired") return "Sharing stopped after 10 minutes. Open it again to send the log.";
+  if (reason === "requests") return "Sharing stopped after the log was downloaded. Open it again to send it again.";
+  if (reason === "no_network") return "The TV isn't on a network a phone can reach. Check its network connection and try again.";
+  return "Couldn't share the log from this TV. Try again, or export it under Local Debug Logs.";
 }

@@ -26,7 +26,8 @@ import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
 import { clientIdentity } from "../platform/device";
 import { describeTv, getTvInfo } from "../platform/tvInfo";
-import { reportProblemUrl } from "../core/reportProblem";
+import { logShareBuild, logShareClosedText, logShareDocument, reportProblemUrl } from "../core/reportProblem";
+import { logShareAvailable, logShareUrls, openLogShare } from "../platform/logShare";
 import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
@@ -460,6 +461,9 @@ export function SettingsScreen({
   // the phone opens it, so the viewer chooses here, before scanning (#269).
   const [reportPlayback, setReportPlayback] = useState(true);
   const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string } | null>(null);
+  // Report a Problem's full log, shared with a phone on the same network while this is open (#733).
+  const [showLogShare, setShowLogShare] = useState(false);
+  const [logShare, setLogShare] = useState<{ qr: string; url: string; others: string[] } | { closed: string } | null>(null);
   const [subtitleAppearance, setSubtitleAppearance] = useState<SubtitleAppearance>(DEFAULT_SUBTITLE_APPEARANCE);
   const [subtitleDeviceOnly, setSubtitleDeviceOnly] = useState(false);
   const [subtitleMatchesDevice, setSubtitleMatchesDeviceState] = useState(() => getSubtitleMatchesDevice(session));
@@ -535,6 +539,50 @@ export function SettingsScreen({
       .catch(() => { if (alive) setReport({ qr: "", tv: "" }); });
     return () => { alive = false; };
   }, [showReport, reportPlayback]);
+
+  // The share runs only while its dialog is open: closing it, leaving Settings or the app being
+  // hidden closes it, and the service closes it by itself after 10 minutes.
+  useEffect(() => {
+    if (!showLogShare) { setLogShare(null); return; }
+    let alive = true;
+    let close: (() => void) | null = null;
+    const hide = () => { if (document.hidden) { setShowLogShare(false); refocus("report-problem"); } };
+    document.addEventListener("visibilitychange", hide);
+    getTvInfo()
+      .catch(() => ({}))
+      .then(info => {
+        if (!alive) return;
+        const entries = getClientLogEntries();
+        const text = logShareDocument({
+          app: clientIdentity,
+          tv: describeTv(info),
+          summary: playbackSummaryLines(),
+          diagnostics: [
+            `Debug logging: ${isDebugLoggingEnabled() ? "on" : "off"}`,
+            `Browser: ${navigator.userAgent}`,
+            `Screen: ${window.innerWidth}x${window.innerHeight}`,
+            `Language: ${navigator.language}`
+          ],
+          log: entries,
+          madeAt: new Date().toISOString()
+        });
+        close = openLogShare(text, logShareBuild(clientIdentity), {
+          onOpen: opened => {
+            const [url, ...others] = logShareUrls(opened);
+            if (!url) { if (alive) setLogShare({ closed: "no_network" }); return; }
+            QRCode.toDataURL(url, { width: 320, margin: 2, errorCorrectionLevel: "M" })
+              .catch(() => "")
+              .then(qr => { if (alive) setLogShare({ qr, url, others }); });
+          },
+          onClosed: reason => { if (alive) setLogShare({ closed: reason }); }
+        });
+      });
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", hide);
+      if (close) close();
+    };
+  }, [showLogShare]);
 
   useEffect(() => {
     let alive = true;
@@ -1976,7 +2024,34 @@ export function SettingsScreen({
             {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
             {report ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
             {report && (report.details || !reportPlayback) ? <TvButton onClick={() => setReportPlayback(value => !value)}>{reportPlayback ? "Leave Out Playback Details" : "Include Playback Details"}</TvButton> : null}
+            {logShareAvailable()
+              ? <TvButton onClick={() => { setShowReport(false); setShowLogShare(true); }}>Send Full Log to Phone</TvButton>
+              : <p>Sending the full log to a phone works only in the app on the TV. Export Logs is under Local Debug Logs.</p>}
             <TvButton autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
+          </div>
+        </div>
+      ) : null}
+
+      {showLogShare ? (
+        <div className="details-more-scrim" data-modal="true" onClick={() => { setShowLogShare(false); refocus("report-problem"); }} onKeyDown={event => {
+          if (["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) {
+            event.preventDefault(); event.stopPropagation(); setShowLogShare(false); refocus("report-problem");
+          }
+        }}>
+          <div className="details-more settings-privacy-dialog" role="dialog" aria-label="Send Full Log to Phone" onClick={event => event.stopPropagation()}>
+            <h2>Send Full Log to Phone</h2>
+            {logShare && "url" in logShare ? (
+              <>
+                <p>Scan this code with a phone on the same Wi-Fi to download Hopper's log as a text file. You can attach it to your bug report or send it to us on Discord.</p>
+                {logShare.qr ? <img className="settings-privacy-qr" src={logShare.qr} alt="QR code for downloading Hopper's log" /> : null}
+                <strong className="settings-share-address">{logShare.url}</strong>
+                {logShare.others.length ? <p>On another network: {logShare.others.join(", ")}</p> : null}
+                <p>It works only on your home network, and only while this screen is open. It stops after 10 minutes.</p>
+              </>
+            ) : logShare ? (
+              <p>{logShareClosedText(logShare.closed)}</p>
+            ) : <LoadingState />}
+            <TvButton autoFocus onClick={() => { setShowLogShare(false); refocus("report-problem"); }}>Done</TvButton>
           </div>
         </div>
       ) : null}
