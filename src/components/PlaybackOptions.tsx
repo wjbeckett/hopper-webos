@@ -154,6 +154,17 @@ export function versionShortLabel(version: FileVersion) {
   return tokens.filter(Boolean).join(" · ") || `File ${version.file_id}`;
 }
 
+/**
+ * A version's bitrate as shown on its row (#704). Silo keeps a file's bitrate in kbps, but older
+ * rows hold bits per second; like the server (`NormalizeBitrateKbps`), a figure over 10,000,000 is
+ * read as bits per second.
+ */
+export function versionBitrateLabel(bitrate?: number) {
+  if (!bitrate || bitrate <= 0) return "";
+  const kbps = bitrate > 10_000_000 ? bitrate / 1000 : bitrate;
+  return `${(kbps / 1000).toFixed(1)} Mbps`;
+}
+
 export function versionValueLabel(version: FileVersion | undefined, selectedFileId?: number) {
   const detail = version ? versionShortLabel(version) : "Auto";
   return selectedFileId == null ? (version ? `Auto: ${detail}` : "Auto") : detail;
@@ -334,7 +345,7 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
                 {row(choices.fileId == null, "Auto", "Best match for this device", () => apply({ ...choices, fileId: undefined, audioIndex: undefined, subtitleIndex: undefined }), "v-auto")}
                 {rowsFor.map(version => {
                   const selected = choices.fileId === version.file_id;
-                  return row(selected, versionShortLabel(version), [version.container?.toUpperCase(), version.bitrate ? `${(version.bitrate / 1_000_000).toFixed(1)} Mbps` : ""].filter(Boolean).join(" · "), () => apply({ ...choices, fileId: version.file_id, audioIndex: undefined, subtitleIndex: undefined, subtitleOff: choices.subtitleOff }), `v-${version.file_id}`);
+                  return row(selected, versionShortLabel(version), [version.container?.toUpperCase(), versionBitrateLabel(version.bitrate)].filter(Boolean).join(" · "), () => apply({ ...choices, fileId: version.file_id, audioIndex: undefined, subtitleIndex: undefined, subtitleOff: choices.subtitleOff }), `v-${version.file_id}`);
                 })}
               </>
             ) : null}
