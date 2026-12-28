@@ -112,7 +112,8 @@ jobs:
         run: sha256sum *.ipk > SHA256SUMS && cat SHA256SUMS
 
       - name: Release notes
-        run: node scripts/release-notes.mjs --version "${{ steps.version.outputs.version }}" --ipk "$(basename "${{ steps.package.outputs.ipk }}")" ${{ inputs.prerelease && '--prerelease' || '' }} > release-notes.md && cat release-notes.md
+        # --tag: the notes are for the tag chosen above, even if the list of releases changed since.
+        run: node scripts/release-notes.mjs --version "${{ steps.version.outputs.version }}" --tag "${{ steps.version.outputs.tag }}" --ipk "$(basename "${{ steps.package.outputs.ipk }}")" ${{ inputs.prerelease && '--prerelease' || '' }} > release-notes.md && cat release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
 

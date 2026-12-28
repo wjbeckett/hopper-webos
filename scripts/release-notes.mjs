@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Writes the draft release notes for a Hopper release (Markdown, to stdout).
 //
-//   node scripts/release-notes.mjs [--version 1.3.0] [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag | --print-version]
+//   node scripts/release-notes.mjs [--version 1.3.0] [--tag v1.3.0-rc.2] [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag | --print-version]
 //
 // The version being released is MAJOR.MINOR.PATCH (#339). Without --version the script works it
 // out from the pull requests merged since the previous full release (nextVersion in
@@ -13,6 +13,8 @@
 // The release is tagged v<version>; with --prerelease it is the next release candidate,
 // v<version>-rc.<n>, numbered after the candidates already made for that version (drafts
 // included). --print-tag prints only that tag, for the Release workflow, and writes no notes.
+// --tag gives the tag instead, so the notes are written for the tag the workflow already chose
+// even if the list of releases changed in between; it must be v<version> or v<version>-rc.<n>.
 //
 // The notes list the pull requests merged into main since the previous full release: the published
 // release that is not a pre-release with the highest version on HEAD's history, below --version
@@ -39,7 +41,7 @@
 //
 // Needs the GitHub CLI (`gh`), signed in or given GH_TOKEN, and a clone with full history.
 import { execFileSync } from "node:child_process";
-import { candidatesFor, highlight, mistaggedCandidates, newSinceSection, nextCandidate, nextVersion, previousCandidate, previousRelease, releaseNote } from "./release-versions.mjs";
+import { candidatesFor, highlight, mistaggedCandidates, parseTag, newSinceSection, nextCandidate, nextVersion, previousCandidate, previousRelease, releaseNote } from "./release-versions.mjs";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all) => {
   if (arg.startsWith("--")) pairs.push([arg.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : "true"]);
@@ -170,7 +172,13 @@ if (args["print-version"] === "true") {
   process.stdout.write(`${version}\n`);
   process.exit(0);
 }
-const tag = tagFor(version);
+const tag = args.tag ?? tagFor(version);
+if (args.tag !== undefined) {
+  const given = parseTag(args.tag);
+  const fits = given && `v${given.major}.${given.minor}.${given.patch}` === `v${version}` && (given.rc != null) === candidate;
+  if (!fits) { console.error(`--tag ${args.tag} is not ${candidate ? "a candidate" : "the release"} tag for ${version}`); process.exit(1); }
+  if (candidate && mistaggedCandidates(releases, version).length) tagFor(version); // stops, naming the release
+}
 if (args["print-tag"] === "true") {
   process.stdout.write(`${tag}\n`);
   process.exit(0);
