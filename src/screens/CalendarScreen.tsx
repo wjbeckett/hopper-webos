@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getCalendar, imageUrl } from "../api/silo";
 import { MediaCard } from "../components/MediaCard";
 import { forgetPlace, rememberedPlace, rememberPlace, type CardPlace } from "../core/returnPlace";
 import { useGridEntryFocus } from "../navigation/entryFocus";
+import { focusReturnedCard } from "../navigation/spatial";
 import type { OpenItem, Session, SiloCalendarItem, SiloItem } from "../types";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
@@ -64,6 +65,14 @@ export function CalendarScreen({ session, onOpen }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
+  /** Bumped when the app is shown again (#557): the week is read again behind what is on screen. */
+  const [shown, setShown] = useState(0);
+  const quiet = useRef(false);
+  /** The place of the focused card in its day when a quiet reload began: focus stays there if the card went. */
+  const refocus = useRef<number | null>(null);
+  /** A week on screen, loaded and not failed: only that is reloaded behind. */
+  const settled = useRef(false);
+  settled.current = !loading && !error;
 
   const dates = useMemo(() => Array.from({ length: 7 }, (_, index) => {
     const date = new Date(week);
@@ -81,13 +90,51 @@ export function CalendarScreen({ session, onOpen }: {
     let alive = true;
     const end = new Date(week);
     end.setDate(week.getDate() + 6);
-    setLoading(true);
+    // Coming back to the app reloads behind the week on screen: nothing blanks, and a failure keeps it.
+    const behind = quiet.current;
+    quiet.current = false;
+    if (!behind) setLoading(true);
     getCalendar(session, dateKey(week), dateKey(end), filter)
-      .then(result => { if (alive) { setDays(result); setError(null); } })
-      .catch(cause => { if (alive) setError(cause); })
+      .then(result => {
+        if (!alive) return;
+        if (behind) {
+          const cards = Array.from(document.querySelectorAll(".calendar-screen .library-grid .media-card"));
+          const index = cards.indexOf(document.activeElement as Element);
+          refocus.current = index >= 0 ? index : null;
+        }
+        setDays(result);
+        setError(null);
+      })
+      .catch(cause => { if (alive && !behind) setError(cause); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [session, week, filter, attempt]);
+  }, [session, week, filter, attempt, shown]);
+
+  // Android TV reloads Calendar when it is shown again (silo-android#1428), so ticks, new entries
+  // and Today are current after the TV was left on it overnight. Never while hidden.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) return;
+      // A load still running, or a failed one, starts again as usual.
+      quiet.current = settled.current;
+      setShown(value => value + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  // A reload that took away the focused card: focus goes to the card now in its place, else the
+  // day's last, else the filters. Nothing moves while focus is still on a card.
+  useEffect(() => {
+    const index = refocus.current;
+    refocus.current = null;
+    if (index == null) return;
+    const frame = requestAnimationFrame(() => {
+      const count = document.querySelectorAll(".calendar-screen .library-grid .media-card").length;
+      focusReturnedCard(Math.max(0, Math.min(index, count - 1)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [days]);
 
   const cardIds = useMemo(() => selectedItems.map(item => item.contentId), [selectedItems]);
   useGridEntryFocus(loading || Boolean(error), cardIds, returned, () => forgetPlace("calendar"));
