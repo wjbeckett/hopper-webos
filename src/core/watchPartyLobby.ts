@@ -127,15 +127,20 @@ export function canStart(room: RoomSnapshot, caps: WatchPartyCapabilities | unde
   return room.selectionMode === "host_pick" && !!caps?.stagedSelection && !!room.selectedContentId;
 }
 
-/** `playbackEnded` is this TV's player sitting at the end of the title. */
-export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = [], playbackEnded = false): PrimaryAction {
+/**
+ * `playbackEnded` is this TV's player sitting at the end of the title. `selectionUnavailable`: the
+ * catalog refused this profile the room's title (#549, silo-android#1419), so a guest has nothing to
+ * ready up for or return to. The host keeps Start and Change title, as on Android and Apple.
+ */
+export function primaryAction(room: RoomSnapshot, caps: WatchPartyCapabilities | undefined, suggestions: Suggestion[] = [], playbackEnded = false, selectionUnavailable = false): PrimaryAction {
   const manages = managedBySelf(room);
   if (room.phase === "playing") {
     // A finished player has nothing to return to.
     if (playbackEnded) return manages && caps?.stopPlayback ? { kind: "return-to-lobby" } : { kind: "none" };
-    return { kind: "return-to-playback" };
+    return selectionUnavailable && !manages ? { kind: "none" } : { kind: "return-to-playback" };
   }
   if (!confirmedLobby(room)) return { kind: "none" };
+  if (selectionUnavailable && !manages) return { kind: "none" };
   if (manages) {
     if (room.selectionMode === "vote") return canStart(room, caps, suggestions) ? { kind: "start" } : { kind: "waiting-for-votes" };
     if (room.selectionMode === "host_pick") return canStart(room, caps) ? { kind: "start" } : { kind: "choose-title" };
@@ -200,7 +205,8 @@ export type LobbyHero = {
   voteQuestion?: boolean;
 };
 
-export function lobbyHero(room: RoomSnapshot, suggestions: Suggestion[] = []): LobbyHero {
+/** `selectionUnavailable`: the room's title is refused to this profile, and is named only as that. */
+export function lobbyHero(room: RoomSnapshot, suggestions: Suggestion[] = [], selectionUnavailable = false): LobbyHero {
   const host = hostName(room);
   const manages = managedBySelf(room);
   if (room.selectionMode === "vote" && room.phase === "lobby") {
@@ -213,7 +219,7 @@ export function lobbyHero(room: RoomSnapshot, suggestions: Suggestion[] = []): L
   }
   const eyebrow = room.phase === "playing" ? "Now watching · together" : "Up next · together";
   if (room.selectedContentId) {
-    return { eyebrow, title: null, supporting: room.selfRole === "host" ? "You chose this" : `${host} chose this` };
+    return { eyebrow, title: selectionUnavailable ? "A title you can't see" : null, supporting: room.selfRole === "host" ? "You chose this" : `${host} chose this` };
   }
   return {
     eyebrow: "Your party is open",
@@ -238,7 +244,9 @@ export function connectionLabel(room: RoomSnapshot, connected: boolean, reconnec
 }
 
 /** The lobby's one status banner, most important first, or null. */
-export function lobbyBanner(room: RoomSnapshot, reconnecting: boolean): string | null {
+export function lobbyBanner(room: RoomSnapshot, reconnecting: boolean, selectionUnavailable = false): string | null {
+  if (selectionUnavailable && managedBySelf(room)) return "This title isn't available to your profile. Choose something else so everyone can watch.";
+  if (selectionUnavailable) return `This title isn't available to your profile. ${hostName(room)} will need to pick something else.`;
   if (!room.hostConnected && room.selfRole !== "host") return `${hostName(room)} lost connection. The party holds for two minutes while they come back.`;
   if (reconnecting) return "Reconnecting to the party…";
   return null;

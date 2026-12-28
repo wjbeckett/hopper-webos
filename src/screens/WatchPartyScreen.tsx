@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import QRCode from "qrcode";
+import { accessRefused } from "../api/errors";
 import { backdropUrl, getCatalogItem } from "../api/silo";
 import { serverPlaybackFeatures, WATCH_PARTY_PLAYBACK_FEATURES } from "../api/playback";
 import { errorStatus, watchPartyUsable, type RoomSnapshot, type SelectionMode, type Suggestion, type WatchPartyCapabilities } from "../api/watchParty";
@@ -245,13 +246,28 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
     partyCapabilities(session).then(() => setCapsLoaded(count => count + 1)).catch(() => undefined);
   }, [session, caps]);
 
+  /**
+   * The title the catalog refused this profile (#549, silo-android#1419). Only a later answer from
+   * the server clears it: no answer says nothing about access.
+   */
+  const [refusedId, setRefusedId] = useState<string | null>(null);
+  const unavailable = !!room.selectedContentId && refusedId === room.selectedContentId;
+
   useEffect(() => {
     const id = room.selectedContentId;
     if (!id) { setStaged(null); return; }
     let alive = true;
     getCatalogItem(session, id, room.selectedLibraryId)
-      .then(item => { if (alive) setStaged(item); })
-      .catch(() => { if (alive) setStaged(null); });
+      .then(item => {
+        if (!alive) return;
+        setStaged(item);
+        setRefusedId(current => (current === id ? null : current));
+      })
+      .catch(cause => {
+        if (!alive) return;
+        setStaged(null);
+        if (accessRefused(cause)) setRefusedId(id);
+      });
     return () => { alive = false; };
   }, [session, room.selectedContentId, room.selectedLibraryId]);
 
@@ -259,20 +275,29 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
   const watch = async () => {
     const current = currentParty()?.room ?? room;
     if (current.phase !== "playing" || !current.selectedContentId || !current.selectedFileId) return;
+    // A title this profile can't open: the lobby's warning says so.
+    if (refusedRef.current === current.selectedContentId) return;
+    let refused = false;
     try {
       const features = await serverPlaybackFeatures(session);
       if (!WATCH_PARTY_PLAYBACK_FEATURES.every(feature => features.includes(feature))) {
         setError("This Silo server can't keep a Watch Party in sync on this TV. Update the server to watch together.");
         return;
       }
-      const item = staged?.Id === current.selectedContentId ? staged : await getCatalogItem(session, current.selectedContentId, current.selectedLibraryId);
+      const contentId = current.selectedContentId;
+      const item = staged?.Id === contentId ? staged : await getCatalogItem(session, contentId, current.selectedLibraryId).catch(cause => {
+        if (accessRefused(cause)) { refused = true; setRefusedId(contentId); }
+        throw cause;
+      });
       const latest = currentParty()?.room;
       if (!latest || latest.phase !== "playing" || latest.selectedContentId !== current.selectedContentId) return;
       onWatch({ item, room: latest });
     } catch {
-      setError("Couldn't open the party's title. Try again.");
+      if (!refused) setError("Couldn't open the party's title. Try again.");
     }
   };
+  const refusedRef = useRef(refusedId);
+  refusedRef.current = refusedId;
   const watchRef = useRef(watch);
   watchRef.current = watch;
   // When the room starts playing, or moves to another title while playing, everyone goes to the
@@ -285,7 +310,7 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
   }, [room.phase, room.selectionRevision]);
 
   const suggestions = party.suggestions;
-  const primary = primaryAction(room, caps, suggestions, playbackEnded);
+  const primary = primaryAction(room, caps, suggestions, playbackEnded, unavailable);
   const rights = suggestionRights(room, caps, party.votesKnown);
   const winner = room.selectionMode === "vote" ? voteWinner(suggestions) : null;
   const connected = party.connection === "open";
@@ -314,8 +339,9 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
       if (moved.current && inLobby && !onPrimary) return;
       // Focus lost with a card the viewer was on: the card recovery below puts it on a neighbour.
       if (moved.current && !inLobby && lastIndex.current >= 0 && document.querySelector(".party-suggestions [data-tv-focusable='true']")) return;
-      // A guest whose title has ended has no button in the row: Party options, as on Android TV.
-      const fallback = playbackEnded
+      // A guest whose title has ended, or who can't see it (#549), has no primary button: the row's
+      // next one (Suggest a title), else Party options, as on Android TV.
+      const fallback = playbackEnded || unavailable
         ? document.querySelector<HTMLElement>(".party-lobby-buttons [data-tv-focusable='true']") ?? document.querySelector<HTMLElement>(".party-options-button")
         : null;
       const replace = returnToReplace.current ? document.querySelector<HTMLElement>(".party-replace") : null;
@@ -468,13 +494,13 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
   if (picking) return <WatchPartyPicker session={session} caps={caps} members={room.members} mode={picking} onClose={closePicker} onChosen={closePicker} onSend={send} />;
 
   const secondary = secondaryAction(room, primary);
-  const hero = lobbyHero(room, suggestions);
+  const hero = lobbyHero(room, suggestions, unavailable);
   const hint = lobbyHint(room, suggestions);
   const voting = room.selectionMode === "vote" && room.phase === "lobby";
   // A vote lobby asks its question; the last title played stays out of it until a new one starts.
   const showsTitle = !!room.selectedContentId && !hero.voteQuestion;
   const dot = connectionLabel(room, connected, reconnecting);
-  const banner = error || party.notice || lobbyBanner(room, reconnecting);
+  const banner = error || party.notice || lobbyBanner(room, reconnecting, unavailable);
   const title = hero.title ?? staged?.Name ?? "Loading title…";
   const backdrop = staged && !hero.voteQuestion ? backdropUrl(session, staged) : "";
 
@@ -492,7 +518,7 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
       </header>
       <section className="party-lobby-hero">
         <div className="party-eyebrow">{hero.eyebrow}</div>
-        <h1 className={staged || hero.title ? "" : "loading"}>{title}</h1>
+        <h1 className={unavailable || !(staged || hero.title) ? "loading" : ""}>{title}</h1>
         {showsTitle && staged ? <div className="party-facts">{facts(staged)}</div> : null}
         {showsTitle && hero.supporting ? <div className="party-caption">{hero.supporting}</div> : null}
         {!showsTitle && hero.supporting ? <p className="party-caption">{hero.supporting}</p> : null}

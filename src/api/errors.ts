@@ -134,6 +134,17 @@ export function answeredWith(cause: unknown, status: number): boolean {
   return cause instanceof ApiError && cause.status === status && cause.path !== "/auth/refresh";
 }
 
+/**
+ * The server says this profile may not see what was read (Android's `isAccessRefusal`): 404, 410, or
+ * a 403 other than a stale profile proof, which unlocking the profile again mends. No answer, 401
+ * and 5xx say nothing about access.
+ */
+export function accessRefused(cause: unknown): boolean {
+  if (!(cause instanceof ApiError) || cause.path === "/auth/refresh") return false;
+  if (cause.status === 404 || cause.status === 410) return true;
+  return cause.status === 403 && cause.code !== "profile_verification_required" && cause.code !== "profile_unverified";
+}
+
 /** A failure that can pass by itself: no answer, or a server in trouble or too busy. */
 export function mayPass(cause: unknown): boolean {
   if (cause instanceof NetworkError) return true;
