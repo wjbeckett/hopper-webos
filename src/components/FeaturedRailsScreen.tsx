@@ -211,7 +211,9 @@ function FeaturedRails({
   }), []);
   const displayRails = useMemo(() => rails.map(rail => {
     if (!rail.title.toLocaleLowerCase().includes("continue watching")) return rail;
-    const kept = rail.items.filter(item => item.UserData?.Played !== true);
+    // Drop only what was finished since the rows loaded. The server's own cards can be marked
+    // played: a rewatch of a watched title keeps the mark, and still belongs in the row.
+    const kept = rail.items.filter(item => publishedState.current.get(item.Id)?.UserData?.Played !== true);
     return kept.length === rail.items.length ? rail : { ...rail, items: kept };
   }), [rails, watchVersion]);
 
