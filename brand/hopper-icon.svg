@@ -20,6 +20,6 @@
   <!-- Hopper body: wide mouth tapering to a spout. -->
   <path d="M232 404H792a34 34 0 0 1 29 51L612 790v64a30 30 0 0 1-30 30H442a30 30 0 0 1-30-30v-64L203 455a34 34 0 0 1 29-51Z" fill="#F2F3F5"/>
 
-  <!-- Negative-space play button, optically centred in the body. -->
-  <path d="M470 500c0-16 17-26 31-18l122 72c14 8 14 28 0 36l-122 72c-14 8-31-2-31-18Z" fill="#0B0C10"/>
+  <!-- Negative-space play button, centred in the body: its centre of mass is on the body's x=512 (#707). -->
+  <path d="M451 513c0-16 17-26 31-18l122 72c14 8 14 28 0 36l-122 72c-14 8-31-2-31-18Z" fill="#0B0C10"/>
 </svg>
