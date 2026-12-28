@@ -106,6 +106,17 @@ describe("an episode card in a grid (silo-android#1354)", () => {
   });
 });
 
+describe("a series card's years (#555)", () => {
+  const series: SiloItem = { Id: "s1", Name: "The Show", Type: "Series", ProductionYear: 2019, ShowStatus: "ended", LastAirDate: "2023-05-28" };
+
+  it("shows the years it ran in a grid and in a row", async () => {
+    await show(series, { variant: "browse" });
+    expect(host.querySelector(".media-card-meta")!.textContent).toBe("2019 – 2023");
+    await show({ ...series, ShowStatus: "returning" });
+    expect(host.querySelector(".media-card-meta")!.textContent).toBe("Series · 2019 – Present");
+  });
+});
+
 describe("the remote's Play on a focused card (#517)", () => {
   const onOpen = vi.fn();
   let uninstall: () => void;

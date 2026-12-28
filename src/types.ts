@@ -45,6 +45,9 @@ export type SiloItem = {
   /** The later episodes that file plays, listed here instead of as rows of their own (#261). */
   SpannedEpisodes?: SpannedEpisode[];
   ProductionYear?: number;
+  /** A series' airing state as the server spells it ("returning", "ended", "cancelled"), and the date it last aired (#555). */
+  ShowStatus?: string;
+  LastAirDate?: string;
   DateAdded?: string;
   ReleaseDate?: string;
   AirDate?: string;
