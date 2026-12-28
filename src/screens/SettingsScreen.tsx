@@ -31,7 +31,7 @@ import { logShareAvailable, logShareUrls, openLogShare } from "../platform/logSh
 import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
-import { clearClientLogs, exportClientLogs, getClientLogCount, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { clearClientLogs, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
 import { HouseholdPinEditor } from "../components/HouseholdPin";
 import { childsApp, posterSizeFor } from "../core/childProfile";
 import { householdPinSet, householdPinSupported, subscribeHouseholdPin } from "../core/childLock";
@@ -447,10 +447,7 @@ export function SettingsScreen({
     return () => { alive = false; };
   }, [session]);
   const [debugLogging, setDebugLogging] = useState(isDebugLoggingEnabled);
-  const [debugLogCount, setDebugLogCount] = useState(getClientLogCount);
   const phones = useSyncExternalStore(subscribeAllowedPhones, allowedPhones);
-  const [debugLogs, setDebugLogs] = useState(getClientLogEntries);
-  const [showDebugLogs, setShowDebugLogs] = useState(false);
   /** The link shown as a QR code: Privacy Policy or Source Code. */
   const [qrLink, setQrLink] = useState<QrLink | null>(null);
   const [linkQr, setLinkQr] = useState("");
@@ -498,6 +495,8 @@ export function SettingsScreen({
   const [bare, setBare] = useState<ReadonlySet<number>>(() => new Set());
   const [libraryChoices, setLibraryChoices] = useState(() => readLibraryChoices(session));
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+  const [logsCleared, setLogsCleared] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
   const [posterSource, setPosterSource] = useState("");
   const [launchBehavior, setLaunchBehavior] = useState<ProfileLaunchBehavior>(readProfileLaunchBehavior);
@@ -1664,13 +1663,9 @@ export function SettingsScreen({
             const next = !debugLogging;
             setDebugLoggingEnabled(next);
             setDebugLogging(next);
-            setDebugLogCount(getClientLogCount());
           })}
-          <button data-tv-focusable={debugLogCount ? "true" : undefined} data-setting-key="diag-view-logs" disabled={!debugLogCount} className={`option-row settings-row${debugLogCount ? "" : " is-dim"}`} onClick={() => setShowDebugLogs(true)}><span>View Debug Logs</span><strong>{debugLogCount ? `${debugLogCount} entries` : "No logs yet"}</strong></button>
-          <button data-tv-focusable={debugLogCount ? "true" : undefined} data-setting-key="diag-export-logs" disabled={!debugLogCount} className={`option-row settings-row${debugLogCount ? "" : " is-dim"}`} onClick={() => {
-            if (!exportClientLogs()) return;
-            setError("");
-          }}><span>Export Logs (.zip)</span></button>
+          <button data-tv-focusable="true" data-setting-key="diag-clear-logs" className="option-row settings-row" onClick={() => setConfirmClearLogs(true)}><span>Clear Logs</span></button>
+          {logsCleared ? <p className="settings-footer">Logs cleared.</p> : null}
         </section>
         <section className="settings-group">
           <h3>Privacy</h3>
@@ -1842,9 +1837,8 @@ export function SettingsScreen({
       case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
       case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
-      case "diag-debug-logging":
-      case "diag-view-logs":
-      case "diag-export-logs": return "Records app logs and errors on this TV until cleared. Exports are made on the TV, with URLs redacted, and never sent to Silo.";
+      case "diag-debug-logging": return "Records app logs and errors on this TV, with URLs redacted, and keeps the latest 400. Send Full Log to Phone under Report a Problem shares them. Nothing is sent to Silo.";
+      case "diag-clear-logs": return "Deletes the log Hopper keeps on this TV. Debug Logging stays as it is.";
       default: return undefined;
     }
   }
@@ -1885,12 +1879,6 @@ export function SettingsScreen({
   } else {
     pane = renderPlaybackPane();
   }
-
-  useEffect(() => {
-    const refresh = () => { setDebugLogCount(getClientLogCount()); setDebugLogs(getClientLogEntries()); };
-    window.addEventListener("silo-debug-log-updated", refresh);
-    return () => window.removeEventListener("silo-debug-log-updated", refresh);
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -2023,11 +2011,13 @@ export function SettingsScreen({
             <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
             {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
             {report ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
-            {report && (report.details || !reportPlayback) ? <TvButton onClick={() => setReportPlayback(value => !value)}>{reportPlayback ? "Leave Out Playback Details" : "Include Playback Details"}</TvButton> : null}
-            {logShareAvailable()
-              ? <TvButton onClick={() => { setShowReport(false); setShowLogShare(true); }}>Send Full Log to Phone</TvButton>
-              : <p>Sending the full log to a phone works only in the app on the TV. Export Logs is under Local Debug Logs.</p>}
-            <TvButton autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
+            {logShareAvailable() ? null : <p>Sending the full log to a phone works only in the app on the TV.</p>}
+            {/* The question dialogs' buttons (ConfirmDialog): only the focused one is filled. */}
+            <div className="settings-confirm-actions">
+              {report && (report.details || !reportPlayback) ? <TvButton className="secondary" onClick={() => setReportPlayback(value => !value)}>{reportPlayback ? "Leave Out Playback Details" : "Include Playback Details"}</TvButton> : null}
+              {logShareAvailable() ? <TvButton className="secondary" onClick={() => { setShowReport(false); setShowLogShare(true); }}>Send Full Log to Phone</TvButton> : null}
+              <TvButton className="secondary" autoFocus onClick={() => { setShowReport(false); refocus("report-problem"); }}>Done</TvButton>
+            </div>
           </div>
         </div>
       ) : null}
@@ -2051,7 +2041,9 @@ export function SettingsScreen({
             ) : logShare ? (
               <p>{logShareClosedText(logShare.closed)}</p>
             ) : <LoadingState />}
-            <TvButton autoFocus onClick={() => { setShowLogShare(false); refocus("report-problem"); }}>Done</TvButton>
+            <div className="settings-confirm-actions">
+              <TvButton className="secondary" autoFocus onClick={() => { setShowLogShare(false); refocus("report-problem"); }}>Done</TvButton>
+            </div>
           </div>
         </div>
       ) : null}
@@ -2087,20 +2079,6 @@ export function SettingsScreen({
         />
       ) : null}
 
-      {showDebugLogs ? (
-        <div className="details-more-scrim" data-modal="true" onClick={() => { setShowDebugLogs(false); refocus("diag-view-logs"); }}>
-          <div className="details-more settings-log-view" role="dialog" aria-label="Debug logs" onClick={event => event.stopPropagation()}>
-            <h2>Debug Logs</h2>
-            <pre>{debugLogs.map(entry => `${entry.at} ${entry.level.toUpperCase()} ${entry.message}`).join("\n") || "No logs recorded."}</pre>
-            <div className="settings-confirm-actions">
-              <TvButton autoFocus className="secondary" onClick={() => { setShowDebugLogs(false); requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-setting-key='diag-view-logs']")?.focus()); }}>Close</TvButton>
-              <TvButton className="secondary" data-tv-focusable={debugLogCount ? "true" : "false"} disabled={!debugLogCount} onClick={() => clearClientLogs()}>Clear Logs</TvButton>
-              <TvButton data-tv-focusable={debugLogCount ? "true" : "false"} disabled={!debugLogCount} onClick={() => { exportClientLogs(); }}>Export ZIP</TvButton>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
       {confirmReset ? (
         <ConfirmDialog
           title="Reset playback for this device?"
@@ -2119,6 +2097,16 @@ export function SettingsScreen({
           confirm="Reset"
           onCancel={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}
           onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
+        />
+      ) : null}
+
+      {confirmClearLogs ? (
+        <ConfirmDialog
+          title="Clear logs?"
+          body="Deletes the log Hopper keeps on this TV. A log you've already sent to your phone isn't affected."
+          confirm="Clear"
+          onCancel={() => { setConfirmClearLogs(false); refocus("diag-clear-logs"); }}
+          onConfirm={() => { setConfirmClearLogs(false); clearClientLogs(); setLogsCleared(true); refocus("diag-clear-logs"); }}
         />
       ) : null}
 

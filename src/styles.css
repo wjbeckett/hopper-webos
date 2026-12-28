@@ -5108,6 +5108,9 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
 .settings-privacy-dialog.is-wide { width: 1480px; max-width: 92vw; grid-template-columns: 580px 1fr; column-gap: var(--space-48); justify-items: start; align-items: center; text-align: left; }
 .settings-privacy-dialog.is-wide .settings-privacy-qr { grid-column: 1; grid-row: 1 / span 6; }
 .settings-privacy-dialog.is-wide > :not(.settings-privacy-qr) { grid-column: 2; }
+/* Report a Problem's three buttons can outgrow the narrow dialog's line. */
+.settings-privacy-dialog .settings-confirm-actions { flex-wrap: wrap; justify-content: center; }
+.settings-privacy-dialog.is-wide .settings-confirm-actions { justify-content: flex-start; }
 .tv-button.destructive { background: rgba(255,69,58,.12); color: #FF6961; }
 .tv-button.destructive:focus { background: #D22F3F; color: var(--white); }
 /* A question's buttons are Android's (TvDialogButton): only the focused one is filled, so the white
@@ -5193,8 +5196,6 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 
 .settings-row.is-dim { opacity: 0.45; }
 
-.settings-log-view { width: min(1200px, 88vw); max-height: 84vh; display: flex; flex-direction: column; }
-.settings-log-view pre { max-height: 58vh; overflow: auto; margin: 12px 0 24px; padding: 18px; border-radius: var(--radius-12); background: rgba(255,255,255,.06); color: var(--text-strong); font: 1.25rem/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .player-on-deck { position: relative; flex: 0 0 auto; padding: 0 0 56px; }
 .player-on-deck h3 { margin: 0 0 20px; padding: 0 160px; color: var(--text-strong); font-size: var(--player-text-28); font-weight: 600; }
 .player-on-deck-row::-webkit-scrollbar { display: none; }

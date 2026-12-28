@@ -51,8 +51,8 @@ When reporting a problem, include:
 - **Your Silo server version.**
 - **For playback problems:** the file's container and its video, audio and subtitle formats.
 
-Hopper keeps its diagnostics on the TV and never uploads them. You can view them under
-Settings → Support & About if you are asked for details.
+Hopper keeps its diagnostics on the TV and never uploads them. If you are asked for details, send
+the full log to your phone as below.
 
 To send the full log, open Settings → Support & About → Report a Problem and choose Send Full Log to
 Phone. Scan the QR code with a phone on the same Wi-Fi as the TV, or type the address shown under it
