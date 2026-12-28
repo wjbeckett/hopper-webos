@@ -625,6 +625,10 @@ function navigateTopNav(current: HTMLElement, direction: Direction) {
     return true;
   }
 
+  // The profile button ends the top bar: Right stays on it, as on Android TV, where scoring by
+  // distance took it down to a card whose row runs off the right of the screen (#675).
+  if (current.matches(".tv-nav .profile-pill") && direction === "right") return true;
+
   if (!current.matches(".tv-nav [data-nav-callout-item]")) return false;
 
   const group = current.closest<HTMLElement>("[data-nav-callout-group]");

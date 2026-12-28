@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { candidateScore, installSpatialNavigation, navRowEntry, navRowInDirection } from "./spatial";
 
 const box = (x: number, y: number, width = 100, height = 100) => ({ left: x, top: y, width, height, right: x + width, bottom: y + height, x, y, toJSON() { return this; } }) as DOMRect;
@@ -89,5 +89,55 @@ describe("holding OK on a card", () => {
     expect(played).toHaveBeenCalledTimes(1);
     uninstall();
     vi.useRealTimers();
+  });
+});
+
+describe("the end of the top bar (#675)", () => {
+  let uninstall = () => {};
+  afterEach(() => { uninstall(); document.body.innerHTML = ""; });
+  const place = (element: HTMLElement, rect: DOMRect) => {
+    element.getBoundingClientRect = () => rect;
+    Object.defineProperty(element, "offsetParent", { configurable: true, get: () => document.body });
+  };
+
+  /** Home's tabs and the profile button, over a row of cards that runs off the right of the screen. */
+  const home = () => {
+    document.body.innerHTML = `
+      <header class="tv-nav">
+        <nav><button data-nav-primary="home" data-tv-focusable="true" aria-current="page">Home</button><button data-nav-primary="forYou" data-tv-focusable="true">For You</button></nav>
+        <div class="profile-menu-anchor"><button class="profile-pill" data-tv-focusable="true">Profile</button></div>
+      </header>
+      <main class="content-screen"><button class="media-card" id="first" data-tv-focusable="true"></button><button class="media-card" id="off" data-tv-focusable="true"></button></main>`;
+    const at = (selector: string, rect: DOMRect) => place(document.querySelector<HTMLElement>(selector)!, rect);
+    at("[data-nav-primary=home]", box(100, 30, 120, 50));
+    at("[data-nav-primary=forYou]", box(240, 30, 140, 50));
+    at(".profile-pill", box(1780, 30, 60, 60));
+    at("#first", box(1600, 400, 300, 450));
+    at("#off", box(1920, 400, 300, 450));
+    Element.prototype.scrollIntoView ??= () => undefined;
+    uninstall = installSpatialNavigation();
+  };
+  const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const focused = () => document.activeElement as HTMLElement;
+
+  it("stays on the profile button on Right", () => {
+    home();
+    document.querySelector<HTMLElement>(".profile-pill")!.focus();
+    press("ArrowRight");
+    expect(focused().className).toBe("profile-pill");
+  });
+
+  it("still reaches the profile button from the last tab", () => {
+    home();
+    document.querySelector<HTMLElement>("[data-nav-primary=forYou]")!.focus();
+    press("ArrowRight");
+    expect(focused().className).toBe("profile-pill");
+  });
+
+  it("still goes down from the profile button into the page", () => {
+    home();
+    document.querySelector<HTMLElement>(".profile-pill")!.focus();
+    press("ArrowDown");
+    expect(focused().id).toBe("first");
   });
 });
