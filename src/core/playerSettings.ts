@@ -133,6 +133,26 @@ export function upNextHeading({ hasNext, shuffled, videoEnded, counting }: { has
 }
 
 /**
+ * How the look-up of what plays next went (#548, silo-android#1394): still running, the server said
+ * there is nothing, or it failed. Found is the card's `upNext` itself.
+ */
+export type NextLookup = "loading" | "none" | "failed";
+
+/**
+ * The Up Next card's line when it has nothing to offer, in Android TV's words; null for none.
+ * `episode`: a numbered episode, the only title whose series this can call finished (a special
+ * has no season, so what follows it isn't known). `noNext` marks the line that may give way to
+ * when the next episode airs.
+ */
+export function upNextEmptyText({ lookup, shuffled, episode, onDeck }: { lookup: NextLookup; shuffled: boolean; episode: boolean; onDeck: boolean }): { text: string; noNext?: boolean; loading?: boolean } | null {
+  if (lookup === "loading") return { text: shuffled ? "Picking at random" : "Finding the next episode", loading: true };
+  if (shuffled) return { text: lookup === "failed" ? "Couldn't continue the shuffle." : "Nothing else in this shuffle can play." };
+  if (lookup === "failed") return { text: onDeck ? "Couldn't load the next episode. Pick something from On Deck, or go back." : "Couldn't load the next episode. Go back to choose something else." };
+  if (episode) return { text: onDeck ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available.", noNext: true };
+  return onDeck ? { text: "Pick something to watch next from On Deck." } : null;
+}
+
+/**
  * The title has ended with the Up Next card over it: leaving shows it watched, and Play doesn't start it
  * again behind the card. A video can also read as ended with no card (between the parts of a book).
  */

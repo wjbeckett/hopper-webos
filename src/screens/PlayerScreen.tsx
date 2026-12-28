@@ -102,7 +102,7 @@ import { endsWithPage } from "../core/filmEnding";
 import { placeViewerSeek, ReplacementSeeks, type Replacement } from "../core/replacementSeek";
 import { movePictureRows } from "../navigation/pictureRows";
 import { savedStart } from "../core/onDeckPick";
-import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, upNextHeading, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
+import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, upNextHeading, upNextEmptyText, type NextLookup, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
@@ -759,6 +759,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [nextUpSetting, setNextUpSetting] = useState<unknown>(true);
   const nextUpEnabled = nextUpOpensItself(nextUpSetting, shuffle != null);
   const [upNext, setUpNext] = useState<SiloItem | null>(nextFailed?.next ?? null);
+  /** How finding `upNext` went, for the card's line while it has none (#548). */
+  const [nextLookup, setNextLookup] = useState<NextLookup>("none");
+  /** Counts look-ups, so only the latest one decides. */
+  const lookupRun = useRef(0);
   /**
    * Episodes auto-played in a row, for the still-watching prompt. The viewer's play/pause, skips
    * and seeks reset it (#169, Android TV #876): someone who does those is plainly awake.
@@ -851,6 +855,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [hideUnwatchedImages, setHideUnwatchedImages] = useState(false);
   const hidesArt = (candidate: SiloItem) => hideUnwatchedImages && candidate.UserData?.Played !== true && (candidate.UserData?.PlaybackPositionTicks ?? 0) <= 0;
   const nextUpBackdrop = (upNext && !hidesArt(upNext) ? artUrl(session, upNext) : "") || onDeckItems.map(candidate => hidesArt(candidate) ? "" : artUrl(session, candidate)).find(Boolean) || "";
+  /** The Up Next card's line while it has nothing to play: still looking, none, or the look-up failed (#548). */
+  const emptyLine = upNextEmptyText({ lookup: nextLookup, shuffled: shuffle != null, episode: item.Type === "Episode" && item.ParentIndexNumber != null && item.IndexNumber != null, onDeck: onDeckItems.length > 0 });
   // The page a film ends on (#446), and its offer during the credits.
   const filmEnding = useFilmEnding({
     session, item, playing, position, duration,
@@ -1708,34 +1714,65 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         setUpNextCountdown(current => current ? { seconds: NEXT_UP_COUNTDOWN_SECONDS, total: NEXT_UP_COUNTDOWN_SECONDS } : current);
       }
     }).catch(error => {
-      if (answeredWith(error, 409)) { setUpNext(null); setUpNextCountdown(null); }
+      if (answeredWith(error, 409)) { setUpNext(null); setUpNextCountdown(null); setNextLookup("none"); }
       else showShuffleMessage("Couldn't pick another.");
     }).finally(() => setShufflePicking(false));
   }, [shuffle, upNext, shufflePicking, session, applyShuffleNext, showShuffleMessage]);
 
+  /** The shuffle's next pick, from the server. A pick it already gave stays if the read fails. */
+  function readShuffleNext() {
+    if (!shuffle) return;
+    const run = ++lookupRun.current;
+    setNextLookup("loading");
+    getShuffle(session, shuffle.id).then(result => {
+      if (run !== lookupRun.current) return;
+      applyShuffleNext(result.next, result.scopeLabel);
+      setNextLookup("none");
+    }).catch(() => { if (run === lookupRun.current) setNextLookup("failed"); });
+  }
+
+  /** The episode after this one. Nothing found is "none" only when the server answered. */
+  function lookUpNextEpisode() {
+    if (!resolveNextEpisode) return;
+    const run = ++lookupRun.current;
+    setNextLookup("loading");
+    resolveNextEpisode().then(next => {
+      if (run !== lookupRun.current) return;
+      setUpNext(next);
+      setNextLookup("none");
+    }).catch(() => { if (run === lookupRun.current) setNextLookup("failed"); });
+  }
+
   useEffect(() => {
     if (!shuffle || nextFailed) return;
-    let alive = true;
     setUpNext(null);
+    setNextLookup("none");
     upNextHandled.current = false;
     upNextPendingEnd.current = null;
     reachedEnd.current = false;
     applyShuffleNext(shuffle.next, shuffle.scopeLabel);
     // Already moved on to `next` (#587): the server's own next is the one after it.
-    if (!shuffle.moved) getShuffle(session, shuffle.id).then(result => { if (alive) applyShuffleNext(result.next, result.scopeLabel); }).catch(() => undefined);
-    return () => { alive = false; };
+    if (!shuffle.moved) readShuffleNext();
+    return () => { lookupRun.current++; };
   }, [item.Id]);
 
   useEffect(() => {
     if (nextFailed || shuffle || !resolveNextEpisode || item.Type !== "Episode") return;
-    let alive = true;
     setUpNext(null);
     upNextHandled.current = false;
     upNextPendingEnd.current = null;
     reachedEnd.current = false;
-    resolveNextEpisode().then(next => { if (alive) setUpNext(next); }).catch(() => undefined);
-    return () => { alive = false; };
+    lookUpNextEpisode();
+    return () => { lookupRun.current++; };
   }, [item.Id]);
+
+  // A look-up that failed is tried again as the card opens and as the title ends under it, since
+  // the network may be back (silo-android#1394). An answer then starts the countdown as usual.
+  useEffect(() => {
+    if (!upNextCard || upNext || nextLookup !== "failed" || nextFailed) return;
+    if (shuffle) { if (!shuffle.moved) readShuffleNext(); }
+    else if (item.Type === "Episode") lookUpNextEpisode();
+  }, [upNextCard != null, upNextCard?.videoEnded]);
 
   useEffect(() => {
     if (upNext && !upNextHandled.current && upNextPendingEnd.current != null) commitApproachingEnd(upNextPendingEnd.current);
@@ -5029,7 +5066,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             {shuffle && !shuffle.moved && !nextFailed ? <button data-tv-focusable="true" className="tv-button secondary player-next-up-pick" disabled={shufflePicking} onClick={pickAnotherShuffle}>Pick Another</button> : null}
           </> : earlyEnd ? null : <>
             <h2>{upNextCard.videoEnded ? "End of playback" : "Almost finished"}</h2>
-            <p className="player-next-up-overview">{shuffle ? "Nothing else in this shuffle can play." : <NoNextEpisode session={session} item={item}>{onDeckItems.length ? "No next episode is available. Pick something from On Deck instead." : "No next episode is available."}</NoNextEpisode>}</p>
+            {emptyLine ? <p className={emptyLine.loading ? "player-next-up-overview player-next-up-finding" : "player-next-up-overview"} role={emptyLine.loading ? "status" : undefined}>{emptyLine.loading ? <i className="player-next-up-finding-spinner" aria-hidden="true" /> : null}{emptyLine.noNext ? <NoNextEpisode session={session} item={item}>{emptyLine.text}</NoNextEpisode> : emptyLine.text}</p> : null}
           </>}
           <div className="player-next-up-secondary">
             {!upNextCard.videoEnded || nextFailed?.onKeepWatching ? <button autoFocus={!upNext} data-tv-focusable="true" data-setting="keep" className="tv-button secondary" onClick={nextFailed?.onKeepWatching ?? keepWatching}>Keep Watching</button> : null}
