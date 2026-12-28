@@ -119,8 +119,9 @@ describe("the Devices row (#526)", () => {
     }
     environment.IS_REACT_ACT_ENVIRONMENT = true;
     await vi.waitFor(() => expect(find(".remote-picker")).not.toBeNull());
-    // Time for a press that leaked into the picker to reach the server.
+    // Time for a press that leaked into the picker to reach the server, or to close it.
     await later();
+    expect(find(".remote-picker")).not.toBeNull();
     expect(sent).toEqual([]);
   });
 });
