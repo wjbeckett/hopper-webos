@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { saveAudioChoice } from "../api/playback";
-import { autoSubtitleIndex, clearSubtitleChoice, profileSubtitleLanguage, saveSubtitleChoice } from "../api/subtitlePreference";
+import { autoSubtitleIndex, clearSubtitleChoice, profileSubtitleLanguage, saveSubtitleChoice, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { combinedSubtitleIndexes } from "../core/autoSubtitle";
 import { catalogOrderTraits, subtitleDisplayOrder } from "../core/subtitleOrder";
 import type { AudioTrack, FileVersion, PlaybackChoices, SubtitleTrack, WatchDetail } from "../api/playback";
@@ -253,11 +253,19 @@ export function PlaybackOptionsDialog({ session, detail, choices, onChange, onCl
   const audioTracks = active?.audio_tracks ?? [];
   const subtitleTracks = active?.subtitle_tracks ?? [];
   const selectionIndexes = combinedSubtitleIndexes(subtitleTracks);
-  // The preferred language's tracks first (#547), by the language this title resolves to when the
-  // dialog first has it: a pick made here saves a new one, and the rows mustn't move under focus.
+  // The preferred language's tracks first (#547), by the language this title resolves to once the
+  // profile's settings are known: a pick made here saves a new one, and the rows mustn't move under
+  // focus. Until then the language may still change.
+  const [preferencesKnown, setPreferencesKnown] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void subtitlePreferencesReady(session).then(() => { if (alive) setPreferencesKnown(true); });
+    return () => { alive = false; };
+  }, [session]);
   const orderLanguage = useRef<string | null | undefined>(undefined);
-  if (orderLanguage.current === undefined && detail) orderLanguage.current = profileSubtitleLanguage(session, detail);
-  const subtitleOrder = subtitleDisplayOrder(subtitleTracks.map(catalogOrderTraits), orderLanguage.current);
+  const resolvedLanguage = detail ? profileSubtitleLanguage(session, detail) : null;
+  if (orderLanguage.current === undefined && detail && preferencesKnown) orderLanguage.current = resolvedLanguage;
+  const subtitleOrder = subtitleDisplayOrder(subtitleTracks.map(catalogOrderTraits), orderLanguage.current === undefined ? resolvedLanguage : orderLanguage.current);
 
   function apply(next: PlaybackChoices) {
     if (seriesKey) {

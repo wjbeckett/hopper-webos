@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogOrderTraits, inventoryOrderTraits, subtitleDisplayOrder } from "./subtitleOrder";
+import { catalogOrderTraits, heldOrder, inventoryOrderTraits, subtitleDisplayOrder } from "./subtitleOrder";
 
 describe("subtitleDisplayOrder", () => {
   const tracks = [
@@ -42,5 +42,19 @@ describe("subtitleDisplayOrder", () => {
   it("leaves one track alone", () => {
     expect(subtitleDisplayOrder([{ language: "fr" }], "en")).toEqual([0]);
     expect(subtitleDisplayOrder([], "en")).toEqual([]);
+  });
+});
+
+describe("languages without an English name here (#547)", () => {
+  it("come after the named ones", () => {
+    expect(subtitleDisplayOrder([{ language: "en" }, { language: "wel" }, { language: "fr" }], null)).toEqual([0, 2, 1]);
+  });
+});
+
+describe("an open list (#547)", () => {
+  it("keeps its rows and adds new tracks at the end", () => {
+    expect(heldOrder(["fr-pgs", "de"], ["fr-pgs", "de", "fr-srt"])).toEqual(["fr-pgs", "de", "fr-srt"]);
+    expect(heldOrder(["b", "a", "c"], ["a", "c"])).toEqual(["a", "c"]);
+    expect(heldOrder([], ["a", "b"])).toEqual(["a", "b"]);
   });
 });

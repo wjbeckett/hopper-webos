@@ -17,7 +17,7 @@ import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, Pla
 import { errorStatus } from "../api/errors";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
-import { inventoryOrderTraits, subtitleDisplayOrder } from "../core/subtitleOrder";
+import { heldOrder, inventoryOrderTraits, subtitleDisplayOrder } from "../core/subtitleOrder";
 import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { SkipArc, TransportGlyph } from "../components/player/TransportGlyph";
@@ -444,8 +444,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const bufferingPillRef = useRef<HTMLDivElement>(null);
   const bufferingPillKind = bufferQuality.pill.kind;
   const [detail, setDetail] = useState<WatchDetail>();
-  /** The language the Subtitles menu lists first (#547); undefined until the first render. */
-  const subtitleOrderLanguage = useRef<string | null | undefined>(undefined);
+  /** The Subtitles menu's rows by track ID, as last shown (#547). */
+  const subtitleRowOrder = useRef<string[]>([]);
   const [version, setVersion] = useState<WatchDetail["versions"][number]>();
   const [plan, setPlan] = useState<PlaybackPlan>();
   // `version` is the file Hopper asked for; Silo may play another (#275, #277). Tracks, chapters,
@@ -4490,10 +4490,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const audioTrackDescription = (track: AudioTrack | undefined, index = 0) => track ? audioChoiceLabel(track, index) : "Default";
   const subtitles = plan?.subtitle.inventory ?? [];
   // The menu lists the preferred language's tracks first (#547), by the language this title resolves
-  // to. It stays put while the menu is open, since a pick there saves a new one.
+  // to. Its rows stay put while it is open: a pick there saves a new language, and a finished AI
+  // translation adds a track, which goes at the end until the menu opens again.
   const subtitlesMenuOpen = Boolean(panel) && hudTab === "Subtitles";
-  if (!subtitlesMenuOpen || subtitleOrderLanguage.current === undefined) subtitleOrderLanguage.current = detail ? profileSubtitleLanguage(session, detail) : null;
-  const orderedSubtitles = subtitleDisplayOrder(subtitles.map(inventoryOrderTraits), subtitleOrderLanguage.current).map(at => subtitles[at]);
+  const subtitleIds = subtitles.map(track => track.track_id);
+  subtitleRowOrder.current = subtitlesMenuOpen
+    ? heldOrder(subtitleRowOrder.current, subtitleIds)
+    : subtitleDisplayOrder(subtitles.map(inventoryOrderTraits), detail ? profileSubtitleLanguage(session, detail) : null).map(at => subtitleIds[at]);
+  const subtitleById = new Map(subtitles.map(track => [track.track_id, track]));
+  const orderedSubtitles = subtitleRowOrder.current.map(id => subtitleById.get(id)!);
   const qualities = plan?.available_qualities ?? [];
   const chapters = playingFile?.chapters ?? [];
   const chapterPictures = chaptersHavePictures(chapters, trickplay);
