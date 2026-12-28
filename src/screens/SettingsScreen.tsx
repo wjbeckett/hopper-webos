@@ -40,6 +40,7 @@ import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session, SiloLibrary } from "../types";
 import { LOCAL_SETTINGS_STORAGE, localSubtitlesAfterSkipBack, setLocalSubtitlesAfterSkipBack } from "../core/playerSettings";
+import { DEVICE_DEFAULTS, fillDeviceDefaults } from "../core/deviceSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
 import { remoteControlAvailable } from "../platform/remoteControl";
@@ -170,13 +171,6 @@ const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000,
 const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
-const DEVICE_DEFAULTS: Record<string, unknown> = {
-  "player.hdr_enabled": true,
-  "player.dolby_vision_enabled": true,
-  "player.dv_profile7_hdr10_fallback": false,
-  "player.force_hdr_passthrough": false,
-  "player.true_black_bars": false
-};
 
 const UNSET_LANGUAGE_LABELS: Record<string, string> = {
   "catalog.metadata_language": "Library default",
@@ -566,15 +560,15 @@ export function SettingsScreen({
           if (!isClientLocal(definition) || !allKeys.includes(definition.key)) continue;
           resolved.set(definition.key, definition.key in local ? local[definition.key] : definition.default_value);
         }
-        for (const [key, fallback] of Object.entries(DEVICE_DEFAULTS)) {
-          if (!allKeys.includes(key)) continue;
-          if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, key in local && !loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition)) ? local[key] : fallback);
-        }
+        const serverKeeps = (key: string) => loadedContract.definitions.some(definition => definition.key === key && !isClientLocal(definition));
+        fillDeviceDefaults(resolved, local, serverKeeps);
         // What the menu does, whatever default an older server names for it.
         resolved.set(SHOW_AUDIOBOOKS_KEY, audiobooksShown());
         setValues(resolved);
         mirrorForPlayer(resolved);
         for (const key of NEWER_KEYS) if (loadedContract.definitions.some(definition => definition.key === key)) void refreshPlaybackValue(key);
+        // A hardware switch the server keeps but the read above leaves out is read on its own (#697).
+        for (const key of Object.keys(DEVICE_DEFAULTS)) if (!allKeys.includes(key) && serverKeeps(key)) void refreshPlaybackValue(key);
         for (const [key, item] of effective) if (item.suggested_values?.length) languageSuggestions.set(key, item.suggested_values);
         const appearance = effective.get("playback.subtitle_appearance")?.value;
         const parsedAppearance = typeof appearance === "string" ? (() => { try { return JSON.parse(appearance); } catch { return null; } })() : appearance;
@@ -896,14 +890,13 @@ export function SettingsScreen({
           resolved.set(definition.key, definition.key in local2 ? local2[definition.key] : definition.default_value);
         }
       }
-      for (const [key, fallback] of Object.entries(DEVICE_DEFAULTS)) {
-        if (!allKeys.includes(key)) continue;
-        if (!resolved.has(key) || resolved.get(key) == null) resolved.set(key, fallback);
-      }
+      // The reset leaves these switches alone, so they keep what this TV stored (#697).
+      fillDeviceDefaults(resolved, local2, key => Boolean(contract?.definitions.some(definition => definition.key === key && !isClientLocal(definition))));
       resolved.set(SHOW_AUDIOBOOKS_KEY, audiobooksShown());
       setValues(resolved);
       mirrorForPlayer(resolved);
       for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
+      for (const key of Object.keys(DEVICE_DEFAULTS)) if (!allKeys.includes(key) && definitions.has(key) && !isClientLocal(definitions.get(key)!)) await refreshPlaybackValue(key);
       // Playback reads these two outside Settings (#199, #330).
       void loadPreferredResolution(session);
       void loadSavedBitrateCap(session);
