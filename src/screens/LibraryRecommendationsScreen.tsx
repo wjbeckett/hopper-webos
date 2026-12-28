@@ -1,5 +1,5 @@
 import { profileScope } from "../core/profileScope";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getLibrariesRails } from "../api/silo";
 import { FeaturedRailsScreen } from "../components/FeaturedRailsScreen";
 import { RecommendationsContext } from "../components/RecommendationsContext";
@@ -22,6 +22,10 @@ export function LibraryRecommendationsScreen({
   onOpen: OpenItem;
   onExplore?: (rail: HomeRail) => void;
 }) {
+  // App builds the list anew each time it draws; keyed by the ids, a redraw doesn't load the rows again (#700).
+  const libraryIds = libraries.map(library => library.id).join(",");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => libraries, [libraryIds]);
   const [rails, setRails] = useState<HomeRail[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -31,21 +35,21 @@ export function LibraryRecommendationsScreen({
     let alive = true;
     setLoading(true);
     const startedAt = performance.now();
-    getLibrariesRails(session, libraries)
+    getLibrariesRails(session, shown)
       .then(next => { if (alive) { setRails(withoutRemovedSince(session, next, startedAt)); setError(null); } })
       .catch(cause => {
         if (alive) setError(cause);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [session, libraries, title, attempt]);
+  }, [session, shown, title, attempt]);
 
   const refreshRails = useCallback(() => {
     const startedAt = performance.now();
-    return getLibrariesRails(session, libraries)
+    return getLibrariesRails(session, shown)
       .then(next => { setRails(withoutRemovedSince(session, next, startedAt)); setError(null); })
       .catch(() => undefined);
-  }, [session, libraries]);
+  }, [session, shown]);
   const { visible, remove } = useHomeRemovals(session, rails, setRails);
 
   useWatchStateRefresh(refreshRails, 300, 20_000);
@@ -79,7 +83,7 @@ export function LibraryRecommendationsScreen({
       emptyMark="✦"
       emptyTitle={`No ${title} recommendations yet`}
       emptyDescription="There aren’t any picks for this library right now."
-      restoreKey={`recommended|${profileScope(session)}|${libraries.map(library => library.id).join(",")}`}
+      restoreKey={`recommended|${profileScope(session)}|${libraryIds}`}
     />
     </RecommendationsContext.Provider>
   );
