@@ -5103,6 +5103,7 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
 .settings-privacy-dialog strong { font-size: var(--text-24); font-weight: calc(500 + var(--font-weight-boost)); }
 .settings-privacy-qr { width: 320px; height: 320px; background: var(--white); padding: 10px; border-radius: var(--radius-8); }
 .settings-privacy-qr.is-large { width: 560px; height: 560px; }
+.settings-share-address { overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
 /* The large code beside the text, so the dialog fits on a 1080p screen (#269). */
 .settings-privacy-dialog.is-wide { width: 1480px; max-width: 92vw; grid-template-columns: 580px 1fr; column-gap: var(--space-48); justify-items: start; align-items: center; text-align: left; }
 .settings-privacy-dialog.is-wide .settings-privacy-qr { grid-column: 1; grid-row: 1 / span 6; }

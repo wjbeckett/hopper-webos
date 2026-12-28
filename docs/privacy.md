@@ -106,6 +106,16 @@ your phone opens it, even if you then delete them or never send the report; the 
 to leave the playback summary out of the code before you scan it. On your phone you can edit or delete
 any of it, and only what you send becomes a public report.
 
+Report a Problem can also send the full log to your phone (Send Full Log to Phone). The TV then
+serves one text file on your home network: Hopper's version, the TV's model and webOS version, the
+playback summary above, your TV's browser version, screen size and language, and the log Hopper keeps
+on the TV. Web addresses in the log are removed when it is recorded, and sign-in tokens, PIN and Watch
+Party proofs are removed from the file. The file is kept in the TV's memory only, at an address with
+a random code that the screen shows as a QR code. Only a device on the same local network can download
+it, and only while that screen is open: closing it, leaving Hopper or 10 minutes passing stops it and
+deletes the file from memory, and it stops after a few downloads. Nothing is sent to us, to Silo or to
+any other service. The file goes only where you send it from your phone.
+
 ## Children
 
 Hopper does not collect personal information from anyone, including children. Profiles, PINs

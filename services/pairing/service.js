@@ -5,11 +5,13 @@
 // queue. All protocol decisions (device login, codes) stay in the web app.
 // It also carries phone remote control (SiloControl, control.js): the
 // control* methods below, with events pushed to the app's subscription.
+// And Report a Problem's log share (logshare.js): the logShare* methods at the end.
 // Node 12 safe: no optional chaining, no nullish coalescing.
 var Service = require("webos-service");
 var net = require("net");
 var mdns = require("./mdns");
 var control = require("./control");
+var logshare = require("./logshare");
 
 var MAX_FRAME = 1 << 20;
 var HELLO_STATE = "setup";
@@ -208,5 +210,46 @@ svc.register("controlClose", function (message) {
 svc.register("controlStop", function (message) {
   remote.stop();
   controlEvents = [];
+  message.respond({ returnValue: true });
+});
+
+// ---- Report a Problem's log share (logshare.js, #733)
+
+var shareSubscriber = null;
+var logShare = logshare.createLogShare({
+  onClosed: function (reason) {
+    var subscriber = shareSubscriber;
+    shareSubscriber = null;
+    if (subscriber) subscriber.respond({ returnValue: true, closed: reason });
+  }
+});
+
+// logShareLoad({ text, part }): one part of the document, part 0 first.
+svc.register("logShareLoad", function (message) {
+  var args = message.payload || {};
+  var ok = logShare.load(args.text, Number(args.part) || 0);
+  message.respond(ok ? { returnValue: true } : { returnValue: false, errorText: "too_large" });
+});
+
+// logShareOpen({ subscribe: true, build }) -> { port, code, addresses }, later { closed: reason }.
+// Only as a subscription, so the share closes when the app quits and the bus cancels it.
+svc.register("logShareOpen", function (message) {
+  if (!message.isSubscription) { message.respond({ returnValue: false, errorText: "subscribe is required" }); return; }
+  shareSubscriber = null;
+  logShare.open(String((message.payload || {}).build || ""), function (err, opened) {
+    if (err) { message.respond({ returnValue: false, errorText: err.message }); return; }
+    shareSubscriber = message;
+    message.respond({ returnValue: true, port: opened.port, code: opened.code, addresses: opened.addresses });
+  });
+}, function (message) {
+  if (shareSubscriber && shareSubscriber.uniqueToken === message.uniqueToken) {
+    shareSubscriber = null;
+    logShare.close();
+  }
+});
+
+svc.register("logShareClose", function (message) {
+  shareSubscriber = null;
+  logShare.close();
   message.respond({ returnValue: true });
 });

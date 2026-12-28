@@ -54,6 +54,13 @@ When reporting a problem, include:
 Hopper keeps its diagnostics on the TV and never uploads them. You can view them under
 Settings → Support & About if you are asked for details.
 
+To send the full log, open Settings → Support & About → Report a Problem and choose Send Full Log to
+Phone. Scan the QR code with a phone on the same Wi-Fi as the TV, or type the address shown under it
+into the phone's browser, and it downloads a text file you can attach to the issue or a Discord
+message. Keep the screen open until the download finishes: the address stops working when you close
+it, and after 10 minutes. For the most useful log, turn on Debug Logging under Local Debug Logs first,
+then repeat the problem.
+
 ## Privacy
 
 See the [privacy policy](../privacy/).

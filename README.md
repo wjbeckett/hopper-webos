@@ -109,7 +109,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - A screensaver when the TV sits idle: artwork from your library, with each title's name revealed a few seconds later, so you can guess it first. Settings → General → Screensaver sets the delay or turns it off.
 - If the server can't be reached, Hopper says so, keeps trying, and carries on when it answers: screens load again and a video resumes where it stopped. If the server ends your sign-in, you return to the sign-in screen for the same server.
 - Settings for General, Playback, Subtitles, Diagnostics and Server, laid out like the official Android TV client.
-- Diagnostics stay on the TV. Logs can be viewed or exported, and are never uploaded. Report a Problem shows a QR code that opens the bug report form on your phone with the app version, TV model and a short summary of recent playback (no titles or server details) filled in.
+- Diagnostics stay on the TV. Logs can be viewed or exported, and are never uploaded. Report a Problem shows a QR code that opens the bug report form on your phone with the app version, TV model and a short summary of recent playback (no titles or server details) filled in. It can also send the full log to a phone on the same home network, as a text file to attach to the report.
 - Your sign-in is stored encrypted on the TV, and your password is never stored.
 
 ## Known limitations
