@@ -57,6 +57,12 @@ describe("the file a title opens on (#197)", () => {
     expect(pick(detail([extended, standard], history), { editionId: "standard", fileId: 2 })).toBe(2);
   });
 
+  it("finds a file a phone pinned by number in Silo's string ids (#696)", () => {
+    // What /watch sends: file ids as strings. A phone's launch names the file as a number.
+    const asSent = (version: FileVersion) => ({ ...version, file_id: String(version.file_id) as unknown as number });
+    expect(pick(detail([asSent(standard), asSent(extended)]), { fileId: 2 })).toBe("2");
+  });
+
   it("stays at or below the device limit, else takes the closest file above it", () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Desktop");
     vi.spyOn(screen, "height", "get").mockReturnValue(1080);

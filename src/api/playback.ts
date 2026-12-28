@@ -808,7 +808,9 @@ function openingEdition(editions: PlaybackEdition[], cap: number): PlaybackEditi
 export function selectPlaybackVersion(detail: Pick<WatchDetail, "versions" | "user_data" | "playback_variants">, choices: PlaybackChoices = {}): FileVersion | undefined {
   const versions = detail.versions ?? [];
   if (!versions.length) return undefined;
-  const pinned = choices.fileId == null ? undefined : versions.find(version => version.file_id === choices.fileId);
+  // Compared as strings (#696): Silo sends file ids as strings ("416"), and a phone's launch names
+  // one as a number.
+  const pinned = choices.fileId == null ? undefined : versions.find(version => String(version.file_id) === String(choices.fileId));
   if (pinned) return pinned;
   const cap = autoCap();
   const editions = playbackEditions(versions, detail.playback_variants);
