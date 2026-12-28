@@ -14,8 +14,9 @@ export const profileScope = (owner: ProfileOwner) => `${owner.serverUrl}|${owner
  * so a value saved before that belongs to the TV's first account. A value already under the new
  * key is never replaced.
  */
-export function adoptLegacyKey(key: string, legacyKey: string) {
-  if (key === legacyKey) return;
+export function adoptLegacyKey(owner: ProfileOwner, key: string, legacyKey: string) {
+  // A borrowed sign-in (a phone's profile, #156) names no account, so it never takes what the TV's own account saved.
+  if (!owner.userId || key === legacyKey) return;
   try {
     if (localStorage.getItem(key) != null) return;
     const value = localStorage.getItem(legacyKey);

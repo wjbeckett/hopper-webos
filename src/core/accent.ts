@@ -142,7 +142,7 @@ export function profileAccentChoice(serverUrl: string, userId: string, profileId
   const key = profileStoreKey(serverUrl, userId, profileId);
   const legacy = legacyStoreKey(serverUrl, profileId);
   // A pick saved before accounts were part of the key goes to the first account that reads it.
-  if (!(key in store) && legacy in store) {
+  if (userId && !(key in store) && legacy in store) {
     store[key] = store[legacy];
     delete store[legacy];
     writeProfileStore(store);

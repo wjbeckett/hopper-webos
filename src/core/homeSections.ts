@@ -38,7 +38,7 @@ export const legacyHomeLayoutKey = (serverUrl: string, profileId: string) => `si
 
 function layoutKey(session: Session) {
   const key = homeLayoutKey(session.serverUrl, session.userId, session.profileId ?? "");
-  adoptLegacyKey(key, legacyHomeLayoutKey(session.serverUrl, session.profileId ?? ""));
+  adoptLegacyKey(session, key, legacyHomeLayoutKey(session.serverUrl, session.profileId ?? ""));
   return key;
 }
 

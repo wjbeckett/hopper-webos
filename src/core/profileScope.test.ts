@@ -52,9 +52,24 @@ describe("two accounts' profiles with one ID (#558)", () => {
   it("never replace a value already under the new key", () => {
     localStorage.setItem("new", "kept");
     localStorage.setItem("old", "stale");
-    adoptLegacyKey("new", "old");
+    adoptLegacyKey(session("u1"), "new", "old");
     expect(localStorage.getItem("new")).toBe("kept");
     expect(localStorage.getItem("old")).toBe("stale");
+  });
+
+  it("are never taken by a borrowed sign-in, which names no account", () => {
+    localStorage.setItem("hopper-profile-accent-v1", JSON.stringify({ [`${URL_A}|default`]: "#00ff00" }));
+    localStorage.setItem("silo.subtitleMatchesDevice.default", "1");
+    localStorage.setItem(`silo.browsePrefs.${URL_A}.default.3.state`, JSON.stringify({ sort: "year" }));
+    const borrowed = session("");
+
+    expect(getSubtitleMatchesDevice(borrowed)).toBe(false);
+    expect(profileAccentChoice(URL_A, "", "default")).toBe("server");
+    expect(readBrowsePrefs(browsePrefsKey(borrowed, "3"))).toBeNull();
+
+    expect(getSubtitleMatchesDevice(session("u1"))).toBe(true);
+    expect(profileAccentChoice(URL_A, "u1", "default")).toBe("#00ff00");
+    expect(readBrowsePrefs(browsePrefsKey(session("u1"), "3"))?.sort).toBe("year");
   });
 
   it("are cleared one account at a time on sign-out", () => {

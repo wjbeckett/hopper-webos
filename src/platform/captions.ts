@@ -41,7 +41,7 @@ export const legacySubtitleMatchesDeviceKey = (profileId: string) => `silo.subti
 
 function flagKey(owner: ProfileOwner) {
   const key = subtitleMatchesDeviceKey(owner.serverUrl, owner.userId, owner.profileId ?? "");
-  adoptLegacyKey(key, legacySubtitleMatchesDeviceKey(owner.profileId ?? ""));
+  adoptLegacyKey(owner, key, legacySubtitleMatchesDeviceKey(owner.profileId ?? ""));
   return key;
 }
 

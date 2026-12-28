@@ -18,8 +18,8 @@ export function browsePrefsKey(session: Session, libraryKey: string, type?: stri
   const rest = `${libraryKey || "all"}${type ? `.type-${type.toLowerCase()}` : ""}`;
   const key = browsePrefsPrefix(session.serverUrl, session.userId, session.profileId) + rest;
   const legacy = legacyBrowsePrefsPrefix(session.serverUrl, session.profileId) + rest;
-  adoptLegacyKey(`${key}.preserve`, `${legacy}.preserve`);
-  adoptLegacyKey(`${key}.state`, `${legacy}.state`);
+  adoptLegacyKey(session, `${key}.preserve`, `${legacy}.preserve`);
+  adoptLegacyKey(session, `${key}.state`, `${legacy}.state`);
   return key;
 }
 
