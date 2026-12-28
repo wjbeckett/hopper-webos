@@ -56,12 +56,15 @@ function questions(buf) {
     var off = 12;
     for (var i = 0; i < count; i++) {
       var labels = [];
-      while (buf[off] !== 0) {
+      // Never read past the end: there buf[off] is undefined, off turns NaN and the loop would
+      // grow `labels` until the service runs out of memory (#702).
+      while (off < buf.length && buf[off] !== 0) {
         if ((buf[off] & 0xc0) === 0xc0) { off += 1; break; }
         labels.push(buf.toString("utf8", off + 1, off + 1 + buf[off]));
         off += 1 + buf[off];
       }
       off += 1;
+      if (off + 4 > buf.length) return []; // cut short: ignore the packet
       out.push({ name: labels.join(".").toLowerCase(), type: buf.readUInt16BE(off) });
       off += 4;
     }
@@ -168,4 +171,4 @@ function createAdvertiser(options) {
   };
 }
 
-module.exports = { createAdvertiser: createAdvertiser };
+module.exports = { createAdvertiser: createAdvertiser, questions: questions };
