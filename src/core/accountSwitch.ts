@@ -8,7 +8,7 @@ export function sameSignIn(from: Session | null, userId: string | undefined, ser
   return Boolean(from) && from!.userId === userId && normalize(from!.serverUrl) === normalize(serverUrl);
 }
 
-/** The sign-in without the profile it had open, so the TV asks who's watching. */
+/** The sign-in without the profile it had open, so the TV asks who's watching. That profile is kept as the last used (#550). */
 export function withoutProfile(session: Session): Session {
-  return { ...session, profileId: undefined, profileToken: undefined, profileAvatar: undefined, profileIsChild: undefined };
+  return { ...session, profileId: undefined, profileToken: undefined, profileAvatar: undefined, profileIsChild: undefined, lastProfileId: session.profileId ?? session.lastProfileId };
 }

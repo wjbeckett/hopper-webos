@@ -8,6 +8,8 @@ export type Session = {
   profileMetadataLoaded?: boolean;
   /** A child's profile (#450); absent until the profile list has been read since the profile was chosen. */
   profileIsChild?: boolean;
+  /** The profile this account had open before it was closed for a new choice (#550): "Who's watching?" marks it. */
+  lastProfileId?: string;
   userId: string;
   username: string;
   /** A phone profile's borrowed sign-in (#156): memory only, refreshed in its own lane. */

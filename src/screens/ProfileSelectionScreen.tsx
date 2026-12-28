@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { deleteProfile, getHouseholdProfiles, profileErrorMessage, verifyProfilePin, type HouseholdManager } from "../api/silo";
 import { errorText, mayPass } from "../api/errors";
 import { forgetRecentSearches } from "../core/recentSearches";
-import { focusFirstContentCard } from "../navigation/spatial";
+import { contentMayTakeFocus, focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
+import { ADD_TILE, lastUsedProfileId, profileEntryTarget } from "../core/profileEntry";
 import type { Session, SiloProfile } from "../types";
 import { AvatarPicture } from "../components/AvatarPicture";
 import { profileAvatarText, profileAvatarUrl } from "../core/profileAvatars";
@@ -145,6 +146,11 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     onAddingStarted?.();
   }, [startAdding, loading, canManage]);
 
+  /** The profile marked "Last used" and focused first, as on Android TV (#550). */
+  const lastUsed = lastUsedProfileId(session);
+  /** The tile that opened the page open now or just left (an editor, a PIN pad, Add Profile's form): focus goes back to it. */
+  const opener = useRef<string | null>(null);
+
   /** A key has been pressed on this screen: focus is then where the viewer put it. */
   const pressed = useRef(false);
   useEffect(() => {
@@ -156,8 +162,15 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
     if (loading || loadError || selected || editor || pinOffer) return;
     const frame = requestAnimationFrame(() => {
       // Until the profiles are in, only the buttons under them can take focus. Unless the viewer
-      // moved there, the screen is entered at its first profile (#636).
-      if (!pressed.current && document.activeElement?.closest(".profile-selection-actions")) document.querySelector<HTMLElement>(".profile-selection-grid [data-tv-focusable]")?.focus();
+      // moved there, the screen is entered at a profile (#636).
+      const waiting = !pressed.current && Boolean(document.activeElement?.closest(".profile-selection-actions"));
+      if (!waiting && !contentMayTakeFocus()) return;
+      // The tile that opened the page just left, else the last used profile, else the first (#550).
+      const target = profileEntryTarget(profiles.map(profile => profile.id), opener.current, lastUsed, canManage);
+      const tile = target === ADD_TILE
+        ? document.querySelector<HTMLElement>(".profile-selection-grid .profile-add-card")
+        : target ? document.querySelector<HTMLElement>(`.profile-selection-grid [data-profile-id="${CSS.escape(target)}"]`) : null;
+      if (tile) focusNavigationTarget(tile);
       else focusFirstContentCard();
     });
     return () => cancelAnimationFrame(frame);
@@ -268,6 +281,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
 
   function chooseProfile(profile: SiloProfile) {
     setError("");
+    opener.current = profile.id;
     if (manager) {
       setEditor({ profileId: profile.id });
       return;
@@ -365,12 +379,14 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
                   data-tv-focusable="true"
                   data-profile-id={profile.id}
                   className={`profile-selection-card ${manager ? "managing" : ""}`}
-                  aria-label={manager ? `Edit ${profile.name}` : `${profile.name}${profile.hasPin ? ", PIN protected" : ""}`}
+                  aria-label={manager ? `Edit ${profile.name}${profile.id === lastUsed ? ", last used" : ""}` : `${profile.name}${profile.id === lastUsed ? ", last used" : ""}${profile.hasPin ? ", PIN protected" : ""}`}
                   onClick={() => chooseProfile(profile)}
                 >
                   <ProfileAvatar serverUrl={session.serverUrl} profile={profile} />
                   {manager ? <span className="profile-edit-badge" aria-hidden="true">✎</span> : null}
                   <strong>{profile.name}</strong>
+                  {/* Not while managing, where the Delete buttons need the room (Android TV). */}
+                  {profile.id === lastUsed && !manager ? <span className="profile-last-used" aria-hidden="true">Last used</span> : null}
                 </button>
                 {/* The server never deletes the primary (409 primary_profile_protected), so it isn't offered. */}
                 {manager && !profile.isPrimary ? (
@@ -393,7 +409,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
                 data-tv-focusable="true"
                 className="profile-selection-card profile-add-card"
                 aria-label="Add profile"
-                onClick={() => onLeaveChild("Enter the children's PIN to add a profile.", requestAddProfile)}
+                onClick={() => { opener.current = ADD_TILE; onLeaveChild("Enter the children's PIN to add a profile.", requestAddProfile); }}
               >
                 <span className="profile-avatar-large" aria-hidden="true">+</span>
                 <strong>Add Profile</strong>
@@ -407,7 +423,7 @@ export function ProfileSelectionScreen({ session, onSelect, onChangeAccount, onS
               type="button"
               data-tv-focusable="true"
               className="tv-button secondary compact"
-              onClick={() => (manager ? setManager(null) : onLeaveChild("Enter the children's PIN to manage profiles.", () => enterManageMode(false)))}
+              onClick={() => { opener.current = null; if (manager) setManager(null); else onLeaveChild("Enter the children's PIN to manage profiles.", () => enterManageMode(false)); }}
             >
               {manager ? "Done" : "Manage"}
             </button>

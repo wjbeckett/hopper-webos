@@ -1593,7 +1593,7 @@ export default function App() {
    */
   function clearDeletedProfile() {
     if (!session) return;
-    const cleared: Session = { ...session, profileId: undefined, profileToken: undefined, profileAvatar: undefined };
+    const cleared: Session = { ...session, profileId: undefined, profileToken: undefined, profileAvatar: undefined, lastProfileId: undefined };
     serverRegistry.saveSession(cleared);
     localStorage.removeItem(NAVIGATION_KEY);
     setSession(cleared);

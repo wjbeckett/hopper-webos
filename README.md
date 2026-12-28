@@ -51,7 +51,7 @@ Hopper is an independent, community-built client. It is not affiliated with or e
 - If the saved server answers but can't be used (it needs setup, the address is no longer Silo, or the server or Hopper is too old), a page says which, with Try again, Manage servers, Change Account and Forget this server.
 
 **Profiles**
-- "Who's watching?" profile picker with PIN-protected profiles.
+- "Who's watching?" profile picker with PIN-protected profiles. It opens on the profile used last on the TV, marked "Last used".
 - A simpler app on a child's profile: no Calendar, Requests or Watch Party, no YouTube trailers, just the certificate and length beside a title, larger covers, and a short hold-OK menu.
 - Children's PIN: one 4-digit PIN for the household, asked for before anyone leaves a child's profile, opens Settings on one or signs out. Set it on an adult's profile, in Settings → Account & Server. If you forget it, "Forgot PIN?" removes it once you sign in to the account again.
 - Create, edit and delete household profiles: avatars from your server's own set, PIN, child profiles, library access, and limits on content rating, advisory age and playback quality. For a profile with a rating or age limit you can allow single movies and series above it, and remove allowed titles and collections. The advisory age limit and allowed titles need a Silo server that supports them.
