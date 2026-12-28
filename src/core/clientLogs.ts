@@ -76,3 +76,6 @@ export function setDebugLoggingEnabled(value: boolean) {
   try { localStorage.setItem(ENABLED_KEY, String(value)); } catch { /* Keep the setting device-local. */ }
 }
 export function getClientLogEntries() { return readEntries(); }
+export function clearClientLogs() {
+  try { localStorage.removeItem(LOGS_KEY); } catch { /* Storage may be unavailable. */ }
+}

@@ -31,7 +31,7 @@ import { logShareAvailable, logShareUrls, openLogShare } from "../platform/logSh
 import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
 import { isChildProfile } from "../api/diagnostics";
-import { getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
+import { clearClientLogs, getClientLogEntries, isDebugLoggingEnabled, setDebugLoggingEnabled } from "../core/clientLogs";
 import { HouseholdPinEditor } from "../components/HouseholdPin";
 import { childsApp, posterSizeFor } from "../core/childProfile";
 import { householdPinSet, householdPinSupported, subscribeHouseholdPin } from "../core/childLock";
@@ -495,6 +495,8 @@ export function SettingsScreen({
   const [bare, setBare] = useState<ReadonlySet<number>>(() => new Set());
   const [libraryChoices, setLibraryChoices] = useState(() => readLibraryChoices(session));
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+  const [logsCleared, setLogsCleared] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
   const [posterSource, setPosterSource] = useState("");
   const [launchBehavior, setLaunchBehavior] = useState<ProfileLaunchBehavior>(readProfileLaunchBehavior);
@@ -1662,6 +1664,8 @@ export function SettingsScreen({
             setDebugLoggingEnabled(next);
             setDebugLogging(next);
           })}
+          <button data-tv-focusable="true" data-setting-key="diag-clear-logs" className="option-row settings-row" onClick={() => setConfirmClearLogs(true)}><span>Clear Logs</span></button>
+          {logsCleared ? <p className="settings-footer">Logs cleared.</p> : null}
         </section>
         <section className="settings-group">
           <h3>Privacy</h3>
@@ -1834,6 +1838,7 @@ export function SettingsScreen({
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
       case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
       case "diag-debug-logging": return "Records app logs and errors on this TV, with URLs redacted, and keeps the latest 400. Send Full Log to Phone under Report a Problem shares them. Nothing is sent to Silo.";
+      case "diag-clear-logs": return "Deletes the log Hopper keeps on this TV. Debug Logging stays as it is.";
       default: return undefined;
     }
   }
@@ -2092,6 +2097,16 @@ export function SettingsScreen({
           confirm="Reset"
           onCancel={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}
           onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
+        />
+      ) : null}
+
+      {confirmClearLogs ? (
+        <ConfirmDialog
+          title="Clear logs?"
+          body="Deletes the log Hopper keeps on this TV. A log you've already sent to your phone isn't affected."
+          confirm="Clear"
+          onCancel={() => { setConfirmClearLogs(false); refocus("diag-clear-logs"); }}
+          onConfirm={() => { setConfirmClearLogs(false); clearClientLogs(); setLogsCleared(true); refocus("diag-clear-logs"); }}
         />
       ) : null}
 
