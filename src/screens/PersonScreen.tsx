@@ -137,7 +137,7 @@ export function PersonScreen({ session, personId, name, returnTo, onOpen }: {
               <h1>{person.name}</h1>
               {facts.length ? <div className="details-tokens">{facts.join(" · ")}</div> : null}
               {person.bio ? (
-                <button type="button" data-tv-focusable="true" className={`person-bio ${bioOpen ? "open" : ""}`} onClick={() => setBioOpen(open => !open)}>{person.bio}</button>
+                <button type="button" data-tv-focusable="true" className={`person-bio ${bioOpen ? "open" : ""}`} onClick={() => setBioOpen(open => !open)}><span>{person.bio}</span></button>
               ) : null}
             </div>
           </header>

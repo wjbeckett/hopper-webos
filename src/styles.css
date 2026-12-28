@@ -4502,10 +4502,9 @@ textarea:hover:not(:focus) {
 .person-copy h1 { margin: 0 0 6px; font-size: var(--text-42); }
 
 .person-bio {
-  display: -webkit-box;
+  display: block;
   margin-top: 10px;
   padding: 6px 8px;
-  overflow: hidden;
   border: 0;
   border-radius: var(--radius-8);
   color: var(--foreground);
@@ -4514,11 +4513,18 @@ textarea:hover:not(:focus) {
   font: inherit;
   font-size: var(--text-24);
   line-height: 1.45;
+}
+
+/* The clamp is on the text, not the button: before Chrome 83 (webOS 6) a button ignores
+   display: -webkit-box, so the whole biography showed (#706). ExpandableOverview does the same. */
+.person-bio > span {
+  display: -webkit-box;
+  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 5;
 }
 
-.person-bio.open { -webkit-line-clamp: unset; }
+.person-bio.open > span { -webkit-line-clamp: unset; }
 .person-bio:focus { outline: none; background: rgba(255,255,255,.08); }
 .person-filmography-title { margin: 0 0 14px; font-size: var(--text-22); }
 /* Room for the focused card to grow without covering the heading. */
