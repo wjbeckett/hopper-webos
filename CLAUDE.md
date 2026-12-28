@@ -62,7 +62,7 @@ WEBOS_DEVICE=livingroom npm run webos:deploy           # build, package IPK (app
 WEBOS_DEVICE=livingroom npm run webos:inspect          # LG Web Inspector
 npm run webos:check                                    # verify node/ares tooling and devices
 node scripts/release-notes.mjs --print-version         # the next release's version, from the merged PRs' Release note lines (needs gh)
-node scripts/release-notes.mjs                         # preview the next release's notes (needs gh; --prerelease for a candidate)
+node scripts/release-notes.mjs                         # preview the next release's notes (needs gh; --prerelease for a candidate, with "New since RC n" from RC 2 on)
 TV_HOST=<tv address> node scripts/speed-budget.mjs --play 0:0   # speed budgets on the TV (docs/PERFORMANCE.md, "Speed budgets")
 node scripts/silo-watch.mjs                            # what Silo changed upstream since scripts/silo-watch.json (the /silo-watch skill)
 node scripts/discord-release.mjs v1.3.0 --print          # preview the Discord post for a release (needs gh); the Announce workflow posts it

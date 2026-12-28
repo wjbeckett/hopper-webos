@@ -14,7 +14,9 @@ name: Release
 # Review the draft, fill in Highlights, and publish it: publishing creates the tag on the commit
 # that was built. With "pre-release" ticked it is the next release candidate for that version,
 # tagged v<version>-rc.<n> ("Hopper 1.3.0 RC 1"); once one has been tested, the Promote workflow
-# makes that same build the release. Candidates are numbered per version: if a "New:" pull request
+# makes that same build the release. From RC 2 on, the notes list what is new since the previous
+# candidate's tag; a candidate that has lost its tag (titled "Hopper <version> RC n" but tagged
+# otherwise) stops the run until its tag is set. Candidates are numbered per version: if a "New:" pull request
 # lands after a 1.3.1 candidate, the next run makes 1.4.0 RC 1. Nobody edits a version number.
 # See docs/MAINTAINING.md, "Releases".
 
@@ -110,7 +112,8 @@ jobs:
         run: sha256sum *.ipk > SHA256SUMS && cat SHA256SUMS
 
       - name: Release notes
-        run: node scripts/release-notes.mjs --version "${{ steps.version.outputs.version }}" --ipk "$(basename "${{ steps.package.outputs.ipk }}")" ${{ inputs.prerelease && '--prerelease' || '' }} > release-notes.md && cat release-notes.md
+        # --tag: the notes are for the tag chosen above, even if the list of releases changed since.
+        run: node scripts/release-notes.mjs --version "${{ steps.version.outputs.version }}" --tag "${{ steps.version.outputs.tag }}" --ipk "$(basename "${{ steps.package.outputs.ipk }}")" ${{ inputs.prerelease && '--prerelease' || '' }} > release-notes.md && cat release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
 

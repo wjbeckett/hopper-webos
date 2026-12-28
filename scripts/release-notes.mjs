@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Writes the draft release notes for a Hopper release (Markdown, to stdout).
 //
-//   node scripts/release-notes.mjs [--version 1.3.0] [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag | --print-version]
+//   node scripts/release-notes.mjs [--version 1.3.0] [--tag v1.3.0-rc.2] [--previous v1.2.670] [--ipk name.ipk] [--prerelease] [--print-tag | --print-version]
 //
 // The version being released is MAJOR.MINOR.PATCH (#339). Without --version the script works it
 // out from the pull requests merged since the previous full release (nextVersion in
@@ -13,6 +13,8 @@
 // The release is tagged v<version>; with --prerelease it is the next release candidate,
 // v<version>-rc.<n>, numbered after the candidates already made for that version (drafts
 // included). --print-tag prints only that tag, for the Release workflow, and writes no notes.
+// --tag gives the tag instead, so the notes are written for the tag the workflow already chose
+// even if the list of releases changed in between; it must be v<version> or v<version>-rc.<n>.
 //
 // The notes list the pull requests merged into main since the previous full release: the published
 // release that is not a pre-release with the highest version on HEAD's history, below --version
@@ -20,8 +22,11 @@
 // Versions are compared by number, so 1.3.0 follows v1.2.670, the last release numbered by commit
 // count. Release candidates are pre-releases, so a candidate's notes, and the release it becomes,
 // cover everything since the last full release. With --prerelease the notes start with a
-// candidate banner and, from the second candidate on, a link to what changed since the last one,
-// between <!-- candidate --> markers that the Promote workflow removes. Each pull request's
+// candidate banner and, from the second candidate on, a "New since RC <n-1>" list (the lines of the
+// pull requests merged since the previous candidate's tag, v<version>-rc.<n-1>; left out with a
+// warning when that tag doesn't exist yet or a pull request since it couldn't be read) and a
+// link to what changed since the last one, between <!-- candidate --> markers that the Promote
+// workflow removes. Each pull request's
 // "## Release note" section (.github/pull_request_template.md) gives its line and section:
 //   Breaking: ...             -> Breaking changes, first
 //   New: ... / Changed: ...   -> New and improved
@@ -36,7 +41,7 @@
 //
 // Needs the GitHub CLI (`gh`), signed in or given GH_TOKEN, and a clone with full history.
 import { execFileSync } from "node:child_process";
-import { candidatesFor, highlight, nextCandidate, nextVersion, previousRelease, releaseNote } from "./release-versions.mjs";
+import { candidatesFor, highlight, mistaggedCandidates, parseTag, newSinceSection, nextCandidate, nextVersion, previousCandidate, previousRelease, releaseNote } from "./release-versions.mjs";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, arg, i, all) => {
   if (arg.startsWith("--")) pairs.push([arg.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : "true"]);
@@ -60,8 +65,17 @@ const needsReleaseList = !args.previous || candidate;
 const releases = !needsReleaseList ? [] : JSON.parse(run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`])).flat();
 
 // The candidates already made for this version, lowest number first; a new one is numbered after
-// them. A draft candidate counts too (a deleted one doesn't).
-const tagFor = v => candidate ? `v${v}-rc.${nextCandidate(releases, v)}` : `v${v}`;
+// them. A draft candidate counts too (a deleted one doesn't). One that has lost its tag stops the
+// script: numbering past it, or comparing against it, would be a guess.
+const tagFor = v => {
+  if (!candidate) return `v${v}`;
+  const lost = mistaggedCandidates(releases, v);
+  if (lost.length) {
+    for (const release of lost) console.error(`"${release.name}" has the tag ${release.tag_name || "(none)"}, not the one its number says. Set its tag on GitHub (edit the release) and run this again.`);
+    process.exit(1);
+  }
+  return `v${v}-rc.${nextCandidate(releases, v)}`;
+};
 if (version && args["print-tag"] === "true") {
   process.stdout.write(`${tagFor(version)}\n`);
   process.exit(0);
@@ -82,13 +96,16 @@ if (!previous) {
 const candidateRef = release => release.draft ? release.target_commitish : release.tag_name;
 const range = previous ? `${previous}..HEAD` : "HEAD";
 
-// Pull requests merged on main's first-parent line: merge commits, or squash commits ending "(#n)".
-const subjects = run("git", ["log", "--first-parent", "--pretty=%s", range]).split("\n").filter(Boolean);
-const numbers = [];
-for (const subject of subjects) {
-  const match = subject.match(/^Merge pull request #(\d+)/) ?? subject.match(/\(#(\d+)\)$/);
-  if (match && !numbers.includes(Number(match[1]))) numbers.push(Number(match[1]));
-}
+// Pull requests merged on main's first-parent line in `range`: merge commits, or squash commits ending "(#n)".
+const mergedIn = range => {
+  const found = [];
+  for (const subject of run("git", ["log", "--first-parent", "--pretty=%s", range]).split("\n").filter(Boolean)) {
+    const match = subject.match(/^Merge pull request #(\d+)/) ?? subject.match(/\(#(\d+)\)$/);
+    if (match && !found.includes(Number(match[1]))) found.push(Number(match[1]));
+  }
+  return found;
+};
+const numbers = mergedIn(range);
 
 const issueLabels = new Map();
 const labelsOfIssue = number => {
@@ -103,10 +120,16 @@ const labelsOfIssue = number => {
 // read stops the script: skipping it could give a patch release that should have been a minor one.
 const kinds = [];
 const sections = { breaking: [], new: [], fixed: [], behind: [], highlights: [] };
+// Every line under Breaking changes, New and improved and Fixed, for a candidate's "New since" list.
+const entries = [];
+// Pull requests that couldn't be read (skipped when --version is given), so the "New since" list
+// never reads their absence as "nothing viewers will notice".
+const unread = [];
 for (const number of numbers.sort((a, b) => a - b)) {
   let pr;
   try { pr = api(`repos/${repo}/pulls/${number}`); } catch (error) {
     if (!version) { console.error(`Couldn't read pull request #${number}: ${error.message}`); process.exit(1); }
+    unread.push(number);
     continue;
   }
   if (!pr.merged_at) continue;
@@ -121,7 +144,10 @@ for (const number of numbers.sort((a, b) => a - b)) {
   if (note) {
     kinds.push(note.kind);
     if (note.kind === "none") sections.behind.push(`- ${title} ${refs}`);
-    else sections[note.kind].push(`- ${note.text} ${refs}`);
+    else {
+      sections[note.kind].push(`- ${note.text} ${refs}`);
+      entries.push({ number, kind: note.kind, line: `- ${note.text} ${refs}` });
+    }
     continue;
   }
   const line = `- ${title} ${refs}`;
@@ -131,6 +157,7 @@ for (const number of numbers.sort((a, b) => a - b)) {
     : "none";
   kinds.push(kind);
   (kind === "none" ? sections.behind : sections[kind]).push(line);
+  if (kind !== "none") entries.push({ number, kind, line });
 }
 
 if (!version) {
@@ -145,7 +172,13 @@ if (args["print-version"] === "true") {
   process.stdout.write(`${version}\n`);
   process.exit(0);
 }
-const tag = tagFor(version);
+const tag = args.tag ?? tagFor(version);
+if (args.tag !== undefined) {
+  const given = parseTag(args.tag);
+  const fits = given && `v${given.major}.${given.minor}.${given.patch}` === `v${version}` && (given.rc != null) === candidate;
+  if (!fits) { console.error(`--tag ${args.tag} is not ${candidate ? "a candidate" : "the release"} tag for ${version}`); process.exit(1); }
+  if (candidate && mistaggedCandidates(releases, version).length) tagFor(version); // stops, naming the release
+}
 if (args["print-tag"] === "true") {
   process.stdout.write(`${tag}\n`);
   process.exit(0);
@@ -161,6 +194,20 @@ if (candidate) {
     `> **Release candidate ${tag.slice(tag.lastIndexOf(".") + 1)}.** A test build of the next release. Please report problems in the app (Settings → Support & About → Report a Problem) or in an issue.`,
     ""
   );
+  // From RC 2 on: what the pull requests merged since the previous candidate's tag changed for
+  // viewers. A previous candidate without its tag (a draft not yet published, or one that lost it)
+  // gives no list rather than a guessed one.
+  const before = previousCandidate(tag);
+  if (before) {
+    let tagged = false;
+    try { run("git", ["rev-parse", "-q", "--verify", `refs/tags/${before.tag}^{commit}`]); tagged = true; } catch { tagged = false; }
+    const warn = text => console.error(`${process.env.GITHUB_ACTIONS ? "::warning::" : "Warning: "}${text}`);
+    const since = tagged ? mergedIn(`${before.tag}..HEAD`) : [];
+    const missed = since.filter(number => unread.includes(number));
+    if (!tagged) warn(`There is no tag ${before.tag}, so the notes have no "New since ${before.label}" list. Fetch the tags, or publish ${before.label} first.`);
+    else if (missed.length) warn(`Couldn't read ${missed.map(n => `#${n}`).join(", ")}, so the notes have no "New since ${before.label}" list. Run Release again.`);
+    else out.push(...newSinceSection(before.label, entries, since));
+  }
   const last = candidates[candidates.length - 1];
   if (last) out.push(`**Changed since ${last.name || last.tag_name}:** https://github.com/${repo}/compare/${candidateRef(last)}...${tag}`, "");
   out.push("<!-- /candidate -->", "");

@@ -2,7 +2,8 @@ name: Announce release
 
 # Posts a full release to the Discord server's #releases channel, pinging the Release Pings role,
 # and a release candidate to #beta-testing, pinging Beta Tester (scripts/discord-release.mjs): the
-# title, its Highlights and a link to the notes and download.
+# title, its Highlights (for a candidate after the first, also its "New since RC n" list) and a
+# link to the notes and download.
 #
 # It runs when a release or a candidate is published by hand (a draft only reaches Discord once it
 # is published), when Promote release candidate finishes (it calls this workflow: GitHub starts no

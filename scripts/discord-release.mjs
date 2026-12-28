@@ -8,7 +8,8 @@
 //
 // The post is the release's title, a ping for the opt-in Release Pings role (DISCORD_RELEASE_ROLE_ID,
 // optional; for a candidate the Beta Tester role, DISCORD_BETA_ROLE_ID, and the link to what changed
-// since the previous candidate), its Breaking changes and Highlights (or, without Highlights, its New
+// since the previous candidate), its Breaking changes, for a candidate after the first its "New since
+// RC N" list from the banner, and its Highlights (or, without Highlights, its New
 // and improved and Fixed lines), and a link to the release for the full notes and the download.
 // Behind the scenes, the install steps and the PR numbers stay on GitHub. Discord allows 2000 characters a message, so
 // a long list ends with "…and N more". The announce workflow (.github/workflows/announce.yml) runs
@@ -59,6 +60,20 @@ function fitList(items, room) {
   return lines.join("\n");
 }
 
+/**
+ * A candidate's "New since RC N" list from its banner, as { since: "RC N", items } without PR
+ * numbers, or null when the banner has none (the first candidate, or the previous one had no tag).
+ * items is empty when only changes behind the scenes were merged since.
+ */
+export function newSince(body) {
+  const banner = /<!-- candidate -->([\s\S]*?)<!-- \/candidate -->/.exec(String(body ?? "").replace(/\r/g, ""));
+  const match = banner && /^\*\*New since (.+?)\*\*\s*$([\s\S]*?)(?=^\*\*|(?![\s\S]))/m.exec(banner[1]);
+  if (!match) return null;
+  const items = match[2].split("\n").map(line => /^[-*]\s+(.+?)\s*$/.exec(line)?.[1]).filter(Boolean)
+    .map(item => item.replace(/\s*\(#\d+(?:[;,]\s*#\d+)*\)\s*$/, ""));
+  return { since: match[1], items };
+}
+
 /** A candidate's "Changed since" line from its banner, as { since, url }, or null. */
 export function changedSince(body) {
   const match = /\*\*Changed since (.+?):\*\*\s*(\S+)/.exec(String(body ?? ""));
@@ -86,6 +101,9 @@ export function discordMessage({ name, url, body, roleId, candidate = false }) {
 
   const parts = [];
   if (breaking.length) parts.push(["### Breaking changes", breaking]);
+  // What testers of the previous candidate should look at first.
+  const fresh = candidate ? newSince(body) : null;
+  if (fresh?.items.length) parts.push([`### New since ${fresh.since}`, fresh.items]);
   if (highlights.length) {
     parts.push(["### Highlights", highlights]);
   } else {

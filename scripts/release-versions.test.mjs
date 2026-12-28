@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candidatesFor, compareVersions, highlight, nextCandidate, nextVersion, parseTag, previousRelease, releaseNote } from "./release-versions.mjs";
+import { candidatesFor, compareVersions, highlight, mistaggedCandidates, newSinceSection, nextCandidate, nextVersion, parseTag, previousCandidate, previousRelease, releaseNote } from "./release-versions.mjs";
 
 const release = (tag_name, extra = {}) => ({ tag_name, draft: false, prerelease: false, ...extra });
 
@@ -107,6 +107,67 @@ describe("release candidate numbering", () => {
 
   it("doesn't mistake 1.3.10's candidates for 1.3.1's", () => {
     expect(nextCandidate([release("v1.3.10-rc.3", { prerelease: true })], "1.3.1")).toBe(1);
+    expect(nextCandidate([release("untagged-1", { prerelease: true, name: "Hopper 1.3.10 RC 3" })], "1.3.1")).toBe(1);
+  });
+
+  it("counts a candidate that lost its tag by its title, and reports it", () => {
+    // v1.6.0-rc.1 once showed "untagged-…" after publishing; the next run made another RC 1.
+    const releases = [release("untagged-0123abcd", { prerelease: true, name: "Hopper 1.6.0 RC 1" }), release("v1.5.0", { name: "Hopper 1.5.0" })];
+    expect(nextCandidate(releases, "1.6.0")).toBe(2);
+    expect(mistaggedCandidates(releases, "1.6.0").map(r => r.name)).toEqual(["Hopper 1.6.0 RC 1"]);
+  });
+
+  it("finds nothing mistagged when every candidate has its tag, drafts included", () => {
+    const releases = [
+      release("v1.6.0-rc.2", { draft: true, prerelease: true, name: "Hopper 1.6.0 RC 2" }),
+      release("v1.6.0-rc.1", { prerelease: true, name: "Hopper 1.6.0 RC 1" })
+    ];
+    expect(mistaggedCandidates(releases, "1.6.0")).toEqual([]);
+    expect(nextCandidate(releases, "1.6.0")).toBe(3);
+  });
+});
+
+describe("previousCandidate", () => {
+  it("names the candidate before", () => {
+    expect(previousCandidate("v1.6.0-rc.2")).toEqual({ tag: "v1.6.0-rc.1", label: "RC 1" });
+    expect(previousCandidate("v1.6.0-rc.11")).toEqual({ tag: "v1.6.0-rc.10", label: "RC 10" });
+  });
+
+  it("is null for the first candidate and for a release", () => {
+    expect(previousCandidate("v1.6.0-rc.1")).toBeNull();
+    expect(previousCandidate("v1.6.0")).toBeNull();
+  });
+});
+
+describe("newSinceSection", () => {
+  const entries = [
+    { number: 670, kind: "fixed", line: "- Calendar is up to date. (#670; #600)" },
+    { number: 680, kind: "new", line: "- Series cards show the years a show ran. (#680)" },
+    { number: 685, kind: "breaking", line: "- Needs webOS 22. (#685)" },
+    { number: 691, kind: "new", line: "- OK only shows the controls. (#691)" },
+    { number: 692, kind: "fixed", line: "- Back returns to the extra. (#692; #559)" }
+  ];
+
+  it("lists only what was merged since, Breaking then New then Fixed", () => {
+    expect(newSinceSection("RC 1", entries, [692, 691, 680, 685, 699])).toEqual([
+      "**New since RC 1**",
+      "",
+      "- Needs webOS 22. (#685)",
+      "- Series cards show the years a show ran. (#680)",
+      "- OK only shows the controls. (#691)",
+      "- Back returns to the extra. (#692; #559)",
+      ""
+    ]);
+  });
+
+  it("says so when only changes behind the scenes were merged since", () => {
+    // #699 was a "None" pull request, so it has no entry.
+    expect(newSinceSection("RC 2", entries, [699])).toEqual([
+      "**New since RC 2**",
+      "",
+      "Nothing viewers will notice: only changes behind the scenes since RC 2.",
+      ""
+    ]);
   });
 });
 
