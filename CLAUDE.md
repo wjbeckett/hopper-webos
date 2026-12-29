@@ -46,6 +46,7 @@ gh api 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_pa
   --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title) [\([.labels[].name] | join(", "))]"'
 ```
 
+- **Working a milestone** uses the `milestone-workflow` skill: one issue at a time, Claude writes a handoff spec in `specs/<issue>-<slug>.md`, another model implements it and does the first-pass review, and Claude does the final review.
 - **Working an issue** uses the `fix-issue` skill (`/fix-issue <number>`), for features and verification as well as bugs. The PR says `Fixes #<number>` so merging closes the issue.
 - **Labels:** `maintainer` issues need a decision or action from the maintainer; don't attempt them. `needs: tv` and `needs: live server` issues can't be finished without that hardware or server: do what can be done, say exactly what is left, and leave the issue open. `verification` issues are checks of things already built.
 - **Keeping up with Silo** uses the `silo-watch` skill (`/silo-watch`), run when the maintainer asks. It reports server API contract, Android TV and tvOS changes since the checkpoint in `scripts/silo-watch.json`, files the items worth doing as `upstream` issues (in the earliest open release milestone, v1.6 at present, if they are about picture or sound, otherwise in After store release), and moves the checkpoint in a PR.
