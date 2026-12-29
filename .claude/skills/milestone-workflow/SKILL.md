@@ -21,6 +21,21 @@ One issue at a time. Claude plans and writes the spec, another model builds it a
 
 Claude does not write the implementation. If the delegated work is wrong, Claude fixes the **spec** and hands it back, unless the fix is a few lines in the final review. Questions from the delegated model come through the maintainer; Claude answers them by updating the spec.
 
+## Size and risk decide the route
+
+The aim is to spend as little of the Claude plan as possible. Decide the route in step 1 and tell the maintainer:
+
+| Issue | Route |
+| --- | --- |
+| **Tiny:** one file, under ~30 lines, cause already known | A short task note (goal, file, change, test, PR text) instead of a full spec. Delegate it. Claude only skims the diff. |
+| **Normal** | The full spec below. Delegate. Final review only if the PR touches a risky area. |
+| **Risky:** the player, navigation and focus, sign-in, parental controls, the pairing service, the build and release workflows | The full spec. Delegate. Claude always does the final review. |
+| **Needs design:** a choice between approaches, or upstream not settled | Claude asks the maintainer first. No spec until it is decided. |
+
+A low-risk PR whose first-pass review says "Ready for final review" merges on build, tests and that review. Claude doesn't read it again.
+
+Plan in short sessions: a fresh session per issue, and the same for each final review, loading only the spec and the diff. Use the cheaper Claude model (`/model sonnet`) for routine specs and reviews, and the strongest one only for designs and risky reviews.
+
 ## Hard rules
 
 1. **One issue per session and per spec.** Never load the whole milestone, or a second issue's body, into an implementation prompt. Claude may list a milestone's issue titles to pick one, nothing more.
@@ -44,10 +59,12 @@ Claude does not write the implementation. If the delegated work is wrong, Claude
 4. Comment on the issue: one line saying a spec is ready, with the branch name.
 
 ### 3. Hand off (Claude writes the prompts, the maintainer runs them)
-Give the maintainer two prompts in code blocks: the **implementation prompt** and the **first-pass review prompt** (templates below). Claude doesn't run those models.
+Give the maintainer two prompts in code blocks: the **implementation prompt** and the **first-pass review prompt** (templates below). Claude doesn't run those models. In T3 Code, each prompt is the text of one **delegate task**: the implementation to one model, the review to the other.
+
+**A different model reviews.** Whichever of Qwen 3.5 21B and Anti-Gravity Helium implemented an issue, the other does the first-pass review. A model reviewing its own work misses the same things twice.
 
 ### 4. Final review (Claude, only after a first pass)
-Start only when the PR exists and its first-pass review is recorded (a PR comment or a `## First-pass review` section in the PR). If there's none, ask for it; don't review in its place.
+Only for risky PRs, and normal ones the first pass didn't clear (see "Size and risk decide the route"). Start only when the PR exists and its first-pass review is recorded (a PR comment or a `## First-pass review` section in the PR). If there's none, ask for it; don't review in its place.
 1. Pull the branch. Run `npm run build` and `npm test`.
 2. Read the whole diff against the spec: every acceptance criterion, nothing out of scope, and the `CLAUDE.md` rules (layers, native Silo API only, webOS limits, focus and one-activation-per-press, text sizes, no unused locals).
 3. Check that the docs the spec listed were updated, the PR has its `Release note` line, and the issue is closed or narrowed correctly (`Fixes #` or `Part of #`).
