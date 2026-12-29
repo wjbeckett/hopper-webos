@@ -76,8 +76,8 @@ behaviour being matched (with file paths). Paste the relevant current code, with
 for every function they'll change.>
 
 ## Rules that apply
-<The CLAUDE.md rules this change can break, copied in as short bullets, for example: Chrome 79
-target (no `?.` in the pairing service, no CSS `:has()` or `aspect-ratio`), `data-tv-focusable`
+<The CLAUDE.md rules this change can break, copied in as short bullets, for example: Chrome 68 (webOS 5)
+build target (no `?.` or `??` in the pairing service, no CSS `:has()`, `aspect-ratio` or `translate`), `data-tv-focusable`
 and a visible focus style, one activation per press, native Silo API only, text sizes in rem,
 no unused locals or parameters.>
 
