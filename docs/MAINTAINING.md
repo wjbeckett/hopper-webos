@@ -19,7 +19,7 @@ There is one long-lived branch, `main`. Every change arrives through a pull requ
 | Welcome comment explaining the process | Not posted | Automatic |
 | Claude review: summary comment and inline suggestions | Automatic | Automatic for returning contributors. **You** add the `claude-review` label once for a first-time contributor |
 | Small fixes pushed to the branch | Automatic (`review: ` commits). **You** approve the held Build and Claude review runs on each one, or push again (see step 6) | Not possible. The contributor applies suggestions, or **you** push to their branch |
-| Re-review after each push | Automatic | Automatic once the first review has run |
+| Re-review after each push | **You** add the `re-review` label when a push needs another review (removed after the run) | Automatic once the first review has run |
 | Read the review and decide | **You** | **You** |
 | Test on a TV | **You**, when the change affects the app | **You** |
 | Merge | **You** | **You** |
@@ -32,7 +32,7 @@ There is one long-lived branch, `main`. Every change arrives through a pull requ
 3. **You:** commit, push the branch, and open a pull request into `main`. Fill in the template.
 4. **Automatic:** **Build** runs, the PR is labelled, and **Claude PR review** starts. It takes a few minutes.
 5. **Automatic:** the reviewer posts one **Claude review** comment (verdict, a table of what it checked, what it changed) and inline suggestions. It may push `review: ` commits with small fixes.
-6. **You:** pull, so you have any `review: ` commits. Read the summary, then apply or dismiss the inline suggestions. Each push is reviewed again and the same comment is updated.
+6. **You:** pull, so you have any `review: ` commits. Read the summary, then apply or dismiss the inline suggestions. Later pushes aren't reviewed again: add the `re-review` label when one needs it.
 
    A `review: ` commit is pushed by `github-actions[bot]`, which GitHub treats as a first-time contributor. Its **Build** and **Claude PR review** runs are held, and the PR shows them as waiting. If nobody approves them, they end hours later as **failure** without having run. Do one of these:
    - On the PR's **Checks** tab, or the held run's page, click **Approve and run**.
@@ -111,7 +111,7 @@ A small fix release can skip candidates: run **Release** with the box unticked, 
 | **Release** (`release.yml`) | You, by hand from `main` | Works out the version from the PRs' Release note lines, tests, builds and packages the IPK, writes the release notes from the same lines, and creates a draft GitHub release with the IPK and `SHA256SUMS`. See "Releases". |
 | **Promote release candidate** (`promote.yml`) | You, by hand | Turns a published release candidate (`v1.3.0-rc.2`) into the release: tags its commit `v1.3.0` and moves the release there, removes the candidate banner from the notes, drops "RC n" from the title, clears the pre-release flag and marks it Latest. Builds nothing; the candidate's tag stays. See "Releases". |
 | **Announce release** (`announce.yml`) | A release or candidate published by hand, Promote release candidate (which calls it), or you, by hand with a tag | Posts a release to the Discord server's #releases channel, pinging Release Pings, and a candidate to #beta-testing, pinging Beta Tester: the title, its Highlights (or its New and Fixed lines), for a candidate the link to what changed since the previous one and its "New since RC n" list, and a link to the notes and download (`scripts/discord-release.mjs`). Does nothing without the channel's webhook secret. See "Discord". |
-| **Claude PR review** (`claude-review.yml`) | PRs from branches in this repository | Full Claude review: runs the build, pushes small `review: ` fixes, comments. If no review is posted (skipped, failed, cancelled), a **Claude review status** comment says why; it is deleted once a review is posted. |
+| **Claude PR review** (`claude-review.yml`) | PRs from branches in this repository | Full Claude review, once when the PR is opened or marked ready, and again when you add `re-review`. It uses Sonnet with a 25-turn limit, on the Claude plan. It runs the build, pushes small `review: ` fixes, comments. If no review is posted (skipped, failed, cancelled), a **Claude review status** comment says why; it is deleted once a review is posted. |
 
 ## Labels
 
@@ -119,6 +119,7 @@ A small fix release can skip candidates: run **Release** with the box unticked, 
 | --- | --- | --- |
 | `external` | Triage | PR from a fork |
 | `awaiting-review-approval` | Triage | Fork PR from a first-time contributor; add `claude-review` to start the review |
+| `re-review` | **You** | Review this PR from a branch in this repository again after a push; removed once the review runs |
 | `claude-review` | **You** | You approve automated review of this fork PR |
 | `size/XS` … `size/XL` | Triage | Changed lines, not counting `package-lock.json` |
 | `area: …`, `documentation` | Triage | Which parts of the code the PR touches |
