@@ -281,6 +281,7 @@ Keep each concern in its own layer:
 - `window.devicePixelRatio` reports 2 but the page renders at 1920x1080. Don't size images or canvases from it.
 - A transition or animation on an element makes it a compositor layer for as long as it runs. Inside lists that means layers made and dropped on every focus change, which costs more than it draws.
 - Animations of shapes inside one `<svg>` are painted on the main thread, so they drop frames whenever the app is busy (launch, page loads). For anything that must stay smooth, animate separate HTML elements with `transform` and `opacity` only; the compositor runs those without the main thread.
+- `scripts/webos-rules.mjs`, run by `npm test`, fails on some of these: `:has(`, `:focus-visible` in a selector list, multi-value `inset`, `padding-inline` and `margin-inline`, syntax newer than Node 12 in `services/pairing`, and a lazy image without `releaseWhenRemoved`. A new rule that can be checked from the source belongs there.
 
 ## Branding
 - The working name is **Hopper**. The Silo name and logo are trademarked separately from the AGPL code, and Silo logo assets have been removed from the app. Public store publishing needs permission; the submission status is in `brand/store/LISTING.md`.
