@@ -39,8 +39,8 @@ There is one long-lived branch, `main`. Every change arrives through a pull requ
    - Push your own commit on top. Your push builds and reviews the whole branch, including the `review: ` commit, and the held runs can be ignored.
 
    A **failure** on a `review: ` commit whose run has no jobs is one of these held runs, not a broken build.
-7. **You:** if the change affects the app, test on a TV from the PR branch: `WEBOS_DEVICE=<name> npm run webos:deploy`.
-8. **You:** merge.
+7. **You, or Claude:** merge once the build and tests pass, one review is done and every comment has an answer. TV checks are batched on the release candidate, except for parental controls or sign-in, which are tested on a TV from the PR branch (`WEBOS_DEVICE=<name> npm run webos:deploy`) before merging.
+8. Test each release candidate on the TVs before publishing or promoting it.
 
 Draft pull requests are not reviewed. Marking one ready for review starts the review.
 
