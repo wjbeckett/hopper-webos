@@ -27,12 +27,14 @@ The aim is to spend as little of the Claude plan as possible. Decide the route i
 
 | Issue | Route |
 | --- | --- |
-| **Tiny:** one file, under ~30 lines, cause already known | A short task note (goal, file, change, test, PR text) instead of a full spec. Delegate it. Claude only skims the diff. |
+| **Tiny:** one file, under ~30 lines, cause already known | A short spec: the same file name and headings as the full one, each only a few lines (no Background beyond the lines to change). The prompts work unchanged. Delegate it. Claude only skims the diff. |
 | **Normal** | The full spec below. Delegate. Final review only if the PR touches a risky area. |
 | **Risky:** the player, navigation and focus, sign-in, parental controls, the pairing service, the build and release workflows | The full spec. Delegate. Claude always does the final review. |
 | **Needs design:** a choice between approaches, or upstream not settled | Claude asks the maintainer first. No spec until it is decided. |
 
-A low-risk PR whose first-pass review says "Ready for final review" merges on build, tests and that review. Claude doesn't read it again.
+A change in a risky area always takes the risky route, however small.
+
+A low-risk PR whose first-pass review says "Ready for final review" merges on build, tests and that review, once every review comment (the bots' included) has an answer. Claude doesn't read it again.
 
 Plan in short sessions: a fresh session per issue, and the same for each final review, loading only the spec and the diff. Use the cheaper Claude model (`/model sonnet`) for routine specs and reviews, and the strongest one only for designs and risky reviews.
 

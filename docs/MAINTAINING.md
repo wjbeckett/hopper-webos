@@ -40,7 +40,7 @@ There is one long-lived branch, `main`. Every change arrives through a pull requ
 
    A **failure** on a `review: ` commit whose run has no jobs is one of these held runs, not a broken build.
 7. **You, or Claude:** merge once the build and tests pass, one review is done and every comment has an answer. TV checks are batched on the release candidate, except for parental controls or sign-in, which are tested on a TV from the PR branch (`WEBOS_DEVICE=<name> npm run webos:deploy`) before merging.
-8. Test each release candidate on the TVs before publishing or promoting it.
+8. Test each release candidate on the TVs before promoting it.
 
 Draft pull requests are not reviewed. Marking one ready for review starts the review.
 
@@ -97,7 +97,7 @@ A release is tagged `v<version>` (`v1.3.0`) and its candidates `v<version>-rc.<n
 6. **You:** when a candidate passes, Actions → **Promote release candidate** → **Run workflow** with its tag (for example `v1.3.0-rc.2`). It is tagged `v1.3.0` on the same commit, becomes "Hopper 1.3.0", loses the pre-release flag and is marked Latest. The "All changes" link moves to the new tag. The announce job then posts it to the Discord server's #releases channel (see "Discord"). Notes edited in GitHub's web editor come back with Windows line endings; Promote strips them before it looks for the banner.
 7. **You:** update the README Availability table (GitHub Releases row: status and version) in a PR. There is no version to bump: the next release's is worked out when it is cut.
 
-A small fix release can skip candidates: run **Release** with the box unticked, run the budget check on its build, and publish the draft, tagged `v<version>` (the workflow made the tag). Publishing a full release posts it to Discord too. A draft can be deleted and the workflow run again; delete its tag with it.
+A small fix release can skip candidates: run **Release** with the box unticked, test what it changes on a TV from the draft's IPK, run the budget check on its build, and publish the draft, tagged `v<version>` (the workflow made the tag). Publishing a full release posts it to Discord too. A draft can be deleted and the workflow run again; delete its tag with it.
 
 **A fix to a release while `main` has unreleased features** (rare): branch `release/1.3` from the release tag and fix it there with "Fixed:" PRs; the Release workflow, run on that branch, works out 1.3.1 from that branch's history. Then merge the release branch back into `main` (a merge, not a cherry-pick, so the `v1.3.1` tag is on `main`'s history and the next release from `main` counts from it). The Release workflow runs only from `main` today, so this needs that check loosened when it first happens. Until then `main` stays the only long-lived branch.
 
