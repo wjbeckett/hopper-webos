@@ -527,6 +527,14 @@ export function focusAddedCards(button: HTMLElement | null) {
   });
 }
 
+/** Focus a card without keeping it in view: for a restored scroll position that must not move. */
+export function focusWithoutScrolling(element: HTMLElement) {
+  showInPaintWindow(element);
+  element.focus({ preventScroll: true });
+  const row = element.closest<HTMLElement>(RAIL_SELECTOR);
+  if (row && !row.closest(".home-rails")) lastInRow.set(row, element);
+}
+
 export function focusNavigationTarget(element: HTMLElement) {
   focusElement(element);
 }

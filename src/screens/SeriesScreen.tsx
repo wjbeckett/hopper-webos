@@ -534,7 +534,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   async function toggleWatchlist() {
     const next = !watchlist;
     setWatchlistState(next);
-    try { await setWatchlist(session, series.Id, next); }
+    try { await setWatchlist(session, series.Id, next); publishWatchState({ ...series, UserData: { ...series.UserData, InWatchlist: next } }); }
     catch (cause) { setWatchlistState(!next); setError(errorText(cause, "Couldn't change your watchlist.")); }
   }
 

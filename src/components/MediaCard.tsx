@@ -149,9 +149,12 @@ export const MediaCard = memo(function MediaCard({ session, item, image, onOpen,
     setMenuOpen(false);
     focusCard();
     const mark = (value: boolean) => setLive(current => ({ ...current, UserData: { ...current.UserData, InWatchlist: value } }));
+    const before = live;
     mark(next);
     try {
       await setWatchlist(session, item.Id, next);
+      // So a library grid kept for Back (#736) shows the change when it is drawn again.
+      publishWatchState({ ...before, UserData: { ...before.UserData, InWatchlist: next } });
     } catch (cause) {
       mark(!next);
       reportFailure(cause, "Couldn't change your watchlist.");
