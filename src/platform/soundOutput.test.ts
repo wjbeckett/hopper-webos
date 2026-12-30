@@ -17,8 +17,20 @@ describe("readSoundOutput (#464)", () => {
   it("reads a soundbar on eARC, E-AC-3 first", () => {
     const read = readSoundOutput(settings(), earc);
     expect(read.dolby).toEqual(both);
+    expect(read.truehd).toBe(8);
     expect(read.label).toBe("HDMI eARC, Pass Through");
-    expect(read.detail).toBe("external_arc, digital passThrough; dolby eac3/ac3; eARC, takes DD 6ch DD+ 8ch MAT2PCM 8ch TrueHD 8ch PCM 8ch");
+    expect(read.detail).toBe("external_arc, digital passThrough; dolby eac3/ac3; truehd 8ch; eARC, takes DD 6ch DD+ 8ch MAT2PCM 8ch TrueHD 8ch PCM 8ch");
+  });
+
+  it("claims TrueHD only on eARC with Pass Through or Auto and six channels or more (#756)", () => {
+    expect(readSoundOutput(settings("external_arc", "auto"), earc).truehd).toBe(8);
+    expect(readSoundOutput(settings("external_arc", "pcm"), earc).truehd).toBe(0);
+    expect(readSoundOutput(settings("external_arc", "pcm"), earc).detail).toContain("truehd not claimed");
+    expect(readSoundOutput(settings(), { returnValue: true, arcActivation: "ARC", advancedEarcCapability: earc.advancedEarcCapability }).truehd).toBe(0);
+    expect(readSoundOutput(settings(), { ...earc, advancedEarcCapability: [{ audioCodingType: "TrueHD", maxChannelNumber: 2 }] }).truehd).toBe(0);
+    expect(readSoundOutput(settings(), { ...earc, advancedEarcCapability: [{ audioCodingType: "TrueHD", maxChannelNumber: 6 }] }).truehd).toBe(6);
+    expect(readSoundOutput(settings(), { ...earc, advancedEarcCapability: [{ audioCodingType: "DD+", maxChannelNumber: 8 }, { audioCodingType: "DD", maxChannelNumber: 6 }] }).truehd).toBe(0);
+    expect(readSoundOutput(settings(), { ...earc, advancedEarcCapability: [{ audioCodingType: "DD+", maxChannelNumber: 8 }] }).detail).toContain("truehd not claimed");
   });
 
   it("counts Auto as Pass Through, and nothing else", () => {
@@ -49,7 +61,7 @@ describe("readSoundOutput (#464)", () => {
 
   it("claims nothing when either call is refused, lost or incomplete, and says why", () => {
     const denied = { returnValue: false, errorCode: -1, errorText: "Denied method call \"getARCState\"" };
-    expect(readSoundOutput(null, earc)).toEqual({ dolby: [], label: "", detail: "settings no reply" });
+    expect(readSoundOutput(null, earc)).toEqual({ dolby: [], truehd: 0, label: "", detail: "settings no reply" });
     expect(readSoundOutput(denied, earc).dolby).toEqual([]);
     expect(readSoundOutput(settings(), null).dolby).toEqual([]);
     expect(readSoundOutput(settings(), denied).dolby).toEqual([]);
@@ -103,6 +115,6 @@ describe("asking the TV (#464)", () => {
   it("asks nothing in a desktop browser", async () => {
     const { soundOutput, soundOutputReady } = await import("./soundOutput");
     await soundOutputReady();
-    expect(soundOutput()).toEqual({ dolby: [], label: "", detail: "not asked" });
+    expect(soundOutput()).toEqual({ dolby: [], truehd: 0, label: "", detail: "not asked" });
   });
 });

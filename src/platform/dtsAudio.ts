@@ -11,6 +11,7 @@
  * answers are (VITE_DTS_DIRECT_PLAY=force) to compare the two on a TV.
  */
 import { noteAudioProbe } from "../core/playbackSummary";
+import { soundOutput } from "./soundOutput";
 
 /** The MIME types asked about. `dtsc` is core DTS, `dtsh`/`dtsl` DTS-HD, `dtse` DTS Express, `dtsx` DTS:X. */
 export const DTS_TYPES: [label: string, mime: string][] = [
@@ -26,6 +27,7 @@ export const DTS_TYPES: [label: string, mime: string][] = [
 const TRUEHD_TYPE = 'audio/mp4; codecs="mlpa"';
 
 const forced = import.meta.env.VITE_DTS_DIRECT_PLAY === "force";
+const truehdForced = import.meta.env.VITE_TRUEHD_PASSTHROUGH === "force";
 
 let canPlay: Record<string, string> = {};
 let fileDecode: boolean | null = null;
@@ -42,11 +44,22 @@ export function dtsDirectPlay() {
   return forced || dtsSupported(canPlay, fileDecode);
 }
 
+/** Whether a test build forces TrueHD pass-through (#756). */
+export function truehdPassthroughForced() {
+  return truehdForced;
+}
+
+/** TrueHD pass-through for direct play (#756): where the soundbar on eARC lists TrueHD and Digital Sound Output is Pass Through or Auto, or in a test build. */
+export function truehdPassthrough() {
+  return truehdForced || soundOutput().truehd >= 6;
+}
+
 /** One line for the summary and the log: each answer, then whether DTS is claimed. */
 export function dtsAudioDetail() {
   const answers = DTS_TYPES.map(([label]) => `${label} ${canPlay[label] || "-"}`).join(", ");
   const claimed = dtsDirectPlay() ? (forced ? "yes (forced)" : "yes") : "no";
-  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}; claimed ${claimed}`;
+  const truehdNote = truehdForced ? " (pass-through forced)" : "";
+  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}${truehdNote}; claimed ${claimed}`;
 }
 
 type DecodingInfo = (config: unknown) => Promise<{ supported: boolean }>;

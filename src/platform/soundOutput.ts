@@ -24,6 +24,8 @@ export type SoundbarCodec = { codec: "eac3" | "ac3"; maxChannels: number };
 export type SoundOutput = {
   /** The Dolby codecs the output takes in 5.1 or more, E-AC-3 first. Empty when that isn't certain. */
   dolby: SoundbarCodec[];
+  /** The most TrueHD channels the output takes in 5.1 or more; 0 when that isn't certain. */
+  truehd: number;
   /** For the player's Stats view; empty when the TV didn't say. */
   label: string;
   /** For the log and Report a Problem. */
@@ -49,11 +51,11 @@ function failure(reply: LunaReply | null) {
 /** Reads the two replies. */
 export function readSoundOutput(settingsReply: LunaReply | null, arcReply: LunaReply | null): SoundOutput {
   const settingsFailure = failure(settingsReply);
-  if (settingsFailure) return { dolby: [], label: "", detail: `settings ${settingsFailure}` };
+  if (settingsFailure) return { dolby: [], truehd: 0, label: "", detail: `settings ${settingsFailure}` };
   const settings = record(settingsReply?.settings);
   const output = text(settings?.soundOutput);
   const digital = text(settings?.soundOutputDigital);
-  if (!output) return { dolby: [], label: "", detail: "settings without soundOutput" };
+  if (!output) return { dolby: [], truehd: 0, label: "", detail: "settings without soundOutput" };
 
   const arc = output === "external_arc";
   const arcFailure = failure(arcReply);
@@ -73,6 +75,8 @@ export function readSoundOutput(settingsReply: LunaReply | null, arcReply: LunaR
   const dolby = arc && earc && bitstream
     ? ARC_CODECS.map(([name, codec]) => ({ codec, maxChannels: channels.get(name) ?? 0 })).filter(entry => entry.maxChannels >= SURROUND_CHANNELS)
     : [];
+  const truehdChannels = arc && earc && bitstream ? channels.get("TrueHD") ?? 0 : 0;
+  const truehd = truehdChannels >= SURROUND_CHANNELS ? truehdChannels : 0;
 
   const outputLabel = arc && earc ? "HDMI eARC" : OUTPUT_LABELS[output] ?? output.replace(/_/g, " ");
   const digitalLabel = output === "tv_speaker" ? "" : DIGITAL_LABELS[digital] ?? digital;
@@ -81,12 +85,13 @@ export function readSoundOutput(settingsReply: LunaReply | null, arcReply: LunaR
   const arcDetail = !arc ? "" : arcFailure ? `arc ${arcFailure}` : `${activation || "no arcActivation"}${profile ? ` profile ${profile}` : ""}, takes ${takes}`;
   return {
     dolby,
+    truehd,
     label: [outputLabel, digitalLabel].filter(Boolean).join(", "),
-    detail: [`${output}, digital ${digital || "?"}`, `dolby ${dolby.map(entry => entry.codec).join("/") || "not claimed"}`, arcDetail].filter(Boolean).join("; ")
+    detail: [`${output}, digital ${digital || "?"}`, `dolby ${dolby.map(entry => entry.codec).join("/") || "not claimed"}`, truehd > 0 ? `truehd ${truehd}ch` : "truehd not claimed", arcDetail].filter(Boolean).join("; ")
   };
 }
 
-let current: SoundOutput = { dolby: [], label: "", detail: "not asked" };
+let current: SoundOutput = { dolby: [], truehd: 0, label: "", detail: "not asked" };
 let answered = false;
 let asking: Promise<void> | null = null;
 

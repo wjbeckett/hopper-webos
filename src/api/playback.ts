@@ -13,7 +13,7 @@ import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
-import { dtsAudioReady, dtsDirectPlay } from "../platform/dtsAudio";
+import { dtsAudioReady, dtsDirectPlay, truehdPassthrough, truehdPassthroughForced } from "../platform/dtsAudio";
 import { soundOutput, soundOutputReady, type SoundbarCodec } from "../platform/soundOutput";
 import type { SubtitleTrackSignature } from "../core/autoSubtitle";
 import { subtitleLanguageKey } from "../core/languageKey";
@@ -321,7 +321,7 @@ export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "index" | "code
   if (!Number.isInteger(index)) return null;
   const position = tracks.findIndex((track, i) => (track.index ?? i) === index);
   if (position < 0) return null;
-  const playable = (track: Pick<AudioTrack, "codec">) => { const codec = (track.codec ?? "").toLowerCase(); return DIRECT_PLAY_AUDIO.includes(codec) || (codec === "dts" && dtsDirectPlay()); };
+  const playable = (track: Pick<AudioTrack, "codec">) => { const codec = (track.codec ?? "").toLowerCase(); return DIRECT_PLAY_AUDIO.includes(codec) || (codec === "dts" && dtsDirectPlay()) || (codec === "truehd" && truehdPassthrough()); };
   const all = tracks.map((track, i) => ({ track, i }));
   const decodable = all.filter(({ track }) => playable(track));
   if (element.length === 1) {
@@ -440,6 +440,7 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
   const direct = !directPlayAllowed ? unavailable
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
     : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || codec === "dts"), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
+  const directTruehd = !audioOnly && directPlayAllowed && truehdPassthrough() && (track?.codec ?? "").toLowerCase() === "truehd";
   const soundbar = audioOnly || soundbarDolbyFailed || !serverFeatures.includes(SURROUND_CONVERSION_FEATURE) ? null
     : soundbarClaim(track, soundOutput().dolby, audio, direct.enabled ? direct.audio_decode_codecs : []);
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
@@ -448,7 +449,30 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...deviceAudio, ...audioFile.codecs])] : deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
-  if (!soundbar) return { request: { client_capabilities, client_playback_context }, soundbar };
+  const truehdChannels = truehdPassthroughForced() ? Math.max(soundOutput().truehd, 8) : soundOutput().truehd;
+  const truehdEntry = { codec: "truehd", channel_counts: [...new Set([2, 6, truehdChannels])], layouts: truehdChannels >= 8 ? ["stereo", "5.1", "7.1"] : ["stereo", "5.1"] };
+  if (directTruehd && !soundbar) {
+    return {
+      request: {
+        client_capabilities: { ...client_capabilities, audio_evidence: "exact", codecs_audio: [...new Set([...client_capabilities.codecs_audio, "truehd"])] },
+        client_playback_context: {
+          ...client_playback_context,
+          output: {
+            ...client_playback_context.output,
+            audio_passthrough: { passthrough_codecs: ["truehd"], spatializer_enabled: false, max_channels: truehdChannels, entries: [truehdEntry] }
+          },
+          deliveries: {
+            original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: ["truehd"] } : direct,
+            progressive,
+            hls: client_playback_context.deliveries.hls
+          }
+        }
+      },
+      soundbar: null,
+      truehd: true
+    };
+  }
+  if (!soundbar) return { request: { client_capabilities, client_playback_context }, soundbar, truehd: false };
   const passthrough = soundbar.codecs.map(entry => entry.codec);
   const { hls } = client_playback_context.deliveries;
   return {
@@ -459,16 +483,17 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
         output: {
           ...client_playback_context.output,
           audio_passthrough: {
-            passthrough_codecs: passthrough,
+            passthrough_codecs: directTruehd ? ["truehd", ...passthrough] : passthrough,
             spatializer_enabled: false,
-            max_channels: Math.max(...soundbar.codecs.map(entry => entry.maxChannels)),
-            entries: passthrough.map(codec => ({ codec, channel_counts: [2, 6], layouts: ["stereo", "5.1"] }))
+            max_channels: Math.max(...soundbar.codecs.map(entry => entry.maxChannels), ...(directTruehd ? [truehdChannels] : [])),
+            entries: [...(directTruehd ? [truehdEntry] : []), ...passthrough.map(codec => ({ codec, channel_counts: [2, 6], layouts: ["stereo", "5.1"] }))]
           }
         },
-        deliveries: { original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: passthrough } : direct, progressive, hls: { ...hls, audio_passthrough_codecs: passthrough } }
+        deliveries: { original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: directTruehd ? ["truehd", ...passthrough] : passthrough } : direct, progressive, hls: { ...hls, audio_passthrough_codecs: passthrough } }
       }
     },
-    soundbar
+    soundbar,
+    truehd: directTruehd
   };
 }
 
@@ -477,7 +502,7 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
  * Logged on every start and replan, so the summary's "Sent:" line matches the latest request. A
  * phone's borrowed sign-in (`session.temporary`) is logged but kept out of the report (#269).
  */
-function logDisplayOutput({ request: capabilities, soundbar: claim }: ReturnType<typeof snapshot>, session: Session) {
+function logDisplayOutput({ request: capabilities, soundbar: claim, truehd }: ReturnType<typeof snapshot>, session: Session) {
   const { display, hdr_details } = capabilities.client_playback_context.output;
   // The DTS line says whether the TV qualifies; this says whether this request offered it, since
   // a replay after a failed direct play leaves it out (#273).
@@ -493,7 +518,8 @@ function logDisplayOutput({ request: capabilities, soundbar: claim }: ReturnType
     forceHdr: localForceHdrPassthrough(),
     tvAnswer: displayHdrDetail(),
     dts,
-    soundbar
+    soundbar,
+    ...(truehd ? { truehdPassthrough: true } : {})
   });
   if (session.temporary) return;
   noteDisplayOutput({
@@ -976,13 +1002,13 @@ export function recoveryFeatureOn(session?: Session) {
   return (session ? featuresByServer.get(session.serverUrl) ?? [] : serverFeatures).includes(RECOVERY_FEATURE);
 }
 
-function clientFeatures(soundbar: SoundbarClaim | null) {
+function clientFeatures(soundbar: SoundbarClaim | null, truehd = false) {
   return [
     ...features,
     ...(bufferingFeatureOn() ? [BUFFERING_QUALITY_V1_FEATURE] : []),
     ...(recoveryFeatureOn() ? [RECOVERY_FEATURE] : []),
     ...(serverFeatures.includes(PAUSED_TIMEOUT_V1_FEATURE) ? [PAUSED_TIMEOUT_V1_FEATURE] : []),
-    ...(soundbar ? [LAYOUT_PASSTHROUGH_FEATURE] : [])
+    ...(soundbar || truehd ? [LAYOUT_PASSTHROUGH_FEATURE] : [])
   ];
 }
 
@@ -1077,7 +1103,7 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar, capabilities.truehd), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);
@@ -1139,7 +1165,7 @@ async function sendReplan(signal: AbortSignal, session: Session, state: { plan: 
   // The same snapshot is sent and recorded, so the report shows what this replan told Silo.
   const capabilities = snapshot(isAudioOnlyPlan(state.plan), replanAudioTrack(state.plan, selected.audio));
   logDisplayOutput(capabilities, session);
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
+  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar, capabilities.truehd), ...buffering, operation, playback_attempt_id: state.playbackAttemptId, replan_request_id: uuid("replan"), failed_plan_id: state.plan.plan_id, plan_attempt_id: state.planAttemptId, plan_attempt_key: state.plan.plan_attempt_key, attempted_plan_keys: attemptedKeys, attempt_count: attemptedKeys.length, quality_preference: quality, position_seconds: position, metered: false, selected_tracks: selected, local_mutations: [], ...(failure ? { failure } : {}), ...bandwidthCapField(cap), ...capabilities.request };
   const decision = await requestV2<Decision>(session, `/playback/${encodeURIComponent(state.plan.session_id)}/replan`, { method: "POST", body: JSON.stringify(body), signal });
   noteServerFeatures(session, decision);
   return { plan: requirePlan(decision), playbackAttemptId: state.playbackAttemptId, planAttemptId: uuid("plan"), attemptedKeys: operation === "failure_recovery" ? attemptedKeys : [], capKbps: cap };
