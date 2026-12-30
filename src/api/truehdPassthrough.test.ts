@@ -19,15 +19,19 @@ vi.mock("./silo", () => ({
   })
 }));
 vi.mock("../platform/displayHdr", async importOriginal => ({ ...(await importOriginal<object>()), displayHdrReady: async () => undefined }));
-const tv = { dts: false, truehd: false, codecs: {} as Record<string, boolean>, output: [] as SoundbarCodec[] };
-vi.mock("../platform/dtsAudio", async importOriginal => ({
-  ...(await importOriginal<object>()),
-  dtsAudioReady: async () => undefined,
-  dtsDirectPlay: () => tv.dts,
-  truehdPassthrough: () => tv.truehd
-}));
+const tv = { dts: false, truehd: false, truehdChannels: 0, codecs: {} as Record<string, boolean>, output: [] as SoundbarCodec[] };
+vi.mock("../platform/dtsAudio", async importOriginal => {
+  const actual = await importOriginal<typeof import("../platform/dtsAudio")>();
+  return {
+    ...actual,
+    dtsAudioReady: async () => undefined,
+    dtsDirectPlay: () => tv.dts,
+    truehdPassthroughForced: () => tv.truehd,
+    truehdPassthrough: () => tv.truehd || actual.truehdPassthrough()
+  };
+});
 vi.mock("../platform/capabilities", async importOriginal => ({ ...(await importOriginal<object>()), probePlaybackCapabilities: () => ({ codecs: tv.codecs }), probeAudioFileCodecs: () => ["flac", "aac"] }));
-vi.mock("../platform/soundOutput", () => ({ soundOutput: () => ({ dolby: tv.output, label: "", detail: "" }), soundOutputReady: async () => undefined }));
+vi.mock("../platform/soundOutput", () => ({ soundOutput: () => ({ dolby: tv.output, truehd: tv.truehdChannels, label: "", detail: "" }), soundOutputReady: async () => undefined }));
 
 const { allowDirectPlay, allowDolbyAudio, elementAudioTrack, replanPlaybackV3, startPlaybackV3 } = await import("./playback");
 type AudioTrack = import("./playback").AudioTrack;
@@ -57,6 +61,7 @@ beforeEach(() => {
   server.features = [FEATURE];
   tv.dts = false;
   tv.truehd = false;
+  tv.truehdChannels = 0;
   tv.codecs = { h264: true, hevc: true, aac: true, ac3: true, eac3: true, opus: true };
   tv.output = both;
   allowDolbyAudio(true);
@@ -93,6 +98,41 @@ describe("TrueHD pass-through test flag (#756)", () => {
     tv.truehd = true;
     const on = stripId((await start(file([ac3]))).raw);
     expect(on).toBe(off);
+  });
+
+  it("claims TrueHD pass-through when the flag is off and the soundbar reports TrueHD", async () => {
+    tv.truehd = false;
+    tv.truehdChannels = 8;
+    const { body } = await start(file([truehd]));
+    expect(body.client_capabilities.audio_evidence).toBe("exact");
+    expect(body.client_capabilities.codecs_audio).toContain("truehd");
+    expect(body.client_playback_context.output.audio_passthrough).toEqual({
+      passthrough_codecs: ["truehd"],
+      spatializer_enabled: false,
+      max_channels: 8,
+      entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }]
+    });
+    expect(body.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd"]);
+    expect(JSON.stringify(body.client_playback_context.deliveries.hls)).not.toContain("truehd");
+    expect(body.client_features).toContain("layout_aware_passthrough");
+
+    tv.truehdChannels = 6;
+    const six = (await start(file([truehd]))).body;
+    expect(six.client_playback_context.output.audio_passthrough).toEqual({
+      passthrough_codecs: ["truehd"],
+      spatializer_enabled: false,
+      max_channels: 6,
+      entries: [{ codec: "truehd", channel_counts: [2, 6], layouts: ["stereo", "5.1"] }]
+    });
+
+    tv.truehd = true;
+    const forcedSix = (await start(file([truehd]))).body;
+    expect(forcedSix.client_playback_context.output.audio_passthrough).toEqual({
+      passthrough_codecs: ["truehd"],
+      spatializer_enabled: false,
+      max_channels: 8,
+      entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }]
+    });
   });
 
   it("leaves a TrueHD track without TrueHD claims when the flag is off", async () => {

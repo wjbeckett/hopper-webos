@@ -13,7 +13,7 @@ import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
 import { BUFFERING_QUALITY_V1_FEATURE, LEARNED_LIMIT_IGNORE, withKeptStepDownEstimate, type BufferingPlanSummary, type BufferingQualityMode, type BufferingQualityReplan, type KeptStepDownEstimate } from "../core/bufferingQuality";
-import { dtsAudioReady, dtsDirectPlay, truehdPassthrough } from "../platform/dtsAudio";
+import { dtsAudioReady, dtsDirectPlay, truehdPassthrough, truehdPassthroughForced } from "../platform/dtsAudio";
 import { soundOutput, soundOutputReady, type SoundbarCodec } from "../platform/soundOutput";
 import type { SubtitleTrackSignature } from "../core/autoSubtitle";
 import { subtitleLanguageKey } from "../core/languageKey";
@@ -450,6 +450,9 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...deviceAudio, ...audioFile.codecs])] : deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
   if (directTruehd) {
+    const channels = truehdPassthroughForced() ? Math.max(soundOutput().truehd, 8) : soundOutput().truehd;
+    const channelCounts = [...new Set([2, 6, channels])];
+    const layouts = channels >= 8 ? ["stereo", "5.1", "7.1"] : ["stereo", "5.1"];
     return {
       request: {
         client_capabilities: { ...client_capabilities, audio_evidence: "exact", codecs_audio: [...new Set([...client_capabilities.codecs_audio, "truehd"])] },
@@ -460,8 +463,8 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
             audio_passthrough: {
               passthrough_codecs: ["truehd"],
               spatializer_enabled: false,
-              max_channels: 8,
-              entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }]
+              max_channels: channels,
+              entries: [{ codec: "truehd", channel_counts: channelCounts, layouts }]
             }
           },
           deliveries: {

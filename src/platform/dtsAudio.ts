@@ -11,6 +11,7 @@
  * answers are (VITE_DTS_DIRECT_PLAY=force) to compare the two on a TV.
  */
 import { noteAudioProbe } from "../core/playbackSummary";
+import { soundOutput } from "./soundOutput";
 
 /** The MIME types asked about. `dtsc` is core DTS, `dtsh`/`dtsl` DTS-HD, `dtse` DTS Express, `dtsx` DTS:X. */
 export const DTS_TYPES: [label: string, mime: string][] = [
@@ -43,9 +44,14 @@ export function dtsDirectPlay() {
   return forced || dtsSupported(canPlay, fileDecode);
 }
 
-/** Test builds only (#756): claim TrueHD pass-through for direct play. */
-export function truehdPassthrough() {
+/** Whether a test build forces TrueHD pass-through (#756). */
+export function truehdPassthroughForced() {
   return truehdForced;
+}
+
+/** TrueHD pass-through for direct play (#756): where the soundbar on eARC lists TrueHD and Digital Sound Output is Pass Through or Auto, or in a test build. */
+export function truehdPassthrough() {
+  return truehdForced || soundOutput().truehd >= 6;
 }
 
 /** One line for the summary and the log: each answer, then whether DTS is claimed. */
