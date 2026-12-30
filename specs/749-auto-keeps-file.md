@@ -42,6 +42,12 @@ Today the field is sent only for a Watch Party (`pinnedFile`, set by `pinMediaFi
 
 5. Update comments that say only a party or remote start pins the file, if any (search `fixedFile` and `allow_alternate_versions` in `src/`).
 
+6. **Fallback when the kept file can't be played.** Some servers have conversion turned off. Kept to a file the TV can't play as it is, such a server refuses the start, where before it would have swapped to a file it could send. So the new pin must never make a start fail that used to work:
+   - In changes 1 and 2, the new `{ fixedFile: true }` is for an ordinary start only (not a remote start, not a channel). If that start throws `PlaybackRefused` (exported from `src/api/playback.ts:844`), send the same `startPlaybackV3` call once more with `undefined` in place of `{ fixedFile: true }`, and use its result. Any other error is thrown as before.
+   - For the first start, do this inside the `start` arrow function (around line 2013), so the existing subtitle fallback that follows (`refusedForSubtitle`, around line 2028) still works on the result. Log one line with the existing client logger saying the kept file was refused and the start was sent again without it, with the refusal's `reason`.
+   - Remote starts keep `{ attemptId, fixedFile: true }` with no fallback: the server takes only one start under its attempt id.
+   - A Watch Party is unaffected: it pins through `pinMediaFile`, which still applies to the retry.
+
 ## Rules that apply
 
 - Targeted edits only. Don't reformat or reorder the long `startPlaybackV3` argument lists.
@@ -69,6 +75,7 @@ The existing remote and channel tests must still pass unchanged.
 - [ ] The audiobook next-part call is unchanged.
 - [ ] `startPlaybackV3` is unchanged.
 - [ ] The new test covers both cases above and passes.
+- [ ] An ordinary start refused with `PlaybackRefused` while kept is sent once more without `fixedFile`; a remote start is not; other errors are thrown as before.
 - [ ] `npm run build` and `npm test` pass.
 - [ ] The doc sentence is added.
 
@@ -104,7 +111,8 @@ The start request left out `allow_alternate_versions`, which lets Silo play anot
 ## Needs checking on a TV
 1. A title with a 4K file and a 1080p file in one edition, the 4K one with TrueHD or DTS audio: Play on Auto. Stats should show the 4K file.
 2. A title with one file: plays as before.
-3. A Live TV channel: tunes and plays as before.
+3. If you can, on a server with conversion turned off, the same 4K title on Auto still plays (Silo falls back to the file it can send).
+4. A Live TV channel: tunes and plays as before.
 
 ## Docs updated
 <list>
