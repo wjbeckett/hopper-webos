@@ -80,13 +80,20 @@ describe("TrueHD pass-through test flag (#756)", () => {
     expect(body.client_capabilities.audio_evidence).toBe("exact");
     expect(body.client_capabilities.codecs_audio).toContain("truehd");
     expect(body.client_playback_context.output.audio_passthrough).toEqual({
-      passthrough_codecs: ["truehd"],
+      passthrough_codecs: ["truehd", "eac3", "ac3"],
       spatializer_enabled: false,
       max_channels: 8,
-      entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }]
+      entries: [
+        { codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] },
+        { codec: "eac3", channel_counts: [2, 6], layouts: ["stereo", "5.1"] },
+        { codec: "ac3", channel_counts: [2, 6], layouts: ["stereo", "5.1"] }
+      ]
     });
-    expect(body.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd"]);
-    expect(JSON.stringify(body.client_playback_context.deliveries.hls)).not.toContain("truehd");
+    const { original_http, hls } = body.client_playback_context.deliveries;
+    expect(original_http.audio_passthrough_codecs[0]).toBe("truehd");
+    expect(original_http.audio_passthrough_codecs).toContain("eac3");
+    expect(hls.audio_passthrough_codecs).toContain("eac3");
+    expect(hls.audio_passthrough_codecs).not.toContain("truehd");
     expect(body.client_playback_context.deliveries.progressive.audio_passthrough_codecs).toEqual([]);
     expect(body.client_features).toContain("layout_aware_passthrough");
     expect(log).toHaveBeenCalledWith("[Hopper] playback display", expect.objectContaining({ truehdPassthrough: true }));
@@ -106,32 +113,37 @@ describe("TrueHD pass-through test flag (#756)", () => {
     const { body } = await start(file([truehd]));
     expect(body.client_capabilities.audio_evidence).toBe("exact");
     expect(body.client_capabilities.codecs_audio).toContain("truehd");
-    expect(body.client_playback_context.output.audio_passthrough).toEqual({
-      passthrough_codecs: ["truehd"],
-      spatializer_enabled: false,
-      max_channels: 8,
-      entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }]
-    });
-    expect(body.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd"]);
-    expect(JSON.stringify(body.client_playback_context.deliveries.hls)).not.toContain("truehd");
+    expect(body.client_playback_context.output.audio_passthrough).toMatchObject({ passthrough_codecs: ["truehd", "eac3", "ac3"], max_channels: 8 });
+    expect(body.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd", "eac3", "ac3"]);
+    expect(body.client_playback_context.deliveries.hls.audio_passthrough_codecs).toEqual(["eac3", "ac3"]);
     expect(body.client_features).toContain("layout_aware_passthrough");
 
     tv.truehdChannels = 6;
     const six = (await start(file([truehd]))).body;
-    expect(six.client_playback_context.output.audio_passthrough).toEqual({
+    expect(six.client_playback_context.output.audio_passthrough).toMatchObject({
+      passthrough_codecs: ["truehd", "eac3", "ac3"],
+      max_channels: 8,
+      entries: [{ codec: "truehd", channel_counts: [2, 6], layouts: ["stereo", "5.1"] }, { codec: "eac3" }, { codec: "ac3" }]
+    });
+
+    tv.output = [];
+    const bare = (await start(file([truehd]))).body;
+    expect(bare.client_playback_context.output.audio_passthrough).toEqual({
       passthrough_codecs: ["truehd"],
       spatializer_enabled: false,
       max_channels: 6,
       entries: [{ codec: "truehd", channel_counts: [2, 6], layouts: ["stereo", "5.1"] }]
     });
+    expect(bare.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd"]);
+    expect(JSON.stringify(bare.client_playback_context.deliveries.hls)).not.toContain("truehd");
+    tv.output = both;
 
     tv.truehd = true;
     const forcedSix = (await start(file([truehd]))).body;
-    expect(forcedSix.client_playback_context.output.audio_passthrough).toEqual({
-      passthrough_codecs: ["truehd"],
-      spatializer_enabled: false,
+    expect(forcedSix.client_playback_context.output.audio_passthrough).toMatchObject({
+      passthrough_codecs: ["truehd", "eac3", "ac3"],
       max_channels: 8,
-      entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }]
+      entries: [{ codec: "truehd", channel_counts: [2, 6, 8], layouts: ["stereo", "5.1", "7.1"] }, { codec: "eac3" }, { codec: "ac3" }]
     });
   });
 
@@ -168,15 +180,15 @@ describe("TrueHD pass-through test flag (#756)", () => {
     );
     const replanBody = requests[requests.length - 1].body;
     expect(replanBody.client_capabilities.codecs_audio).toContain("truehd");
-    expect(replanBody.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd"]);
-    expect(JSON.stringify(replanBody.client_playback_context.deliveries.hls)).not.toContain("truehd");
+    expect(replanBody.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual(["truehd", "eac3", "ac3"]);
+    expect(replanBody.client_playback_context.deliveries.hls.audio_passthrough_codecs).toEqual(["eac3", "ac3"]);
     expect(replanBody.client_features).toContain("layout_aware_passthrough");
 
     allowDirectPlay(false);
     const fallback = (await start(file([truehd]))).body;
     expect(fallback.client_playback_context.deliveries.original_http.enabled).toBe(false);
     expect(fallback.client_playback_context.deliveries.original_http.audio_passthrough_codecs).toEqual([]);
-    expect(JSON.stringify(fallback.client_playback_context.deliveries.hls)).not.toContain("truehd");
+    expect(fallback.client_playback_context.deliveries.hls.audio_passthrough_codecs).not.toContain("truehd");
   });
 
   it("matches a TrueHD track among several in elementAudioTrack when the flag is on", () => {

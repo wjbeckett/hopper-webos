@@ -441,7 +441,7 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
     : audioFile ? { ...delivery(audioFile.containers), video_codecs: [], audio_decode_codecs: audioFile.codecs }
     : { ...delivery(DIRECT_PLAY_CONTAINERS), video_codecs: video.filter(codec => DIRECT_PLAY_VIDEO.includes(codec)), audio_decode_codecs: deviceAudio.filter(codec => DIRECT_PLAY_AUDIO.includes(codec) || codec === "dts"), validated_claims: mediaAudioTracksSupported() ? [CLIENT_SELECTED_AUDIO_CLAIM] : [] };
   const directTruehd = !audioOnly && directPlayAllowed && truehdPassthrough() && (track?.codec ?? "").toLowerCase() === "truehd";
-  const soundbar = audioOnly || directTruehd || soundbarDolbyFailed || !serverFeatures.includes(SURROUND_CONVERSION_FEATURE) ? null
+  const soundbar = audioOnly || soundbarDolbyFailed || !serverFeatures.includes(SURROUND_CONVERSION_FEATURE) ? null
     : soundbarClaim(track, soundOutput().dolby, audio, direct.enabled ? direct.audio_decode_codecs : []);
   const display = hdrDisplayClaim(localHdrEnabled(), localForceHdrPassthrough(), displaySupportsHdr(), displayHdrEvidence());
   const hdrOutput = display.hdr;
@@ -449,10 +449,9 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
   const hdr_details = { hdr10: hdrOutput, hdr10_plus: false, hlg: hdrOutput, dolby_vision_profiles: dolbyProfiles.map(entry => entry.profile), ...(dolbyProfiles.length ? { dolby_vision_profile_levels: dolbyProfiles } : {}) };
   const client_capabilities = { video_evidence: "declared", audio_evidence: "declared", codecs_video: video, codecs_video_hardware: [], codecs_audio: audioFile ? [...new Set([...deviceAudio, ...audioFile.codecs])] : deviceAudio, containers: ["hls", "mpegts", "fmp4", ...DIRECT_PLAY_CONTAINERS, ...(audioFile ? audioFile.containers : [])], max_resolution: "2160p", hdr: hdrOutput, video_decode: [] };
   const client_playback_context = { protocol_version: 3, form_factor: "tv", app_version: clientIdentity.version, device: { platform: "webos", manufacturer: "LG", platform_details: { user_agent: navigator.userAgent.slice(0, 128) } }, output: { display: { hdr_evidence: display.evidence, hdr_types: hdr_details }, hdr_details }, deliveries: { original_http: direct, progressive, hls: delivery(["hls", "mpegts", "fmp4", "mp4"]) } };
-  if (directTruehd) {
-    const channels = truehdPassthroughForced() ? Math.max(soundOutput().truehd, 8) : soundOutput().truehd;
-    const channelCounts = [...new Set([2, 6, channels])];
-    const layouts = channels >= 8 ? ["stereo", "5.1", "7.1"] : ["stereo", "5.1"];
+  const truehdChannels = truehdPassthroughForced() ? Math.max(soundOutput().truehd, 8) : soundOutput().truehd;
+  const truehdEntry = { codec: "truehd", channel_counts: [...new Set([2, 6, truehdChannels])], layouts: truehdChannels >= 8 ? ["stereo", "5.1", "7.1"] : ["stereo", "5.1"] };
+  if (directTruehd && !soundbar) {
     return {
       request: {
         client_capabilities: { ...client_capabilities, audio_evidence: "exact", codecs_audio: [...new Set([...client_capabilities.codecs_audio, "truehd"])] },
@@ -460,12 +459,7 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
           ...client_playback_context,
           output: {
             ...client_playback_context.output,
-            audio_passthrough: {
-              passthrough_codecs: ["truehd"],
-              spatializer_enabled: false,
-              max_channels: channels,
-              entries: [{ codec: "truehd", channel_counts: channelCounts, layouts }]
-            }
+            audio_passthrough: { passthrough_codecs: ["truehd"], spatializer_enabled: false, max_channels: truehdChannels, entries: [truehdEntry] }
           },
           deliveries: {
             original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: ["truehd"] } : direct,
@@ -489,17 +483,17 @@ function snapshot(audioOnly = false, track?: SourceAudio) {
         output: {
           ...client_playback_context.output,
           audio_passthrough: {
-            passthrough_codecs: passthrough,
+            passthrough_codecs: directTruehd ? ["truehd", ...passthrough] : passthrough,
             spatializer_enabled: false,
-            max_channels: Math.max(...soundbar.codecs.map(entry => entry.maxChannels)),
-            entries: passthrough.map(codec => ({ codec, channel_counts: [2, 6], layouts: ["stereo", "5.1"] }))
+            max_channels: Math.max(...soundbar.codecs.map(entry => entry.maxChannels), ...(directTruehd ? [truehdChannels] : [])),
+            entries: [...(directTruehd ? [truehdEntry] : []), ...passthrough.map(codec => ({ codec, channel_counts: [2, 6], layouts: ["stereo", "5.1"] }))]
           }
         },
-        deliveries: { original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: passthrough } : direct, progressive, hls: { ...hls, audio_passthrough_codecs: passthrough } }
+        deliveries: { original_http: direct.enabled ? { ...direct, audio_passthrough_codecs: directTruehd ? ["truehd", ...passthrough] : passthrough } : direct, progressive, hls: { ...hls, audio_passthrough_codecs: passthrough } }
       }
     },
     soundbar,
-    truehd: false
+    truehd: directTruehd
   };
 }
 
