@@ -13,7 +13,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch } from "../core/skipWatch";
-import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, isHlsStream, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, isHlsStream, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, type RemoteStartOverrides, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { errorStatus } from "../api/errors";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -2010,16 +2010,25 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // The profile's Resolution for a video, "auto" for music and audiobooks (#344).
       const attempt = remote && !remoteAttemptSent.current ? remote.attemptId : undefined;
       if (remote) remoteAttemptSent.current = true;
-      const start = (subtitle: number | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current || channelRef.current ? "client" : "server", undefined,
-        channelRef.current ? CHANNEL_START : remote ? { attemptId: attempt, fixedFile: true } : undefined)
-        .catch(async reason => {
-          // Another version than the schedule's that the server can't find: the schedule's (the contract).
-          if (!alive || !slot || startVersion === slot.tuned || errorStatus(reason) !== 404) throw reason;
-          await subtitlesReady;
-          channelFiles.current!.requested = slot.tuned;
-          setVersion(slot.tuned);
-          return startPlaybackV3(session, watch, slot.tuned, undefined, undefined, autoSubtitleIndex(session, watch, slot.tuned, undefined), channelLive(slot.tuned), undefined, "client", undefined, CHANNEL_START);
-        });
+      const start = (subtitle: number | undefined) => {
+        const channel = !!channelRef.current;
+        const kept = !channel && !remote;
+        const call = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current || channelRef.current ? "client" : "server", undefined, overrides);
+        return call(channel ? CHANNEL_START : remote ? { attemptId: attempt, fixedFile: true } : { fixedFile: true })
+          .catch(async reason => {
+            if (kept) {
+              if (!alive || leftSelection.current || !(reason instanceof PlaybackRefused)) throw reason;
+              clientDiagnostic("start refused with kept file; starting without it", { reason: reason.reason });
+              return call(undefined);
+            }
+            // Another version than the schedule's that the server can't find: the schedule's (the contract).
+            if (!alive || !slot || startVersion === slot.tuned || errorStatus(reason) !== 404) throw reason;
+            await subtitlesReady;
+            channelFiles.current!.requested = slot.tuned;
+            setVersion(slot.tuned);
+            return startPlaybackV3(session, watch, slot.tuned, undefined, undefined, autoSubtitleIndex(session, watch, slot.tuned, undefined), channelLive(slot.tuned), undefined, "client", undefined, CHANNEL_START);
+          });
+      };
       const landed = noteStart();
       const started = await start(subtitleIndex).catch(reason => {
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
@@ -3627,7 +3636,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const quality = qualityFromSettings.current ? startQuality(file) : qualityRef.current;
       // A rung picked on this file keeps the cap it played at; anything else takes Maximum Bitrate (#330).
       const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
-      const started = await startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current || channelRef.current ? "client" : "server", cap, channelRef.current ? CHANNEL_START : remote ? { fixedFile: true } : undefined);
+      const channel = !!channelRef.current;
+      const kept = !channel && !remote;
+      const restartStart = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current || channelRef.current ? "client" : "server", cap, overrides);
+      const started = await restartStart(channel ? CHANNEL_START : { fixedFile: true }).catch(reason => {
+        if (!kept || unmounted.current || restartId.current !== id || !(reason instanceof PlaybackRefused)) throw reason;
+        clientDiagnostic("restart refused with kept file; starting without it", { reason: reason.reason });
+        return restartStart(undefined);
+      });
       if (unmounted.current || leftForRemoteStop.current || restartId.current !== id) { void stopLate(started.plan.session_id).then(landed); return; }
       if (!stillReplaces(replacement, true)) { void stopLate(started.plan.session_id).then(landed); return; }
       landed(true);
