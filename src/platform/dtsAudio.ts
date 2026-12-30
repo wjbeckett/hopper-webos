@@ -26,6 +26,7 @@ export const DTS_TYPES: [label: string, mime: string][] = [
 const TRUEHD_TYPE = 'audio/mp4; codecs="mlpa"';
 
 const forced = import.meta.env.VITE_DTS_DIRECT_PLAY === "force";
+const truehdForced = import.meta.env.VITE_TRUEHD_PASSTHROUGH === "force";
 
 let canPlay: Record<string, string> = {};
 let fileDecode: boolean | null = null;
@@ -42,11 +43,17 @@ export function dtsDirectPlay() {
   return forced || dtsSupported(canPlay, fileDecode);
 }
 
+/** Test builds only (#756): claim TrueHD pass-through for direct play. */
+export function truehdPassthrough() {
+  return truehdForced;
+}
+
 /** One line for the summary and the log: each answer, then whether DTS is claimed. */
 export function dtsAudioDetail() {
   const answers = DTS_TYPES.map(([label]) => `${label} ${canPlay[label] || "-"}`).join(", ");
   const claimed = dtsDirectPlay() ? (forced ? "yes (forced)" : "yes") : "no";
-  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}; claimed ${claimed}`;
+  const truehdNote = truehdForced ? " (pass-through forced)" : "";
+  return `${answers}; file ${fileDecodeDetail}; truehd ${truehd || "-"}${truehdNote}; claimed ${claimed}`;
 }
 
 type DecodingInfo = (config: unknown) => Promise<{ supported: boolean }>;
