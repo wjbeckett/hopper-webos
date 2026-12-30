@@ -9,7 +9,7 @@ import { MediaCard } from "../components/MediaCard";
 import { browsePrefsKey, readBrowsePrefs, readPreserve, writeBrowsePrefs, writePreserve } from "../core/browsePrefs";
 import { LibraryBrowsePanels } from "./LibraryBrowsePanels";
 import type { BrowseSortKey, BrowseSortOption } from "./LibraryBrowsePanels";
-import { attemptFirstContentFocus, focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
+import { attemptFirstContentFocus, focusFirstContentCard, focusNavigationTarget, focusWithoutScrolling } from "../navigation/spatial";
 import type { OpenItem, Session, SiloItem, SiloLibrary } from "../types";
 import { forgetLibraryGrid, libraryReturnFor, rememberLibraryGrid } from "../core/libraryReturn";
 import { LoadingState } from "../components/LoadingState";
@@ -327,7 +327,7 @@ export function LibraryScreen({
     results.scrollTop = keptGrid.scrollTop;
     results.style.removeProperty("scroll-behavior");
     const card = results.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(returning!.targetId)}"]`);
-    if (card) focusNavigationTarget(card);
+    if (card) focusWithoutScrolling(card);
     else attemptFirstContentFocus(120);
   }, []);
 

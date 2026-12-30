@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Session } from "../types";
+import type { Session, SiloItem } from "../types";
 import { forgetLibraryGrid, LIBRARY_GRID_FRESH_MS, libraryReturnFor, rememberLibraryGrid } from "./libraryReturn";
+import { publishWatchState } from "./watchState";
 import { forgetPlaces } from "./returnPlace";
 
 const session = { serverUrl: "s", userId: "u", profileId: "p" } as Session;
@@ -35,5 +36,18 @@ describe("library return", () => {
     rememberLibraryGrid(session, "k", saved);
     forgetLibraryGrid("k");
     expect(libraryReturnFor(session, "k")).toBeUndefined();
+  });
+
+  it("applies state published while the grid was away, keeping the order", () => {
+    forgetLibraryGrid("other");
+    const item = (Id: string) => ({ Id, Name: Id, Type: "Movie" }) as SiloItem;
+    const grid = { ...saved.grid, items: [item("a"), item("b"), item("c")], streams: { s: [item("b")] } };
+    rememberLibraryGrid(session, "k", { ...saved, grid });
+    publishWatchState({ ...item("b"), UserData: { Played: true, PlayedPercentage: 100 } });
+    const back = libraryReturnFor(session, "k")!.grid!;
+    expect(back.items.map(next => next.Id)).toEqual(["a", "b", "c"]);
+    expect(back.items[1].UserData?.Played).toBe(true);
+    expect(back.items[0]).toBe(grid.items[0]);
+    expect(back.streams.s[0].UserData?.Played).toBe(true);
   });
 });
