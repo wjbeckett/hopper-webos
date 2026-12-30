@@ -46,3 +46,20 @@ describe("a start for another device (#526)", () => {
     expect(bodies[4]).not.toHaveProperty("allow_alternate_versions");
   });
 });
+
+describe("keeping the requested file (#749)", () => {
+  afterEach(() => { bodies.length = 0; pinMediaFile(false); });
+
+  it("keeps the file for an ordinary start without a remote attempt id", async () => {
+    const started = await start({ fixedFile: true });
+    expect(started.playbackAttemptId).toMatch(/^webos:/);
+    expect(bodies[0]).toMatchObject({ allow_alternate_versions: false, file_id: 42 });
+    expect(bodies[0].playback_attempt_id).toMatch(/^webos:/);
+  });
+
+  it("omits allow_alternate_versions for a channel start", async () => {
+    await startPlaybackV3(session, detail, version, "auto", undefined, undefined, 90, undefined, "client", undefined, { origin: "tv" });
+    expect(bodies[0]).toMatchObject({ origin: "tv", file_id: 42 });
+    expect(bodies[0]).not.toHaveProperty("allow_alternate_versions");
+  });
+});
