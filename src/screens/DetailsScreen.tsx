@@ -21,7 +21,7 @@ import { DefaultArtwork } from "../components/ArtworkImage";
 import { claimAutoTranslation, hasMachineTranslatedOverview, releaseAutoTranslation, runDescriptionTranslation } from "../core/descriptionTranslation";
 import { ResumeProgress } from "../components/ResumeProgress";
 import { RatingStars } from "../components/RatingStars";
-import { subscribePlaybackSettled, subscribeWatchState } from "../core/watchState";
+import { publishWatchState, subscribePlaybackSettled, subscribeWatchState } from "../core/watchState";
 import { AlsoInSection } from "../components/AlsoInSection";
 import type { PlaybackChoices } from "../api/playback";
 import type { DetailPerson, DetailTrailer } from "../api/silo";
@@ -250,7 +250,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
     const next = !watchlist;
     updateWatchlist(next);
     setActionError("");
-    try { await setWatchlist(session, detail.Id, next); }
+    try { await setWatchlist(session, detail.Id, next); publishWatchState({ ...detail, UserData: { ...detail.UserData, InWatchlist: next } }); }
     catch (error) { updateWatchlist(!next); setActionError(errorText(error, "Couldn't change your watchlist.")); }
   }
 
