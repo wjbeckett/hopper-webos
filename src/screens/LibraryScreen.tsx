@@ -11,6 +11,7 @@ import { LibraryBrowsePanels } from "./LibraryBrowsePanels";
 import type { BrowseSortKey, BrowseSortOption } from "./LibraryBrowsePanels";
 import { attemptFirstContentFocus, focusFirstContentCard, focusNavigationTarget } from "../navigation/spatial";
 import type { OpenItem, Session, SiloItem, SiloLibrary } from "../types";
+import { forgetLibraryGrid, libraryReturnFor, rememberLibraryGrid } from "../core/libraryReturn";
 import { LoadingState } from "../components/LoadingState";
 import { LoadError } from "../components/LoadError";
 import { TvButton } from "../components/TvButton";
@@ -186,10 +187,6 @@ function sortedSafePrefix(
   return [...stablePrefix, ...safeItems.filter(item => !previousIds.has(item.Id))];
 }
 
-const browseReturnTargets = new Map<string, string>();
-/** The genre chosen on a Genres screen, kept while an item opened from it is showing. */
-const genreSelections = new Map<string, string>();
-
 export function LibraryScreen({
   session,
   libraries,
@@ -224,48 +221,48 @@ export function LibraryScreen({
   );
   const defaultSort: BrowseSort = collection ? "collection" : "title";
   const persistsPrefs = !collection && !presetKey;
-  const [browseItems, setBrowseItems] = useState<SiloItem[]>([]);
-  const [browseCursors, setBrowseCursors] = useState<Record<string, string | null>>({});
+  const itemTypesKey = itemTypes?.join(",") ?? "";
+  const screenKey = browseSurfaceKey(session, libraries.map(library => library.id).join(","), itemTypesKey, collection?.id, presetKey);
+  // What Back returns to (#736): the grid as it was left, if it is still fresh, else only the choices and the card.
+  const [returning] = useState(() => libraryReturnFor(session, screenKey));
+  const keptGrid = returning?.grid;
+  const [browseItems, setBrowseItems] = useState<SiloItem[]>(() => keptGrid?.items ?? []);
+  const [browseCursors, setBrowseCursors] = useState<Record<string, string | null>>(() => keptGrid?.cursors ?? {});
   const [error, setError] = useState("");
   /** Why there is nothing to show; `error` is a later page failing under titles already here. */
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!keptGrid);
   const [loadingMore, setLoadingMore] = useState(false);
   const [initialPrefs] = useState(() => persistsPrefs ? restoreBrowsePrefs(
     browsePrefsKey(session, libraries.map(library => library.id).join(","), itemTypes?.length === 1 ? itemTypes[0] : undefined),
     libraries
   ) : null);
-  const [sort, setSort] = useState<BrowseSort>((initialPrefs?.sort as BrowseSort | undefined) ?? defaultSort);
-  const [order, setOrder] = useState<SortOrder>(initialPrefs?.order ?? "asc");
-  const [filters, setFilters] = useState<FilterSelection>(() => {
-    const genre = genreRow
-      ? genreSelections.get(browseSurfaceKey(session, libraries.map(library => library.id).join(","), itemTypes?.length === 1 ? itemTypes[0] : "", collection?.id, presetKey))
-      : undefined;
-    return genre ? { genre: [genre] } : initialPrefs?.filters ?? {};
-  });
+  const [sort, setSort] = useState<BrowseSort>((returning?.choices.sort as BrowseSort | undefined) ?? (initialPrefs?.sort as BrowseSort | undefined) ?? defaultSort);
+  const [order, setOrder] = useState<SortOrder>(returning?.choices.order ?? initialPrefs?.order ?? "asc");
+  const [filters, setFilters] = useState<FilterSelection>(() => returning?.choices.filters ?? initialPrefs?.filters ?? {});
   const [filterOptionsLoaded, setFilterOptionsLoaded] = useState(false);
-  const [matchAll, setMatchAll] = useState(initialPrefs?.matchAll ?? true);
+  const [matchAll, setMatchAll] = useState(returning?.choices.matchAll ?? initialPrefs?.matchAll ?? true);
   const [filterOptions, setFilterOptions] = useState<CatalogFilterOptions>({
     genres: [], studios: [], networks: [], countries: [], originalLanguages: [],
     contentRatings: [], authors: [], narrators: [], series: [], resolutions: [],
     audioLanguages: [], subtitleLanguages: []
   });
   const [filterOptionsError, setFilterOptionsError] = useState("");
-  const [libraryEmpty, setLibraryEmpty] = useState<boolean | null>(null);
-  const [namePrefix, setNamePrefix] = useState<string | null>(null);
+  const [libraryEmpty, setLibraryEmpty] = useState<boolean | null>(() => keptGrid?.libraryEmpty ?? null);
+  const [namePrefix, setNamePrefix] = useState<string | null>(returning?.choices.namePrefix ?? null);
   const pendingLetterFocusRef = useRef(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const browseSentinel = useRef<HTMLDivElement>(null);
   const [openPanel, setOpenPanel] = useState<BrowsePanel>(null);
   const loadingMoreRef = useRef(false);
   const failedBrowsePage = useRef(false);
-  const browseItemsRef = useRef<SiloItem[]>([]);
-  const browseCursorsRef = useRef<Record<string, string | null>>({});
-  const browseStreamsRef = useRef<Record<string, SiloItem[]>>({});
+  const browseItemsRef = useRef<SiloItem[]>(keptGrid?.items ?? []);
+  const browseCursorsRef = useRef<Record<string, string | null>>(keptGrid?.cursors ?? {});
+  const browseStreamsRef = useRef<Record<string, SiloItem[]>>(keptGrid?.streams ?? {});
   const pendingDownFocusRef = useRef<{ loadedCount: number; column: number } | null>(null);
-  const initialLoadCompleteRef = useRef(false);
+  const initialLoadCompleteRef = useRef(!!keptGrid);
   const mountedRef = useRef("");
-  const [selectedLibraryIds, setSelectedLibraryIds] = useState<number[]>(libraries.map(library => library.id));
+  const [selectedLibraryIds, setSelectedLibraryIds] = useState<number[]>(() => returning?.choices.selectedLibraryIds ?? libraries.map(library => library.id));
   const resultsRef = useRef<HTMLDivElement>(null);
   const activeLibraries = selectableLibraries ? libraries.filter(library => selectedLibraryIds.includes(library.id)) : libraries;
   const accepts = (item: SiloItem) => !itemTypes?.length || itemTypes.includes(item.Type ?? "");
@@ -285,7 +282,6 @@ export function LibraryScreen({
   const requestGroups = useMemo(() => presetGroups?.length ? [...presetGroups, ...catalogGroups] : catalogGroups, [presetGroups, catalogGroups]);
   const filterGroupsKey = JSON.stringify(requestGroups);
   const browseLibraryKey = activeLibraries.map(library => String(library.id)).join(",");
-  const itemTypesKey = itemTypes?.join(",") ?? "";
   const browseType = itemTypes?.length === 1 ? itemTypes[0] : undefined;
   const browseTypeKey = browseType ?? "";
   const browseRequestKey = `${profileScope(session)}|${browseLibraryKey}|${browseTypeKey}|${sort}|${order}|${filterGroupsKey}|${matchAll}|${namePrefix ?? ""}|${reloadNonce}|${collection?.id ?? ""}|${presetKey ?? ""}`;
@@ -311,19 +307,29 @@ export function LibraryScreen({
     if (preserve) writeBrowsePrefs(prefsKey, { sort, order, filters, matchAll });
   }, [preserve, prefsKey, sort, order, filters, matchAll]);
 
-  const returnTargetRef = useRef<string | undefined>(undefined);
+  const returnTargetRef = useRef<string>(keptGrid ? "" : returning?.targetId ?? "");
   const returnLoadsRef = useRef(0);
+  // The picked library changing (Library section) starts the screen's first focus again, as a new screen.
   const surfaceKey = browseSurfaceKey(session, browseLibraryKey, browseTypeKey, collection?.id, presetKey);
   if (mountedRef.current !== surfaceKey) {
+    if (mountedRef.current !== "") {
+      initialLoadCompleteRef.current = false;
+      returnTargetRef.current = "";
+    }
     mountedRef.current = surfaceKey;
-    initialLoadCompleteRef.current = false;
-    returnTargetRef.current = undefined;
   }
-  if (!initialLoadCompleteRef.current && returnTargetRef.current === undefined) {
-    returnTargetRef.current = browseReturnTargets.get(surfaceKey) ?? "";
-    browseReturnTargets.delete(surfaceKey);
-    if (genreRow) genreSelections.delete(surfaceKey);
-  }
+  useEffect(() => forgetLibraryGrid(screenKey), []);
+  const keptRequest = useRef(keptGrid ? browseRequestKey : null);
+  useLayoutEffect(() => {
+    const results = resultsRef.current;
+    if (!keptGrid || !results) return;
+    results.style.scrollBehavior = "auto";
+    results.scrollTop = keptGrid.scrollTop;
+    results.style.removeProperty("scroll-behavior");
+    const card = results.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(returning!.targetId)}"]`);
+    if (card) focusNavigationTarget(card);
+    else attemptFirstContentFocus(120);
+  }, []);
 
   useEffect(() => {
     if (loading || !browseItems.length || initialLoadCompleteRef.current) return;
@@ -398,6 +404,8 @@ export function LibraryScreen({
   }, [browseLibraryKey, session, catalogScope, reloadNonce]);
 
   useEffect(() => {
+    if (keptRequest.current === browseRequestKey) { currentBrowseRequest.current = browseRequestKey; return; }
+    keptRequest.current = null;
     let alive = true;
     currentBrowseRequest.current = browseRequestKey;
     setLoading(true);
@@ -746,7 +754,14 @@ export function LibraryScreen({
               {visibleItems.length ? (
                 <div className="library-grid">
                   {visibleItems.map((item) => (
-                    <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => { browseReturnTargets.set(surfaceKey, item.Id); if (genreRow && selectedGenre) genreSelections.set(surfaceKey, selectedGenre); onOpen(item, options); }} variant="browse" />
+                    <MediaCard key={item.Id} session={session} item={item} image={imageUrl(session, item)} onOpen={options => {
+                      rememberLibraryGrid(session, screenKey, {
+                        targetId: item.Id,
+                        choices: { selectedLibraryIds, sort, order, filters, matchAll, namePrefix },
+                        grid: { items: browseItemsRef.current, cursors: browseCursorsRef.current, streams: browseStreamsRef.current, libraryEmpty, scrollTop: resultsRef.current?.scrollTop ?? 0 }
+                      });
+                      onOpen(item, options);
+                    }} variant="browse" />
                   ))}
                 </div>
               ) : <div className="screen-state">{hasMoreBrowseItems ? "Loading library items…" : libraryEmpty === false || (libraryEmpty === null && (catalogGroups.length || namePrefix)) ? "No titles match the current filters." : "This library is empty."}</div>}
