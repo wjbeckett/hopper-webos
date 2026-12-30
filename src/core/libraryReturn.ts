@@ -35,7 +35,7 @@ export type LibraryReturn = { targetId: string; choices: LibraryChoices; grid?: 
 export const LIBRARY_GRID_FRESH_MS = 30 * 60_000;
 
 /**
- * The user state (watched, resume point, favorite, watchlist) published since a library screen last
+ * The user state (watched, resume point, watchlist) published since a library screen last
  * mounted, newest per title. A grid kept for Back misses what changes on the title's page or in the
  * player, because its cards are not mounted to hear it. A library screen mounting clears it
  * (`forgetLibraryGrid`), so it never carries state across profiles. Capped so it can't grow.
