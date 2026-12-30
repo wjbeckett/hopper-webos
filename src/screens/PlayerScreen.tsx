@@ -2012,7 +2012,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (remote) remoteAttemptSent.current = true;
       const start = (subtitle: number | undefined) => {
         const channel = !!channelRef.current;
-        const kept = !channel && !remote;
+        const kept = !channel && !remote && !party;
         const call = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current || channelRef.current ? "client" : "server", undefined, overrides);
         return call(channel ? CHANNEL_START : remote ? { attemptId: attempt, fixedFile: true } : { fixedFile: true })
           .catch(async reason => {
@@ -3637,7 +3637,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // A rung picked on this file keeps the cap it played at; anything else takes Maximum Bitrate (#330).
       const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
       const channel = !!channelRef.current;
-      const kept = !channel && !remote;
+      const kept = !channel && !remote && !partyRef.current;
       const restartStart = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current || channelRef.current ? "client" : "server", cap, overrides);
       const started = await restartStart(channel ? CHANNEL_START : { fixedFile: true }).catch(reason => {
         if (!kept || unmounted.current || restartId.current !== id || !(reason instanceof PlaybackRefused)) throw reason;

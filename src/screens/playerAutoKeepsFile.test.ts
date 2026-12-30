@@ -115,4 +115,11 @@ describe("ordinary starts keep the file and fall back on refusal (#749)", () => 
     await wait(10_000);
     expect(overrides()).toEqual([{ attemptId: attempt, fixedFile: true }, { fixedFile: true }]);
   });
+
+  it("does not retry a Watch Party start refused with PlaybackRefused", async () => {
+    vi.mocked(startPlaybackV3).mockRejectedValueOnce(new PlaybackRefused("No.", "transcode_disabled"));
+    await open({ party: { roomId: "r1", revision: 2, fileId: 1 }, choices: { fileId: 1 } });
+    expect(overrides()).toHaveLength(1);
+    expect(overrides()).not.toContain(undefined);
+  });
 });
