@@ -1163,7 +1163,6 @@ export function SettingsScreen({
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
           {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
-          {deviceToggle("player.true_black_bars", "True Black Bars")}
         </section>
       );
     }
@@ -1830,9 +1829,8 @@ export function SettingsScreen({
       case "player.dolby_vision_enabled":
       case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
       case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
-      case "player.true_black_bars": return "Silo stops drawing the bars around the picture. Try it if they look grey in HDR.";
       case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
-      case "playback-advanced": return "HDR, Dolby Vision and black bars.";
+      case "playback-advanced": return "HDR and Dolby Vision.";
       case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
       case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
