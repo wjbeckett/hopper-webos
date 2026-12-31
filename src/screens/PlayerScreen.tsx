@@ -101,6 +101,8 @@ import { chapterAt, chaptersHavePictures, chapterTitle, menuBelow } from "../cor
 import { endsWithPage } from "../core/filmEnding";
 import { placeViewerSeek, ReplacementSeeks, type Replacement } from "../core/replacementSeek";
 import { movePictureRows } from "../navigation/pictureRows";
+import { pageStep, scrollEdges } from "../navigation/scrollEdges";
+import { scrollBehavior } from "../core/reduceMotion";
 import { savedStart } from "../core/onDeckPick";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, upNextHeading, upNextEmptyText, type NextLookup, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
@@ -4170,9 +4172,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         }
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
           event.preventDefault(); event.stopPropagation();
-          if (event.repeat) return;
           const pane = document.querySelector<HTMLElement>(`[data-hud-pane="${snapshot.hudTab}"]`);
           const rows = Array.from(pane?.querySelectorAll<HTMLElement>("[data-tv-focusable='true']:not([disabled])") ?? []).filter(row => row.offsetParent !== null);
+          // A pane with nothing to focus, as Stats is, scrolls by most of a page; a held key keeps going (#766).
+          if (pane && !rows.length) {
+            pane.scrollBy({ top: pageStep(pane.clientHeight, event.key === "ArrowDown" ? 1 : -1), behavior: event.repeat ? "auto" : scrollBehavior() });
+            return;
+          }
+          if (event.repeat) return;
           const index = rows.indexOf(document.activeElement as HTMLElement);
           if (index < 0) rows[0]?.focus();
           else rows[event.key === "ArrowDown" ? index + 1 : index - 1]?.focus();
@@ -4559,6 +4566,30 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // (effective_recipe, else the audio claim). The source codec is only right for direct play; when
   // the server converts the audio (server_transcode_hls) it showed DTS or TrueHD the TV never got (#100).
   const deliveredAudioCodec = (plan?.effective_recipe?.audio_codec || plan?.claims?.audio?.codec || (isDirectPlay(plan) ? selectedAudioTrack?.codec || playingFile?.codec_audio : undefined))?.toUpperCase();
+  // Stats has no scroll bar and nothing to focus (#766): its card fades at an edge with more past it.
+  // The live numbers and the delivery reasons change its height while it is open, so it is read again then.
+  const statsOpen = panel != null && hudTab === "Stats";
+  useLayoutEffect(() => {
+    if (!statsOpen) return;
+    const card = document.querySelector<HTMLElement>(`.player-hud-card[data-hud-pane="Stats"]`);
+    if (!card) return;
+    const sync = () => {
+      const edges = scrollEdges(card.scrollTop, card.clientHeight, card.scrollHeight);
+      // setAttribute, not toggleAttribute: Chrome 68 lacks it.
+      if (edges.above) card.setAttribute("data-more-above", ""); else card.removeAttribute("data-more-above");
+      if (edges.below) card.setAttribute("data-more-below", ""); else card.removeAttribute("data-more-below");
+    };
+    sync();
+    card.addEventListener("scroll", sync, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    if (observer && card.firstElementChild) observer.observe(card.firstElementChild);
+    return () => {
+      card.removeEventListener("scroll", sync);
+      observer?.disconnect();
+      card.removeAttribute("data-more-above");
+      card.removeAttribute("data-more-below");
+    };
+  }, [statsOpen, plan, playerStats, soundOutputLabel, deliveredAudioCodec]);
   // Language first, as on Details and Android TV: a title is kept only when it adds something (#264).
   const audioTrackDescription = (track: AudioTrack | undefined, index = 0) => track ? audioChoiceLabel(track, index) : "Default";
   const subtitles = plan?.subtitle.inventory ?? [];
