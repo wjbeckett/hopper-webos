@@ -1651,6 +1651,15 @@ textarea:hover:not(:focus) {
   background: rgba(19,20,23,.955);
   box-shadow: 0 48px 160px rgba(0,0,0,.6);
 }
+/* Stats scrolls with Up and Down and has no scroll bar, so its top and bottom edges fade into the card while more lies past them (#766).
+   PlayerScreen sets data-more-above and data-more-below. The fade is a pair of sticky strips, not a mask: a mask would take the card's border and shadow with it.
+   The strips have no net height (the margins cancel it), so showing and hiding them moves nothing. Sticky offsets count from inside the card's padding (40px above, 36px below), so the negative offsets bring the strips to its edges. */
+.player-hud-card[data-hud-pane="Stats"]::before,
+.player-hud-card[data-hud-pane="Stats"]::after { content: ""; display: block; position: sticky; z-index: 1; height: 56px; visibility: hidden; pointer-events: none; }
+.player-hud-card[data-hud-pane="Stats"]::before { top: -40px; margin-bottom: -56px; background: linear-gradient(to bottom, rgba(19,20,23,.955), rgba(19,20,23,0)); }
+.player-hud-card[data-hud-pane="Stats"]::after { bottom: -36px; margin-top: -56px; background: linear-gradient(to top, rgba(19,20,23,.955), rgba(19,20,23,0)); }
+.player-hud-card[data-hud-pane="Stats"][data-more-above]::before,
+.player-hud-card[data-hud-pane="Stats"][data-more-below]::after { visibility: visible; }
 .player-hud-list { max-height: 592px; overflow-y: auto; }
 /* No scroll bars anywhere in the player (#731): its lists scroll with focus, as every other list in the app does. */
 .player-shell * { scrollbar-width: none; }
