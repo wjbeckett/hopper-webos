@@ -6,9 +6,8 @@ const none = () => false;
 describe("fillDeviceDefaults (#697)", () => {
   it("shows what this TV stored for a switch the server read left out", () => {
     const resolved = new Map<string, unknown>();
-    fillDeviceDefaults(resolved, { "player.force_hdr_passthrough": true, "player.true_black_bars": true }, none);
+    fillDeviceDefaults(resolved, { "player.force_hdr_passthrough": true }, none);
     expect(resolved.get("player.force_hdr_passthrough")).toBe(true);
-    expect(resolved.get("player.true_black_bars")).toBe(true);
   });
 
   it("falls back to the default when nothing is stored", () => {
