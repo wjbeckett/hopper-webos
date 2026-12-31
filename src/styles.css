@@ -1652,6 +1652,9 @@ textarea:hover:not(:focus) {
   box-shadow: 0 48px 160px rgba(0,0,0,.6);
 }
 .player-hud-list { max-height: 592px; overflow-y: auto; }
+/* No scroll bars anywhere in the player (#731): its lists scroll with focus, as every other list in the app does. */
+.player-shell * { scrollbar-width: none; }
+.player-shell ::-webkit-scrollbar { display: none; }
 .player-hud-video-grid { display: grid; grid-template-columns: minmax(0, 33fr) minmax(0, 38fr); gap: var(--space-48); }
 .player-hud-video-grid > div { min-width: 0; }
 .player-hud-video-grid .option-row { min-height: 68px; margin: 0 0 12px; padding: 14px 20px; border-radius: var(--radius-16); }
