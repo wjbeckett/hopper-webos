@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsScreen } from "./SettingsScreen";
 
-const playback = vi.hoisted(() => ({ loadPreferredResolution: vi.fn(), loadSavedBitrateCap: vi.fn() }));
+const playback = vi.hoisted(() => ({ loadPreferredResolution: vi.fn(), setSavedBitrateCap: vi.fn() }));
 vi.mock("../api/playback", async importOriginal => ({ ...(await importOriginal<typeof import("../api/playback")>()), ...playback }));
 vi.mock("../components/LicensesDialog", () => ({ LicensesDialog: () => null }));
 
@@ -13,45 +13,88 @@ const RESOLUTION = "playback.preferred_quality";
 const BITRATE = "playback.max_bitrate_kbps";
 let root: Root;
 let host: HTMLElement;
-/** Whether this TV still overrides the two settings, as the server would answer. */
-let overridden: boolean;
+let resolutionOverridden: boolean;
+let bitrateOverride: number | null | undefined;
+let profileBitrate: number | null;
+let mutationError: { status: number; code: string; message: string } | undefined;
+
+const session = { serverUrl: "https://silo.test", accessToken: "a", userId: "1", username: "viewer", profileId: "p" };
+const nothing = () => undefined;
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+async function mountSettings() {
+  root = createRoot(host);
+  await act(async () => { root.render(createElement(SettingsScreen, { session, onSignOut: nothing, onSignOutAccount: nothing, onChangeAccount: nothing, onChangeServer: nothing, onSwitchProfile: nothing })); });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  await act(async () => { host.querySelector<HTMLElement>("[data-settings-category='playback']")!.focus(); });
+}
 
 beforeEach(async () => {
-  overridden = true;
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  resolutionOverridden = true;
+  bitrateOverride = 4000;
+  profileBitrate = 40000;
+  mutationError = undefined;
   playback.loadPreferredResolution.mockReset();
-  playback.loadSavedBitrateCap.mockReset();
+  playback.setSavedBitrateCap.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (init?.method === "DELETE") overridden = false;
+    if (init?.method === "PUT" || init?.method === "DELETE") {
+      if (mutationError) return json(mutationError, mutationError.status);
+      if (url.includes(BITRATE)) {
+        if (init.method === "PUT") {
+          bitrateOverride = JSON.parse(String(init.body)).value;
+        } else {
+          if (bitrateOverride === undefined) return json({ code: "not_found", message: "No value is set at this scope" }, 404);
+          bitrateOverride = undefined;
+        }
+      } else if (url.includes(RESOLUTION) && init.method === "DELETE") {
+        resolutionOverridden = false;
+      }
+    }
     const scopes = ["profile", "profile_device"];
     const body = url.includes("/settings/contract") ? {
       revision: 20, option_sets: {},
       definitions: [
         { key: RESOLUTION, label: "Resolution", value_schema: { type: "string" }, allowed_scopes: scopes },
-        { key: BITRATE, label: "Maximum Bitrate", value_schema: { type: "integer" }, allowed_scopes: scopes }
+        { key: BITRATE, label: "Maximum Bitrate", unit: "kbps", value_schema: { type: "integer", nullable: true, minimum: 100, maximum: 200000 }, allowed_scopes: scopes }
       ]
     } : url.includes("/settings/values/effective") ? {
-      items: overridden
-        ? [{ key: RESOLUTION, value: "720p", source: "profile_device" }, { key: BITRATE, value: 4000, source: "profile_device" }]
-        : [{ key: RESOLUTION, value: "2160p", source: "profile" }, { key: BITRATE, value: 40000, source: "profile" }]
+      items: [
+        { key: RESOLUTION, value: resolutionOverridden ? "720p" : "2160p", source: resolutionOverridden ? "profile_device" : "profile" },
+        { key: BITRATE, value: bitrateOverride === undefined ? profileBitrate : bitrateOverride, source: bitrateOverride === undefined ? "profile" : "profile_device" }
+      ]
     } : {};
-    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    return json(body);
   }));
   host = document.body.appendChild(document.createElement("div"));
-  root = createRoot(host);
-  const session = { serverUrl: "https://silo.test", accessToken: "a", userId: "1", username: "viewer", profileId: "p" };
-  const nothing = () => undefined;
-  await act(async () => { root.render(createElement(SettingsScreen, { session, onSignOut: nothing, onSignOutAccount: nothing, onChangeAccount: nothing, onChangeServer: nothing, onSwitchProfile: nothing })); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  await act(async () => { host.querySelector<HTMLElement>("[data-settings-category='playback']")!.focus(); });
+  await mountSettings();
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => {
+  await act(async () => root.unmount());
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  host.remove();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
-async function useProfileSetting(key: string) {
+async function openPicker(key: string) {
   await act(async () => { host.querySelector<HTMLElement>(`[data-setting-key='${key}']`)!.click(); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  const choice = Array.from(document.querySelectorAll<HTMLElement>(".settings-picker button")).find(button => button.textContent?.includes("Use profile setting"));
+}
+
+function pickerChoice(label: string) {
+  return Array.from(document.querySelectorAll<HTMLElement>(".settings-picker button")).find(button => button.textContent?.trim() === label);
+}
+
+async function pickSetting(key: string, label: string) {
+  await openPicker(key);
+  const choice = pickerChoice(label);
   expect(choice).toBeDefined();
   await act(async () => { choice!.click(); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
@@ -59,14 +102,77 @@ async function useProfileSetting(key: string) {
 
 describe("Use profile setting reaches the next video (#698)", () => {
   it("reloads the Resolution playback starts with", async () => {
-    await useProfileSetting(RESOLUTION);
-    expect(overridden).toBe(false);
+    await pickSetting(RESOLUTION, "Use profile setting");
+    expect(resolutionOverridden).toBe(false);
     expect(playback.loadPreferredResolution).toHaveBeenCalled();
   });
 
   it("reloads the Maximum Bitrate cap playback sends", async () => {
-    await useProfileSetting(BITRATE);
-    expect(overridden).toBe(false);
-    expect(playback.loadSavedBitrateCap).toHaveBeenCalled();
+    await pickSetting(BITRATE, "Use profile setting");
+    expect(bitrateOverride).toBeUndefined();
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(40000);
+  });
+});
+
+
+describe("Maximum Bitrate (#759)", () => {
+  it("saves No limit when the TV already inherits an unlimited cap", async () => {
+    bitrateOverride = undefined;
+    profileBitrate = null;
+    await act(async () => root.unmount());
+    await mountSettings();
+
+    await pickSetting(BITRATE, "No limit");
+    expect(bitrateOverride).toBeNull();
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(null);
+    expect(document.body.textContent).not.toContain("Couldn't save this setting.");
+  });
+
+  it.each([undefined, 4000])("saves No limit over a finite profile cap with device override %s", async initial => {
+    bitrateOverride = initial;
+    await act(async () => root.unmount());
+    await mountSettings();
+
+    await pickSetting(BITRATE, "No limit");
+    expect(bitrateOverride).toBeNull();
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(null);
+
+    await act(async () => root.unmount());
+    await mountSettings();
+    await openPicker(BITRATE);
+    expect(pickerChoice("No limit")?.classList.contains("is-selected")).toBe(true);
+    expect(pickerChoice("Use profile setting")?.classList.contains("is-selected")).toBe(false);
+  });
+
+  it("restores a finite profile cap after choosing No limit", async () => {
+    await pickSetting(BITRATE, "No limit");
+    await pickSetting(BITRATE, "Use profile setting");
+    expect(bitrateOverride).toBeUndefined();
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(40000);
+    await openPicker(BITRATE);
+    expect(pickerChoice("Use profile setting")?.classList.contains("is-selected")).toBe(true);
+  });
+
+  it("refreshes inheritance when the override was already removed", async () => {
+    bitrateOverride = undefined;
+    await pickSetting(BITRATE, "Use profile setting");
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(40000);
+    expect(document.body.textContent).not.toContain("Couldn't reset this setting.");
+  });
+
+  it("restores the previous choice when the No limit write is refused", async () => {
+    mutationError = { status: 403, code: "forbidden", message: "Profile cannot write this setting" };
+    await pickSetting(BITRATE, "No limit");
+    expect(bitrateOverride).toBe(4000);
+    expect(playback.setSavedBitrateCap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Couldn't save this setting.");
+  });
+
+  it("shows an error when the server no longer knows the setting", async () => {
+    mutationError = { status: 404, code: "unknown_setting", message: "Unknown setting" };
+    await pickSetting(BITRATE, "Use profile setting");
+    expect(bitrateOverride).toBe(4000);
+    expect(playback.setSavedBitrateCap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Couldn't reset this setting.");
   });
 });

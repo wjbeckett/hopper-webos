@@ -9,12 +9,12 @@ import { playbackSummaryLines } from "../core/playbackSummary";
 import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
-import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { clearDeviceSettingOverride, clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
 import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap, setSavedBitrateCap } from "../api/playback";
 import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
@@ -170,6 +170,7 @@ const ROW_KEYS: Record<string, string[]> = {
   "theme-music": ["ui.theme_music_enabled", "ui.theme_music_loop"]
 };
 const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
+const MAX_BITRATE_KEY = "playback.max_bitrate_kbps";
 const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
@@ -733,7 +734,7 @@ export function SettingsScreen({
       return true;
     }
     try {
-      if (value == null) await clearSetting(session, definition);
+      if (value == null && definition.key !== MAX_BITRATE_KEY) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
       // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
@@ -821,15 +822,23 @@ export function SettingsScreen({
       const effective = await getEffectiveSettings(session, [key]);
       if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
+      if (key === MAX_BITRATE_KEY && entry) setSavedBitrateCap(entry.value);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
       mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
       setSources(current => new Map(current).set(key, entry?.source ?? ""));
-    } catch { /* keep the optimistic value */ }
+    } catch (reason) {
+      if (key === MAX_BITRATE_KEY && (writeGeneration.current.get(key) ?? 0) === started) {
+        setError(errorText(reason, "Couldn't refresh Maximum Bitrate."));
+      }
+    }
   }
 
   /** Resolves true once the value is saved; a refused write has already put up its error. */
   async function savePlaybackSetting(definition: SettingDefinition, value: unknown): Promise<boolean> {
-    const saved = await savePlaybackSettingValue(definition, value);
+    const generation = bumpWrite(definition.key);
+    const saved = await savePlaybackSettingValue(definition, value, generation);
+    if (!saved || writeGeneration.current.get(definition.key) !== generation) return saved;
+    if (definition.key === MAX_BITRATE_KEY) await refreshPlaybackValue(definition.key);
     playbackSettingChanged(definition.key);
     return saved;
   }
@@ -838,24 +847,25 @@ export function SettingsScreen({
   function playbackSettingChanged(key: string) {
     // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
     if (key === "playback.preferred_quality") void loadPreferredResolution(session);
-    // Every video start sends Maximum Bitrate as its cap (#330).
-    if (key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
     // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
     if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
   }
 
-  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown): Promise<boolean> {
+  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown, generation: number): Promise<boolean> {
     const key = definition.key;
-    bumpWrite(key);
     if (layered(key)) {
+      // A null bitrate is an explicit unlimited cap, even above a finite profile cap (#759).
+      const clearsOverride = value == null && key !== MAX_BITRATE_KEY;
       const previous = values.get(key);
       const previousSource = sources.get(key);
       setValues(current => new Map(current).set(key, value));
-      setSources(current => new Map(current).set(key, value == null ? "" : "profile_device"));
+      setSources(current => new Map(current).set(key, clearsOverride ? "" : "profile_device"));
+      setError("");
       try {
-        if (value == null) await clearScopedSetting(session, key, "profile_device");
+        if (clearsOverride) await clearScopedSetting(session, key, "profile_device");
         else await putScopedSetting(session, key, "profile_device", value);
       } catch (reason) {
+        if (writeGeneration.current.get(key) !== generation) return false;
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
         setError(errorText(reason, "Couldn't save this setting."));
@@ -875,14 +885,16 @@ export function SettingsScreen({
   }
 
   async function useProfileSetting(key: string): Promise<boolean> {
-    bumpWrite(key);
+    const generation = bumpWrite(key);
+    setError("");
     try {
-      await clearScopedSetting(session, key, "profile_device");
+      await clearDeviceSettingOverride(session, key);
+      if (writeGeneration.current.get(key) !== generation) return true;
       playbackSettingChanged(key);
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
-      setError(errorText(reason, "Couldn't reset this setting."));
+      if (writeGeneration.current.get(key) === generation) setError(errorText(reason, "Couldn't reset this setting."));
       return false;
     }
   }
@@ -925,7 +937,7 @@ export function SettingsScreen({
         // A newer key is read on its own, and that read may have failed: confirm its source
         // before deciding there is nothing to clear, or the reset would report success over it.
         const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
-        if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
+        if (source === "profile_device" || source === "device") await clearDeviceSettingOverride(session, definition.key);
         if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
       const effective = await getEffectiveSettings(session, allKeys);
