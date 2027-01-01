@@ -114,7 +114,11 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
           }
         } else page = await first();
         if (!page || token !== generation.current) return null;
-        return accept(joinLineup(page, previous ?? undefined, append));
+        const joined = joinLineup(page, previous ?? undefined, append);
+        const latest = anchorRef.current();
+        if (append && "around" in latest && lineupRow(previous, latest.around) != null
+          && lineupRow(joined, latest.around) == null) return previous;
+        return accept(joined);
       } catch (cause) {
         if (token === generation.current) setFailure(cause);
         return null;

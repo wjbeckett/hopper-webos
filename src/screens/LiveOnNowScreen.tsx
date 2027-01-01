@@ -59,7 +59,7 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
   useEffect(() => {
     const near = lineup?.pages.filter(page => at >= page.offset - 8 && at < page.offset + page.items.length + 8);
     const due = near && lineup ? onNowRefreshAt(near.flatMap(page => page.items), Date.now() + clockOffset) - clockOffset : Date.now() + RETRY_MS;
-    const delay = Math.max(failure ? RETRY_MS : 1000, due - Date.now());
+    const delay = failure ? RETRY_MS : Math.max(1000, due - Date.now());
     const deadline = Date.now() + delay;
     const refreshNow = () => {
       if (document.hidden) return;
