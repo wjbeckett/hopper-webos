@@ -1,3 +1,4 @@
+import { isVideoPart, MULTIPART_VIDEO_FEATURE, multipartStartFields } from "../core/multipartVideo";
 import { profileScope } from "../core/profileScope";
 import { localDolbyVisionEnabled, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
@@ -31,7 +32,7 @@ export type WatchDetail = { readAt?: number; effective_subtitle_language?: strin
  * One edition of a title as the server orders them (#228): `playback_variants[0]` is the edition the
  * server recommends for this viewer, and each part's `versions` are in its preference order.
  */
-export type PlaybackVariant = { variant_id: string; edition_key?: string; edition_raw?: string; default_file_id?: string; parts: Array<{ part_index: number; default_file_id?: string; versions: Array<{ file_id: number | string }> }> };
+export type PlaybackVariant = { variant_id: string; edition_key?: string; edition_raw?: string; default_file_id?: string; parts: Array<{ part_index: number; total_duration_seconds?: number; default_file_id?: string; versions: Array<{ file_id: number | string }> }> };
 /**
  * Why a plan failed, for a `failure_recovery` replan (FailureV3). Classifications follow Android
  * TV's: decoder_failure, http_failure, source_unavailable, transport_stall, player_failure.
@@ -796,6 +797,11 @@ function autoFile(candidates: FileVersion[], cap: number, serverOrdered = false)
   return known.find(version => resolutionHeight(version.resolution) === lowest);
 }
 
+/** Choose among the server-ordered copies of one part, using the profile's resolution cap. */
+export function autoVideoPart(versions: FileVersion[]) {
+  return autoFile(versions, autoCap(), true)!;
+}
+
 /** The file Auto picks in `edition` on this device, for this profile. */
 export function editionAutoVersion(edition: PlaybackEdition) {
   return autoFile(edition.versions, autoCap(), edition.serverOrdered);
@@ -951,8 +957,8 @@ export function getTrickplay(session: Session, itemId: string, fileId?: number):
   return optionalSiloJson(session, `/watch/${encodeURIComponent(itemId)}/trickplay${fileId ? `?file_id=${encodeURIComponent(String(fileId))}` : ""}`);
 }
 
-export function getMarkers(session: Session, itemId: string): Promise<FileMarkers | null> {
-  return optionalSiloJson(session, `/markers/items/${encodeURIComponent(itemId)}`);
+export function getMarkers(session: Session, itemId: string, fileId?: number): Promise<FileMarkers | null> {
+  return optionalSiloJson(session, fileId == null ? `/markers/items/${encodeURIComponent(itemId)}` : `/markers/files/${encodeURIComponent(String(fileId))}`);
 }
 
 /*
@@ -1058,7 +1064,7 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * What a start for another device changes (#526): the server's own `playback_attempt_id`, and the
  * requested file or none. Passed with the call, so Watch Party's `pinMediaFile` is left alone.
  */
-export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean; origin?: "tv" };
+export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean; origin?: "tv"; multipartVideo?: boolean };
 
 /**
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
@@ -1103,7 +1109,12 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar, capabilities.truehd), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
+  const { features: multipartFeatures, ...position } = multipartStartFields(
+    remote?.multipartVideo === true && progress === "server" && isVideoPart(version)
+      && (capabilityFeatures.get(session.serverUrl) ?? []).includes(MULTIPART_VIDEO_FEATURE),
+    startPosition, detail.user_data?.position_seconds
+  );
+  const body = { installation_id: installationId, protocol_version: 3, client_features: [...clientFeatures(capabilities.soundbar, capabilities.truehd), ...multipartFeatures], ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, ...position, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);

@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invalidateWatchDetail, type FileVersion, type WatchDetail } from "../api/playback";
+import { MULTIPART_VIDEO_FEATURE, videoLength, videoParts, videoPosition, videoSeek } from "../core/multipartVideo";
+import type { Session, SiloItem } from "../types";
+import { PlayerScreen } from "./PlayerScreen";
+
+vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
+vi.mock("../core/bandwidthProbe", async original => ({ ...await original<object>(), speedTestSettled: async () => undefined }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const item: SiloItem = { Id: "m692", Name: "Split film", Type: "Movie" };
+const moviePart = (file_id: number, presentation_part_index: number, duration_seconds: number, edition_key = "theatrical"): FileVersion => ({
+  file_id, presentation_part_index, duration_seconds, edition_key, presentation_group_key: edition_key,
+  presentation_kind: "multipart_movie", presentation_part_total: 2, resolution: "1080p", codec_video: "h264"
+});
+const first = moviePart(11, 1, 100);
+const second = moviePart(12, 2, 80);
+const otherCut = moviePart(21, 1, 300, "extended");
+const otherEnd = moviePart(22, 2, 320, "extended");
+const watch: WatchDetail = {
+  content_id: item.Id, title: item.Name, versions: [first, second, otherCut, otherEnd],
+  user_data: { position_seconds: 128 },
+  playback_variants: [
+    { variant_id: "a", edition_key: "theatrical", parts: [{ part_index: 1, versions: [{ file_id: "11" }] }, { part_index: 2, versions: [{ file_id: "12" }] }] },
+    { variant_id: "b", edition_key: "extended", parts: [{ part_index: 1, versions: [otherCut] }, { part_index: 2, versions: [otherEnd] }] }
+  ]
+};
+
+type Payload = { file_id: number; client_features: string[]; start_position?: number; progress_persistence?: string };
+type Sample = { path: string; body: Record<string, unknown> };
+const onEnded = vi.fn();
+const onBack = vi.fn();
+let startRequests: Payload[];
+let progress: Sample[];
+let stops: Sample[];
+let session: Session;
+let profile = 0;
+let supported: boolean;
+let startAnswer: (payload: Payload, number: number) => Response | Promise<Response>;
+let host: HTMLDivElement;
+let root: Root;
+let ended: boolean;
+const video = () => host.querySelector("video")!;
+const slider = () => host.querySelector('[role="slider"]')!;
+const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+const startPlan = (file: number, n: number, offset: number) => json({
+  outcome: "playable", playback_plan: {
+    protocol_version: 3, plan_id: `P${n}`, plan_attempt_key: `P${n}`, session_id: `S${n}`,
+    delivery: "server_remux_progressive", effective_media_file_id: String(file),
+    stream: { url: `/s/${file}-${n}.mp4`, protocol: "http" },
+    timeline: { source_start_seconds: offset, player_start_seconds: 0, timeline_offset_seconds: offset, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: offset, seek_window_end_seconds: null },
+    selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: []
+  }
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  session = { serverUrl: `https://silo-${++profile}.test`, userId: "u", profileId: "p", accessToken: "t", username: "u" } as Session;
+  localStorage.clear();
+  invalidateWatchDetail(item.Id);
+  ended = false;
+  supported = true;
+  startRequests = [];
+  stops = [];
+  progress = [];
+  onEnded.mockClear();
+  onBack.mockClear();
+  startAnswer = (payload, n) => payload.start_position === undefined ? startPlan(12, n, 28) : startPlan(payload.file_id, n, payload.start_position);
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/playback/capabilities")) return json({ installation_id: "i", features: supported ? [MULTIPART_VIDEO_FEATURE] : [] });
+    if (path.endsWith(`/watch/${item.Id}`)) return json(watch);
+    if (path.endsWith("/playback/start")) {
+      const payload = JSON.parse(String(init?.body)) as Payload;
+      startRequests.push(payload);
+      return startAnswer(payload, startRequests.length);
+    }
+    if (/\/playback\/S\d+\/progress$/.test(path)) progress.push({ path, body: JSON.parse(String(init?.body)) });
+    if (/\/playback\/S\d+$/.test(path) && init?.method === "DELETE") stops.push({ path, body: JSON.parse(String(init.body)) });
+    return new Response(null, { status: 404 });
+  }));
+  vi.spyOn(HTMLMediaElement.prototype, "ended", "get").mockImplementation(() => ended);
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  for (const method of ["pause", "load"] as const) vi.spyOn(HTMLMediaElement.prototype, method).mockImplementation(() => undefined);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(100); });
+const open = async (startPosition?: number, resumeSaved?: boolean) => {
+  await act(async () => root.render(createElement(PlayerScreen, { session, item, startPosition, resumeSaved, onEnded, onBack })));
+  await tick();
+};
+const frame = async (localTime: number) => {
+  ended = false;
+  await act(async () => {
+    video().onloadedmetadata?.(new Event("loadedmetadata"));
+    video().currentTime = localTime;
+    video().dispatchEvent(new Event("playing"));
+    video().dispatchEvent(new Event("timeupdate"));
+  });
+};
+const endPart = async (at: number) => {
+  ended = true;
+  await act(async () => {
+    video().currentTime = at;
+    video().dispatchEvent(new Event("ended"));
+    video().dispatchEvent(new Event("ended"));
+  });
+  await tick();
+};
+const seekByPointer = async (percent: number) => {
+  const bar = host.querySelector<HTMLElement>(".scrub-bar")!;
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
+  await act(async () => bar.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: percent })));
+  await tick();
+};
+
+describe("multipart VOD (#692)", () => {
+  it("uses the server's returned part and keeps the seek bar on the item clock", async () => {
+    await open(0, true);
+    expect(startRequests[0]).toMatchObject({ file_id: 11, client_features: expect.arrayContaining([MULTIPART_VIDEO_FEATURE]), progress_persistence: "server" });
+    expect(startRequests[0]).not.toHaveProperty("start_position");
+    expect(video().getAttribute("src")).toContain("/s/12-1.mp4");
+    await frame(5);
+    expect(slider().getAttribute("aria-valuenow")).toBe("133");
+    expect(slider().getAttribute("aria-valuemax")).toBe("180");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(progress[0]).toMatchObject({ body: { position: 33 } });
+    await seekByPointer(50);
+    expect(startRequests[1]).toMatchObject({ file_id: 11, start_position: 90 });
+  });
+
+  it("stops part one once, starts part two at zero and only finishes at its end", async () => {
+    await open(0);
+    expect(startRequests[0]).toMatchObject({ file_id: 11, start_position: 0 });
+    await frame(98);
+    await endPart(100);
+    expect(onEnded).not.toHaveBeenCalled();
+    expect(startRequests).toHaveLength(2);
+    expect(startRequests[1]).toMatchObject({ file_id: 12, start_position: 0, client_features: expect.arrayContaining([MULTIPART_VIDEO_FEATURE]) });
+    expect(stops).toEqual([expect.objectContaining({ path: expect.stringMatching(/S1$/), body: expect.objectContaining({ position: 100 }) })]);
+    await frame(2);
+    expect(slider().getAttribute("aria-valuenow")).toBe("102");
+    await endPart(80);
+    expect(onEnded).toHaveBeenCalledTimes(1);
+    expect(stops[1]).toMatchObject({ path: expect.stringMatching(/S2$/), body: { position: 80 } });
+  });
+
+  it("retries a refused next part without stopping the old part a second time", async () => {
+    startAnswer = (payload, n) => n === 2
+      ? json({ outcome: "refused", terminal: { reason: "transcode_disabled", message: "Conversion is off." } })
+      : startPlan(payload.file_id, n, payload.start_position ?? 0);
+    await open(0);
+    await frame(99);
+    await endPart(100);
+    expect(onEnded).not.toHaveBeenCalled();
+    const retry = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.trim() === "Try Again")!;
+    expect(retry).toBeDefined();
+    await act(async () => retry.click());
+    await tick();
+    expect(startRequests.map(({ file_id, start_position }) => [file_id, start_position])).toEqual([[11, 0], [12, 0], [12, 0]]);
+    expect(stops).toHaveLength(1);
+  });
+
+  it("stops a next part whose answer arrives after unmount", async () => {
+    let answer!: (response: Response) => void;
+    startAnswer = (payload, n) => n === 2
+      ? new Promise(resolve => { answer = resolve; })
+      : startPlan(payload.file_id, n, 0);
+    await open(0);
+    await frame(99);
+    await endPart(100);
+    await act(async () => root.render(null));
+    await act(async () => answer(startPlan(12, 2, 0)));
+    expect(stops.map(stop => stop.path.split("/").pop())).toEqual(["S1", "S2"]);
+    expect(onEnded).not.toHaveBeenCalled();
+  });
+
+  it("keeps legacy playback on a server without the feature", async () => {
+    supported = false;
+    await open(0);
+    expect(startRequests[0]).toMatchObject({ file_id: 11, start_position: 0 });
+    expect(startRequests[0].client_features).not.toContain(MULTIPART_VIDEO_FEATURE);
+    await frame(99);
+    await act(async () => {
+      video().currentTime = 100;
+      video().dispatchEvent(new Event("ended"));
+    });
+    expect(startRequests).toHaveLength(1);
+    expect(onEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the catalog part duration and switches at the exact boundary", () => {
+    const variants = watch.playback_variants!;
+    const [firstPart, secondPart] = variants[0].parts;
+    const detail = { ...watch, playback_variants: [{ ...variants[0], parts: [secondPart, { ...firstPart, total_duration_seconds: 102 }] }, variants[1]] };
+    const parts = videoParts(detail, first)!;
+    expect(videoLength(parts)).toBe(182);
+    expect(videoPosition(parts[1], 5)).toBe(107);
+    expect(videoSeek(parts, 101.9)).toEqual({ index: 0, local: 101.9 });
+    expect(videoSeek(parts, 102)).toEqual({ index: 1, local: 0 });
+    expect(videoSeek(parts, 200)).toEqual({ index: 1, local: 80 });
+    expect(videoParts(detail, otherCut)?.[1].versions).toEqual([otherEnd]);
+    expect(videoParts({ ...detail, playback_variants: [{ ...variants[0], parts: [firstPart] }] }, first)).toBeNull();
+  });
+});

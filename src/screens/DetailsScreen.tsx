@@ -33,7 +33,7 @@ import { hidesEpisodeImage, hidesEpisodeOverview, useEpisodeSpoilerPreferences }
 type Props = {
   session: Session;
   item: SiloItem;
-  onPlay: (startPosition: number | undefined, choices: PlaybackChoices) => void;
+  onPlay: (startPosition: number | undefined, choices: PlaybackChoices, resumeSaved?: boolean) => void;
   /** A pick from the More Like This rail (#177). */
   onOpenSimilar: OpenItem;
   onOpen: OpenItem;
@@ -355,7 +355,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
         {detail.Type !== "AudioBook" && directorCredit && !child ? <div className="details-credit">{`Directed by ${directorCredit}`}</div> : null}
         {hasPlaybackSummary ? <PlaybackSummary session={session} detail={watchDetail} choices={choices} /> : null}
         <div className="details-actions" data-hero-key={detail.Id}>
-          <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} aria-label={audiobook ? audiobookPlayLabel : canResume ? "Resume" : "Play"} onFocus={() => setActiveButton("play")} onClick={() => onPlay(playPosition, choices)}>
+          <button ref={playRef} type="button" data-tv-focusable="true" className={`tv-button ${activeButton === null || activeButton === "play" ? "pin-open" : ""}`} aria-label={audiobook ? audiobookPlayLabel : canResume ? "Resume" : "Play"} onFocus={() => setActiveButton("play")} onClick={() => onPlay(playPosition, choices, !positionCleared && !audiobook)}>
             <PlayIcon />
             <span className="tv-button-label">{audiobook ? audiobookPlayLabel : canResume ? "Resume" : "Play"}</span>
           </button>

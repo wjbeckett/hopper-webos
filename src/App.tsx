@@ -1415,7 +1415,7 @@ export default function App() {
     // The app was left meanwhile: nothing may start playing behind it.
     if (document.hidden) return;
     const back: DetailRoute = from.name === "details" || from.name === "series" || from.name === "boxset" ? { ...from, rowPlace: place } : from;
-    if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, back });
+    if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, resumeSaved: target.item.Type !== "AudioBook", back });
     else showAppNotice(failed || `There's nothing to play for ${item.Name} yet.`);
   }
 
@@ -1975,7 +1975,7 @@ export default function App() {
         restoreExtraKey={route.extraKey}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...pageAsLeft(route), castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
+        onPlayEpisode={(episode, startPosition, choices, resumeSaved) => setRoute({ name: "player", item: episode, startPosition, resumeSaved, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
         onShuffle={startShuffle}
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpenCollection={openItem}
@@ -2019,7 +2019,7 @@ export default function App() {
         restoreExtraKey={route.extraKey}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...pageAsLeft(route), castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: pageAsLeft(route) })}
+        onPlay={(startPosition, choices, resumeSaved) => setRoute({ name: "player", item: route.item, startPosition, resumeSaved, choices, back: pageAsLeft(route) })}
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
