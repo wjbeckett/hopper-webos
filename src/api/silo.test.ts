@@ -18,6 +18,7 @@ vi.mock("../core/secureStore", () => {
   };
 });
 
+const { getCompanionCapability, postCompanionRecap } = await import("./watchCompanion");
 const { getCatalogItem, refreshSession, restoreDefaultProfile } = await import("./silo");
 const { serverRegistry } = await import("../core/serverRegistry");
 const { subscribeSessionExpired } = await import("./connection");
@@ -43,6 +44,32 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("companion token renewal", () => {
+  it.each([false, true])("uses a renewed access token on the next POST (borrowed: %s)", async borrowed => {
+    const saved = signedIn({ profileToken: "saved-proof" });
+    const temporary = borrowed ? { accessToken: "borrowed-access", refreshToken: "borrowed-refresh", ended: false, onRefused: vi.fn() } : undefined;
+    const session = {
+      ...saved, profileId: "request-profile", profileToken: "request-proof", temporary,
+      ...(temporary && { accessToken: temporary.accessToken, refreshToken: temporary.refreshToken })
+    };
+    fetchMock.mockResolvedValueOnce(json({}, 401))
+      .mockResolvedValueOnce(json({ access_token: "renewed-access", refresh_token: "renewed-refresh" }))
+      .mockResolvedValueOnce(json({ state: "available", just_said: true }))
+      .mockResolvedValueOnce(json({ state: "preparing" }, 202));
+
+    await getCompanionCapability(session);
+    await postCompanionRecap(session, "title", { file_id: "7", kind: "previously" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ refresh_token: session.refreshToken });
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({
+      method: "POST", headers: { Authorization: "Bearer renewed-access", "X-Profile-Id": "request-profile", "X-Profile-Token": "request-proof" }
+    });
+    expect(session.accessToken).toBe(borrowed ? "borrowed-access" : "access-1");
+    expect(serverRegistry.sessionFor(saved.serverUrl, saved.userId)?.accessToken).toBe(borrowed ? "access-1" : "renewed-access");
+  });
+});
 
 describe("catalog items", () => {
   it("maps a native episode, with its position as ticks and its progress worked out", async () => {

@@ -1044,17 +1044,22 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return id && !closedSessions.current.has(id) ? id : undefined;
   }
   /** True when the group has the press. `refused`: Silo turned it down. */
-  function groupPress(action: GroupAction, position?: number, refused?: () => void): boolean {
+  function groupPress(action: GroupAction, position?: number, refused?: () => void, applied?: () => void): boolean {
     const id = groupSession();
     const taken = groupControls()?.press(id, {
       action,
       position,
       refused,
+      applied,
       // The server can't be reached: this TV does it alone, if it still plays the same session.
       here: () => {
         if (groupSession() !== id) return;
         if (action === "play") playVideo();
-        else if (action === "pause") pauseVideo();
+        else if (action === "pause") {
+          const wasPlaying = !viewerPaused();
+          pauseVideo();
+          if (wasPlaying) applied?.();
+        }
         else seekToPosition(position!, refused);
       }
     }) ?? false;
@@ -2921,7 +2926,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         // A converted stream carries one audio track: ask for the one chosen since.
         if (switched && !isDirectPlay(next.plan)) void replan({ audio: audioNow, subtitle: next.plan.selected_tracks.subtitle }, true);
         // With another pick waiting, or a picker open again, focus stays where the viewer has it.
-        if (quiet || waitingPicks.current || hudPickerRef.current) return true;
+        if (quiet || waitingPicks.current || hudPickerRef.current || ui.current.panel === "dialogue") return true;
         if (panel && hudTab !== "Audio") {
           // A subtitle row is found by its own track, not by the "current" marker: React may not have
           // moved that marker to the new track by the next frame, which put focus back on the
@@ -3327,7 +3332,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const companionValue = companion?.entry === companionEntry && !session.temporary?.ended ? companion.value : undefined;
   const [dialogue, setDialogue] = useState<Dialogue>({ state: "preparing", lines: [], fallback: false });
   const readerRef = useRef<HTMLElement>(null);
-  const reader = useRef<{ target: string; cancel(): void; pauseIntent?: number; origin: HTMLButtonElement; party: boolean } | null>(null);
+  type Reader = { target: string; cancel(): void; pauseIntent?: number; abandoned?: boolean; origin: HTMLButtonElement; party: boolean };
+  const reader = useRef<Reader | null>(null);
   const readerKeys = useRef(new Set<string>());
   const targetFor = (active: PlaybackState | null | undefined) => JSON.stringify([
     owner, item.Id, active?.playbackAttemptId, active?.plan.session_id, playingFileId(active?.plan, playingFile?.file_id), party?.roomId
@@ -3345,21 +3351,32 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return () => controller.abort();
   }, [companionEntry]);
 
-  function closeReader(line?: DialogueLine, replaced = false) {
+  function resumeReaderPause(open: Reader) {
+    const id = groupSession();
+    if (!id || groupControls()?.transportPending(id) || open.abandoned
+      || open.target !== currentReaderTarget.current() || session.temporary?.ended
+      || !readerMayResume(open.pauseIntent, playIntent.current, viewerPaused(), Boolean(partyRef.current))) return;
+    if (!groupPress("play")) playVideo();
+  }
+
+  function closeReader(line?: DialogueLine, replaced = false, panelGone = false) {
     const open = reader.current;
     if (!open) return;
     reader.current = null;
+    open.abandoned = replaced;
     open.cancel();
     setDialogue({ state: "preparing", lines: [], fallback: false });
-    setPanel(null);
-    ui.current = { ...ui.current, panel: null };
+    if (!panelGone) {
+      setPanel(null);
+      ui.current = { ...ui.current, panel: null };
+    }
     const valid = !replaced && open.target === currentReaderTarget.current() && !session.temporary?.ended;
     if (valid && !open.party && !partyRef.current) {
       const target = line && readerSeek(line, false);
       if (target != null) userSeek(target);
-      if (readerMayResume(open.pauseIntent, playIntent.current, videoRef.current?.paused === true, false)) playVideo();
+      resumeReaderPause(open);
     }
-    if (replaced) return;
+    if (replaced || panelGone) return;
     revealHud();
     if (open.origin.isConnected) open.origin.focus();
     else (transportRef.current?.querySelector<HTMLElement>('[aria-label="Playback"]') ?? null)?.focus();
@@ -3369,9 +3386,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   closeReaderRef.current = closeReader;
   useLayoutEffect(() => {
     if (reader.current && (reader.current.target !== readerTarget || partyLobby || failure || corner || upNextCard || filmEnding.page || !companionEligible)) {
-      closeReaderRef.current(undefined, true);
+      closeReaderRef.current(undefined, true, panel !== "dialogue");
+    } else if (reader.current && panel !== "dialogue") {
+      closeReaderRef.current(undefined, false, true);
     }
-  }, [readerTarget, partyLobby, failure, corner, upNextCard, filmEnding.page, companionEligible]);
+  }, [panel, readerTarget, partyLobby, failure, corner, upNextCard, filmEnding.page, companionEligible]);
   useLayoutEffect(() => () => {
     reader.current?.cancel();
     reader.current = null;
@@ -3394,11 +3413,26 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     setDialogue({ state: "preparing", lines: [], fallback: false });
     ui.current = { ...ui.current, panel: "dialogue" };
     setPanel("dialogue");
-    const ownsPause = readerPause(!video.paused, inParty);
-    if (ownsPause) pauseVideo();
-    const pauseIntent = ownsPause ? playIntent.current : undefined;
-    const open = { target, cancel: () => {}, pauseIntent, origin, party: inParty };
+    const open: Reader = { target, cancel: () => {}, origin, party: inParty };
     reader.current = open;
+    if (readerPause(!viewerPaused(), inParty) && !groupControls()?.transportPending(groupSession())) {
+      const previousIntent = playIntent.current;
+      const pausedForReader = () => {
+        if (open.abandoned || playIntent.current !== previousIntent + 1 || target !== currentReaderTarget.current()
+          || groupControls()?.transportPending(groupSession())) return;
+        const current = reader.current;
+        if (current?.target === target) current.pauseIntent = playIntent.current;
+        else {
+          // Back can close the reader before the group pause reaches this TV.
+          open.pauseIntent = playIntent.current;
+          resumeReaderPause(open);
+        }
+      };
+      if (!groupPress("pause", undefined, undefined, pausedForReader)) {
+        pauseVideo();
+        pausedForReader();
+      }
+    }
     const ownsReader = () => reader.current === open && target === currentReaderTarget.current();
     open.cancel = followDialogue(session, { contentId: item.Id, fileId, at, language: subtitleLanguage }, result => {
       if (ownsReader()) setDialogue(result);
@@ -5010,7 +5044,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // Hidden until the profile's settings are in: an overview that shows and then goes has been read.
   const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
   // Info lies over the bottom of the picture (#453), so the controls and subtitles step out of its way.
-  const infoOpen = panel != null && hudTab === "Info";
+  const infoOpen = panel != null && panel !== "dialogue" && hudTab === "Info";
   const infoFacts = [episodeCode, item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ");
 
   return <main className={["player-shell", subtitleRange === "sdr" ? "" : "player-hdr", corner ? `player-corner player-corner-${cornerView}` : ""].filter(Boolean).join(" ")} data-pause-screen={pauseShown || undefined} data-info={infoOpen || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>

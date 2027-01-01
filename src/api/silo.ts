@@ -73,7 +73,10 @@ export function requestV2<T>(session: Session, path: string, init: RequestInit =
 export async function requestCompanionV2<T>(session: Session, path: string, init: RequestInit) {
   let status = 0;
   let retryAfterSeconds: number | undefined;
-  const data = await requestApi<T>({ ...session }, path, { ...init, cache: "no-store" }, "v2", true, {
+  const snapshot = { ...session };
+  if (snapshot.temporary?.ended) throw authExpired(path);
+  if (snapshot.temporary || (snapshot.userId && snapshot.refreshToken)) adoptRenewedTokens(snapshot);
+  const data = await requestApi<T>(snapshot, path, { ...init, cache: "no-store" }, "v2", true, {
     singleAttempt: init.method === "POST",
     onResponse(response) {
       status = response.status;

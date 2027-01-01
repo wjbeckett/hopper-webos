@@ -6552,6 +6552,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .player-hdr .transport-button { background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 2px rgba(255,255,255,.2); color: #BDBDBD; }
 .player-hdr .transport-button:focus,
 .player-hdr .transport-button:focus:not(.labeled) { background: #BDBDBD; box-shadow: 0 10px 20px rgba(0,0,0,.38); color: #0B0B0C; }
+.player-hdr button.player-dialogue-line:focus,
 .player-hdr .option-row:focus,
 .player-hdr .player-next-up-toggle:focus { background: #BDBDBD; color: #0B0B0C; }
 .player-hdr .player-next-up .tv-button,

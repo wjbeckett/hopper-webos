@@ -45,6 +45,13 @@ export async function companionCapability(session: Session, { fresh = false, sig
   return undefined;
 }
 
+/** Refresh capability when entering a title page and cancel when leaving it. */
+export function checkTitleCompanion(session: Session) {
+  const controller = new AbortController();
+  void companionCapability(session, { fresh: true, signal: controller.signal });
+  return () => controller.abort();
+}
+
 type Grant = {
   phase: "opened" | "recap" | "waiting" | "spent" | "translation" | "closed";
   language?: string;
@@ -155,7 +162,6 @@ export function recentDialogue(lines: DialogueLine[], at: number) {
     && Number.isFinite(line.start_seconds) && line.start_seconds >= 0
     && line.start_seconds <= line.end_seconds && line.end_seconds <= at && line.end_seconds >= at - 30)
     .sort((a, b) => a.end_seconds - b.end_seconds)
-    .filter((line, index, ordered) => index === 0 || ordered[index - 1].text !== line.text)
     .slice(-3);
 }
 

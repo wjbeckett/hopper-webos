@@ -1,3 +1,4 @@
+import { checkTitleCompanion } from "../core/watchCompanion";
 import { useStartArt } from "../core/startArt";
 import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
@@ -78,6 +79,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
   const child = childsApp(session);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, series.Id]);
+  useEffect(() => checkTitleCompanion(session), [session, series.Id]);
   const [seasons, setSeasons] = useState<SiloItem[]>([]);
   const [episodesBySeason, setEpisodesBySeason] = useState<Record<number, SiloItem[]>>({});
   const [loading, setLoading] = useState(true);

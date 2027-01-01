@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { companionCapability, followDialogue, questionSubmission, readerMayResume, readerPause, readerSeek, RecapGrants, withCompanionProgress } from "./watchCompanion";
+import { checkTitleCompanion, companionCapability, followDialogue, questionSubmission, readerMayResume, readerPause, readerSeek, recentDialogue, RecapGrants, withCompanionProgress } from "./watchCompanion";
 import type { Session } from "../types";
 
 const session: Session = { serverUrl: "https://silo.example", userId: "account", username: "viewer", accessToken: "token", profileId: "p" };
@@ -20,6 +20,20 @@ afterEach(() => {
 });
 
 describe("companion capability", () => {
+  it("checks capability again on title entry even when the cache is fresh", async () => {
+    const fetch = mockFetch().mockImplementation(async () => json(enabled));
+    const owner = { ...session, profileId: "title-entry" };
+    await companionCapability(owner);
+    const leave = checkTitleCompanion(owner);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://silo.example/api/v2/capabilities/watch-companion",
+      "https://silo.example/api/v2/capabilities/watch-companion"
+    ]);
+    leave();
+    expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  });
+
   it("caches enabled results for 60 seconds per owner and rechecks on entry", async () => {
     vi.useFakeTimers();
     const fetch = mockFetch().mockImplementation(async () => json(enabled));
@@ -115,6 +129,11 @@ describe("explicit requests", () => {
 });
 
 describe("Just said", () => {
+  it("keeps each occurrence of a repeated line as its own replay target", () => {
+    const cues = [line(40, "No."), line(50, "No."), line(59, "No.")];
+    expect(recentDialogue(cues, 60).map(cue => readerSeek(cue, false))).toEqual([39, 49, 58]);
+  });
+
   it("polls only reads at the same position, waits for Retry-After and keeps the returned language", async () => {
     vi.useFakeTimers();
     const fetch = mockFetch().mockResolvedValueOnce(json({ state: "preparing" }, 7))

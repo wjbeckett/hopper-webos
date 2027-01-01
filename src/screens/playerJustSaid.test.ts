@@ -3,8 +3,15 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startPlaybackV3, replanPlaybackV3 } from "../api/playback";
+import { ApiError } from "../api/errors";
+import type { RemoteOperationRequest, RemoteSnapshot } from "../api/remotePlayback";
+import { registerRemotePlayer } from "../control/hub";
+import { createGroupControls, registerGroupControls } from "../core/remoteGroupControl";
+import { remotePlayerPort } from "../core/remotePlayerPort";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
+
+vi.mock("../control/hub", async original => ({ ...await original<object>(), registerRemotePlayer: vi.fn(() => () => undefined) }));
 
 const party = vi.hoisted(() => ({ active: false }));
 vi.mock("../core/watchParty", async original => ({
@@ -53,6 +60,7 @@ beforeEach(() => {
   party.active = false;
   capability = () => response({ state: "available", just_said: true, recaps: true });
   localStorage.clear();
+  vi.mocked(registerRemotePlayer).mockClear();
   onBack.mockClear();
   dialogue = async () => response({ state: "ready", language: "fr", fallback: true, lines: [{ text: "Bonjour.", start_seconds: 45, end_seconds: 46 }] });
   fetch = vi.fn<typeof globalThis.fetch>(async url => {
@@ -128,6 +136,77 @@ describe("Just said in the player", () => {
     expect(vi.mocked(replanPlaybackV3)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(replanPlaybackV3).mock.calls[0][3]).toBe(44);
     expect(play).not.toHaveBeenCalled();
+  });
+
+  it("shows the reader after opening and closing Info", async () => {
+    await mount();
+    opener().focus();
+    await press("ArrowDown");
+    expect(host.querySelector(".player-shell")?.getAttribute("data-info")).toBe("true");
+    await press("Escape");
+    await act(async () => { opener().click(); });
+    expect(host.querySelector(".player-dialogue")).toBeTruthy();
+    expect(host.querySelector(".player-chrome")?.hasAttribute("data-info")).toBe(false);
+  });
+
+  it("keeps the reader and its pause through a same-session phone quality change", async () => {
+    await mount();
+    const phone = vi.mocked(registerRemotePlayer).mock.lastCall![1];
+    let answer!: (state: Awaited<ReturnType<typeof replanPlaybackV3>>) => void;
+    vi.mocked(replanPlaybackV3).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+    await act(async () => { phone.command({ name: "set_quality", value: "720p" } as never); });
+    paused = false;
+    await act(async () => { opener().click(); });
+    await act(async () => { answer({ plan: { ...plan, plan_id: "p2" }, playbackAttemptId: "a1", planAttemptId: "pa2", quality: "720p" } as never); });
+    expect(host.querySelector(".player-dialogue")?.textContent).toContain("Bonjour.");
+    await act(async () => { video().onloadedmetadata?.(new Event("loadedmetadata")); });
+    expect(paused).toBe(true);
+    await press("Escape");
+    expect(host.querySelector(".player-dialogue")).toBeNull();
+    expect(document.activeElement).toBe(opener());
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["close after pause", "close before pause", "refused"] as const)("uses group transport when %s", async timing => {
+    await mount();
+    const snapshot: RemoteSnapshot = {
+      self_id: "tv", revision: 1, server_ms: 0, groups: [], commands: [], operations: [],
+      devices: [{ id: "tv", name: "TV", platform: "roku", leader: true, group_id: "g", session_id: "s1", content_id: "film", position: 50, paused: false }]
+    };
+    const requests: RemoteOperationRequest[] = [];
+    const controls = createGroupControls({
+      snapshot: () => snapshot,
+      operate: request => {
+        requests.push(request);
+        return timing === "refused" ? Promise.reject(new ApiError({ path: "/group", status: 403 })) : new Promise(() => undefined);
+      },
+      receive: vi.fn(), refresh: vi.fn(), failed: vi.fn(), disabled: vi.fn()
+    });
+    const unregister = registerGroupControls(controls);
+    try {
+      paused = false;
+      await act(async () => { opener().click(); });
+      expect(requests.map(request => request.action)).toEqual(["pause"]);
+      expect(pause).not.toHaveBeenCalled();
+      if (timing !== "close after pause") await press("Escape");
+      expect(play).not.toHaveBeenCalled();
+      if (timing === "refused") {
+        expect(requests).toHaveLength(1);
+        return;
+      }
+      await act(async () => {
+        expect(remotePlayerPort()?.pause(true)).toBe(true);
+        controls.carriedOut(requests[0].id);
+        controls.answered(requests[0].id);
+      });
+      if (timing === "close after pause") await press("Escape");
+      expect(requests.map(request => request.action)).toEqual(["pause", "play"]);
+      expect(pause).toHaveBeenCalledTimes(1);
+      expect(play).not.toHaveBeenCalled();
+    } finally {
+      controls.forget();
+      unregister();
+    }
   });
 
   it("leaves Playback available when the server does not implement the capability", async () => {

@@ -24,6 +24,8 @@ export type GroupPress = {
   here(): void;
   /** The server turned it down, so nothing comes of it. */
   refused?(): void;
+  /** This TV carried out the command. For a pause, only called if playback was running. */
+  applied?(): void;
 };
 
 /** A press the server hasn't answered in this long is carried out here (Android's `REACH_MS`). */
@@ -253,6 +255,7 @@ export function createGroupControls(deps: GroupControlDeps) {
     seekOrigin(sessionId: string | undefined, live: number): number {
       return (groupSource(deps.snapshot(), sessionId) && pending(sessionId, true)?.position) ?? live;
     },
+    transportPending: (sessionId: string | undefined) => Boolean(pending(sessionId, false)),
     /** A Play, Pause or seek of the viewer's for `sessionId` isn't carried out here yet. */
     busy: (sessionId: string) => Boolean(pending(sessionId, false) || pending(sessionId, true)),
     /** A command for a control the viewer at this TV asked for. */
@@ -260,10 +263,11 @@ export function createGroupControls(deps: GroupControlDeps) {
     /** This TV has already gone its own way on `operationId`: its command is not to be run again. */
     bypassed: (operationId: string) => bypassed.includes(operationId),
     /** This TV has done what `operationId` asked of it, so the player says where it is from now on. */
-    carriedOut(operationId: string) {
-      if (sent?.id !== operationId) return;
+    carriedOut(operationId: string, changed = true) {
+      if (sent?.id !== operationId || sent.applied) return;
       sent.applied = true;
       accept(sent);
+      if (changed) sent.press.applied?.();
     },
     /**
      * And has told the server, or tried to: the next press goes now, whatever the other screens still
