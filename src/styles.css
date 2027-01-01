@@ -5035,8 +5035,6 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
 .settings-signout { height: 80px; margin-top: auto; color: #FF453A; }
 .settings-signout .settings-category-text span { font-size: var(--text-28); }
 .settings-signout:focus { color: #B00020; }
-.settings-version { padding: 8px 0 0 24px; font-size: var(--text-28); line-height: 2.25rem; opacity: .7; }
-.settings-rail .settings-version { color: var(--text-soft); }
 
 /* #334: the pane scrolls above Android TV's caption bar, which reserves two lines. */
 .settings-pane { display: flex; flex-direction: column; min-width: 0; height: 100%; overflow: hidden; }

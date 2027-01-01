@@ -12,7 +12,7 @@ import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStor
 import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
 import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
-import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
+import type { SettingDefinition, SettingOption, SettingsContract, SettingValue, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
 import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
 import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
@@ -40,7 +40,7 @@ import { LicensesDialog } from "../components/LicensesDialog";
 import { LoadingState } from "../components/LoadingState";
 import { TvButton } from "../components/TvButton";
 import type { Account, ServerEntry, Session, SiloLibrary } from "../types";
-import { LOCAL_SETTINGS_STORAGE, localSubtitlesAfterSkipBack, setLocalSubtitlesAfterSkipBack } from "../core/playerSettings";
+import { LOCAL_SETTINGS_STORAGE, localPassOutThreshold, localResumeRewindSeconds, nextUpPromptSeconds, localSubtitlesAfterSkipBack, setLocalSubtitlesAfterSkipBack } from "../core/playerSettings";
 import { DEVICE_DEFAULTS, fillDeviceDefaults } from "../core/deviceSettings";
 import { allowedPhones, subscribeAllowedPhones } from "../core/allowedPhones";
 import { forgetRemotePhone } from "../control/hub";
@@ -86,15 +86,15 @@ const categories: Array<{ id: Category; label: string; blurb: string }> = [
   { id: "support", label: "Support & About", blurb: "Diagnostics, version, and legal" }
 ];
 
-type KeyGroup = { title: string; keys: string[]; footer?: string; labels?: Record<string, string>; pills?: string[] };
+type KeyGroup = { title: string; keys: string[]; labels?: Record<string, string>; pills?: string[] };
 
 const keysByCategory: Record<"general" | "subtitles", KeyGroup[]> = {
   general: [
-    { title: "Languages", keys: ["catalog.metadata_language"], labels: { "catalog.metadata_language": "Metadata Language" }, footer: "Fallback language Silo prefers for titles, descriptions, and artwork." },
-    { title: "Features", keys: ["nav.show_audiobooks"], labels: { "nav.show_audiobooks": "Audiobooks" }, footer: "Shows an Audiobooks tab in the top menu when your server has an audiobook library." }
+    { title: "Languages", keys: ["catalog.metadata_language"], labels: { "catalog.metadata_language": "Metadata Language" } },
+    { title: "Features", keys: ["nav.show_audiobooks"], labels: { "nav.show_audiobooks": "Audiobooks" } }
   ],
   subtitles: [
-    { title: "Tracks", pills: ["playback.subtitle_mode"], keys: ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"], labels: { "playback.subtitle_language": "Language", "playback.subtitle_mode": "Behavior", "playback.show_forced_subtitles": "Show Forced Subtitles" }, footer: "Used to pick a matching track when one is available. Forced subtitles cover foreign-language dialogue even when subtitles are off or set to auto." }
+    { title: "Tracks", pills: ["playback.subtitle_mode"], keys: ["playback.subtitle_language", "playback.subtitle_mode", "playback.show_forced_subtitles"], labels: { "playback.subtitle_language": "Language", "playback.subtitle_mode": "Behavior", "playback.show_forced_subtitles": "Show Forced Subtitles" } }
   ]
 };
 
@@ -220,7 +220,7 @@ function choicesFor(definition: SettingDefinition, contract: SettingsContract, c
   if (schema.type === "boolean") {
     return [{ label: "On", value: true }, { label: "Off", value: false }];
   }
-  if (schema.type === "integer" && /^player\.(video|audiobook)_skip_(back|forward)_seconds$/.test(definition.key)) {
+  if (schema.type === "integer" && /^player\.video_skip_(back|forward)_seconds$/.test(definition.key)) {
     return SEEK_CHOICES.map(value => ({ label: `${value} seconds`, value }));
   }
   if (schema.type === "integer") {
@@ -236,7 +236,7 @@ function choicesFor(definition: SettingDefinition, contract: SettingsContract, c
     const step = span <= 31 ? 1 : span <= 60 ? 5 : 10;
     const unit = definition.unit === "seconds" ? " seconds" : "";
     const list: Choice[] = [];
-    for (let value = min; value <= max; value += step) list.push({ label: value === 0 ? "Off" : `${value}${unit}`, value });
+    for (let value = min; value <= max; value += step) list.push({ label: value === 0 ? (definition.key === "playback.next_up_prompt_seconds" ? "At end" : "Off") : `${value}${unit}`, value });
     return list;
   }
   return [];
@@ -285,12 +285,6 @@ function resolutionDescription(value: unknown): string {
   return `Plays the original file up to ${resolutionLabel(normalized)}. Larger files are converted.`;
 }
 
-function qualityDescription(resolution: unknown, maxBitrateKbps: unknown): string {
-  const text = resolutionDescription(resolution);
-  const capped = typeof maxBitrateKbps === "number" && maxBitrateKbps > 0;
-  return capped ? `${text} Files above this bitrate are converted to fit.` : text;
-}
-
 function resumeRewindLabel(seconds: unknown): string {
   const value = typeof seconds === "number" ? seconds : 7;
   return value <= 0 ? "Off" : `${value}s`;
@@ -302,9 +296,9 @@ function passOutThresholdLabel(count: unknown): string {
 }
 
 function nextUpPromptLabel(seconds: unknown): string {
-  const value = typeof seconds === "number" ? seconds : 10;
+  const value = nextUpPromptSeconds(seconds);
   if (value <= 0) return "At end";
-  if (value < 60) return `${value} seconds before end`;
+  if (value < 60 || value % 60 !== 0) return `${value} seconds before end`;
   if (value === 60) return "1 minute before end";
   return `${value / 60} minutes before end`;
 }
@@ -480,7 +474,7 @@ export function SettingsScreen({
   const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
-  const [probeUrl, setProbeUrl] = useState("");
+  const [canTestSpeed, setCanTestSpeed] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testMessage, setTestMessage] = useState("");
   const [localSpeed, setLocalSpeed] = useState("");
@@ -495,6 +489,7 @@ export function SettingsScreen({
   const [bare, setBare] = useState<ReadonlySet<number>>(() => new Set());
   const [libraryChoices, setLibraryChoices] = useState(() => readLibraryChoices(session));
   const [confirmSubtitleReset, setConfirmSubtitleReset] = useState(false);
+  const [confirmPhone, setConfirmPhone] = useState<{ deviceId: string; name: string; index: number } | null>(null);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
   const [logsCleared, setLogsCleared] = useState(false);
   const [resetNotice, setResetNotice] = useState("");
@@ -505,7 +500,7 @@ export function SettingsScreen({
   const railRef = useRef<HTMLDivElement | null>(null);
   const activeServer = serverRegistry.active();
 
-  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", ...TEXT_APPEARANCE_KEYS, "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.dv_profile7_hdr10_fallback", "player.resume_rewind_seconds", "player.passout_threshold", "player.video_skip_back_seconds", "player.video_skip_forward_seconds", "player.audiobook_skip_back_seconds", "player.audiobook_skip_forward_seconds",
+  const allKeys = useMemo(() => [...Object.values(keysByCategory).flat().flatMap(group => group.keys), "ui.card_presentation", "ui.title_art", "ui.theme_music_enabled", "ui.theme_music_loop", ...TEXT_APPEARANCE_KEYS, "playback.subtitle_appearance", "playback.preferred_quality", "playback.max_bitrate_kbps", "playback.audio_language", "playback.buffering_quality_mode", "playback.next_up_prompt_seconds", "playback.intro_skip_mode", "playback.auto_play_next", "playback.auto_skip_credits", "playback.auto_skip_recap", "player.hdr_enabled", "player.dolby_vision_enabled", "player.video_skip_back_seconds", "player.video_skip_forward_seconds",
     // Shown under Playback by hand (not from a contract group), so they must be loaded here too,
     // or both rows start as Off and a press can only ever turn them on.
     "catalog.hide_unwatched_episode_images", "catalog.hide_unwatched_episode_overviews"], []);
@@ -586,8 +581,11 @@ export function SettingsScreen({
   useEffect(() => {
     let alive = true;
     let loaded = false;
-    Promise.all([getSettingsContract(session), getEffectiveSettings(session, allKeys)])
-      .then(async ([loadedContract, effective]) => {
+    getSettingsContract(session)
+      .then(async loadedContract => {
+        if (!alive) return;
+        const keys = effectiveKeys(loadedContract);
+        const effective = keys.length ? await getEffectiveSettings(session, keys) : new Map<string, SettingValue>();
         if (!alive) return;
         loaded = true;
         setLoadError("");
@@ -624,20 +622,24 @@ export function SettingsScreen({
         setPosterSize(cardSize);
         document.documentElement.dataset.posterSize = cardSize;
         setPosterSource(effective.get("ui.card_presentation")?.source ?? "");
-        try {
-          const capabilities = await requestV2<{ features?: string[]; bandwidth_probe_url?: string }>(session, "/playback/capabilities", { headers: { "X-Silo-Device-Id": getDeviceId() } });
-          const probe = capabilities.bandwidth_probe_url ?? "";
-          setProbeUrl(probe);
-          if (capabilities.features?.includes("connection_speed_v1")) {
-            const link = await getPlaybackConnection(session);
-            setConnection(link);
-            setConnectionVisible(true);
-          }
-        } catch {
-          setConnectionVisible(false);
-        }
         const source = effective.get("playback.subtitle_appearance")?.source ?? "";
         setSubtitleDeviceOnly(source === "profile_device" || source === "device");
+        try {
+          const capabilities = await requestV2<{ features?: string[]; bandwidth_probe_url?: string }>(session, "/playback/capabilities", { headers: { "X-Silo-Device-Id": getDeviceId() } });
+          if (!alive) return;
+          if (capabilities.features?.includes("connection_speed_v1")) {
+            const link = await getPlaybackConnection(session);
+            if (!alive) return;
+            // Automatic tests can be disabled independently of the advertised probe.
+            setCanTestSpeed(Boolean(capabilities.bandwidth_probe_url));
+            setConnection(link);
+            setConnectionVisible(true);
+          } else {
+            setConnectionVisible(false);
+          }
+        } catch {
+          if (alive) setConnectionVisible(false);
+        }
       })
       .catch(reason => {
         if (!alive) return;
@@ -721,6 +723,11 @@ export function SettingsScreen({
 
   const definitions = useMemo(() => new Map((contract?.definitions ?? []).map(definition => [definition.key, definition])), [contract]);
 
+  function effectiveKeys(loadedContract: SettingsContract) {
+    const supported = new Set(loadedContract.definitions.filter(definition => !isClientLocal(definition)).map(definition => definition.key));
+    return allKeys.filter(key => supported.has(key));
+  }
+
   async function save(definition: SettingDefinition, value: unknown): Promise<boolean> {
     const previous = values.get(definition.key);
     setValues(current => new Map(current).set(definition.key, value));
@@ -774,7 +781,7 @@ export function SettingsScreen({
       ? RESOLUTION_OPTIONS.map(option => ({ label: option.label, value: option.value, detail: resolutionDescription(option.value) }))
       : choicesFor(definition, contract!, values.get(key), layered);
     const choices: Choice[] = [...lead, ...rest];
-    const stored = key === AUDIO_LANGUAGE_KEY ? audioLanguagePickerValue(values.get(key), { revision: contract!.revision, unsetLabel: definition.unset_label, deviceOverride: layered }) : values.get(key);
+    const stored = key === AUDIO_LANGUAGE_KEY ? audioLanguagePickerValue(values.get(key), { revision: contract!.revision, unsetLabel: definition.unset_label, deviceOverride: layered }) : key === "playback.next_up_prompt_seconds" ? nextUpPromptSeconds(settingValue(key)) : values.get(key);
     setPicker({
       title: pickerTitle(key),
       choices,
@@ -805,7 +812,7 @@ export function SettingsScreen({
   }
 
   function pickerTitle(key: string): string {
-    return key === "playback.preferred_quality" ? "Resolution" : key === "playback.max_bitrate_kbps" ? "Maximum Bitrate" : key === "playback.audio_language" ? "Audio Language" : key === "playback.buffering_quality_mode" ? "Lower quality when buffering" : key === "playback.next_up_prompt_seconds" ? "Show Next Up" : key === "playback.intro_skip_mode" ? "Skip Intros" : key.startsWith("player.video_skip_") || key.startsWith("player.audiobook_skip_") ? `${key.includes("audiobook") ? "Audiobooks" : "Video"} ${key.includes("back") ? "Skip Back" : "Skip Forward"}` : definitions.get(key)?.label ?? key;
+    return key === "playback.preferred_quality" ? "Resolution" : key === "playback.max_bitrate_kbps" ? "Maximum Bitrate" : key === "playback.audio_language" ? "Audio Language" : key === "playback.buffering_quality_mode" ? "Lower quality when buffering" : key === "playback.next_up_prompt_seconds" ? "Show Next Up" : key === "playback.intro_skip_mode" ? "Skip Intros" : key.startsWith("player.video_skip_") ? (key.includes("back") ? "Video Skip Back" : "Video Skip Forward") : definitions.get(key)?.label ?? key;
   }
 
   /** Bumped by every write, so a read that started before it can't overwrite what the viewer chose. */
@@ -887,12 +894,25 @@ export function SettingsScreen({
     }
   }
 
-  function openLocalPicker(key: string, title: string, choices: Choice[]) {
-    setPicker({ title, choices, current: settingValue(key), returnKey: key, onPick: value => { setPicker(null); const definition = definitions.get(key); if (definition) void savePlaybackSetting(definition, value); refocus(key); } });
+  function openLocalPicker(key: string, title: string, choices: Choice[], current: number) {
+    setPicker({
+      title, choices, current, returnKey: key,
+      onPick: value => {
+        setPicker(null);
+        setError("");
+        try {
+          writeLocalSettings({ ...readLocalSettings(), [key]: value });
+          setValues(values => new Map(values).set(key, value));
+        } catch {
+          setError("Couldn't save this setting on this TV.");
+        }
+        refocus(key);
+      }
+    });
   }
 
   async function testSpeed() {
-    if (testing) return;
+    if (!canTestSpeed || testing) return;
     setTesting(true);
     setTestMessage("");
     setLocalSpeed("");
@@ -928,7 +948,7 @@ export function SettingsScreen({
         if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
         if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
-      const effective = await getEffectiveSettings(session, allKeys);
+      const effective = await getEffectiveSettings(session, effectiveKeys(contract!));
       const resolved = new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.value]));
       setSources(new Map(Array.from(effective.entries()).map(([key, entry]) => [key, entry.source ?? ""])));
       const local2 = readLocalSettings();
@@ -1112,18 +1132,18 @@ export function SettingsScreen({
     </>;
   }
 
-  function renderSeekGroup(title: string, media: "video" | "audiobook") {
-    const back = `player.${media}_skip_back_seconds`;
-    const forward = `player.${media}_skip_forward_seconds`;
+  function renderVideoSeekGroup() {
+    const back = "player.video_skip_back_seconds";
+    const forward = "player.video_skip_forward_seconds";
     const supported = definitions.has(back) && definitions.has(forward);
     const seconds = (key: string) => `${settingValue(key)} seconds`;
     return (
       <section className="settings-group">
-        <h3>{title}</h3>
+        <h3>Video</h3>
         {supported ? <>
           {valueRow(back, "Skip Back", seconds(back), () => openSettingPicker(definitions.get(back)!))}
           {valueRow(forward, "Skip Forward", seconds(forward), () => openSettingPicker(definitions.get(forward)!))}
-        </> : <p className="settings-footer">{media === "video" ? "This server uses fixed skip intervals for video. Update the server to choose them for this profile." : "This server does not sync skip intervals. Set them from the audiobook player; they stay on this TV."}</p>}
+        </> : <p className="settings-footer">This server uses fixed skip intervals for video. Update the server to choose them for this profile.</p>}
       </section>
     );
   }
@@ -1151,7 +1171,8 @@ export function SettingsScreen({
     const bufferingMode = settingValue("playback.buffering_quality_mode");
     const limit = connection?.learned_limit ?? null;
     const limitShown = limit != null && (!buffering || bufferingMode !== "never");
-    const dolbyOn = Boolean(settingValue("player.dolby_vision_enabled"));
+    const rewind = localResumeRewindSeconds();
+    const stillWatching = localPassOutThreshold();
     const budgetHidden = (!buffering || bufferingMode === "never") && limit != null;
     const playbackOverridden = PLAYBACK_RESET_KEYS.some(key => layered(key) && isDeviceOverridden(key));
     if (playbackAdvanced) {
@@ -1161,7 +1182,6 @@ export function SettingsScreen({
           {valueRow("playback-advanced-back", "Playback", "", closePlaybackAdvanced)}
           {deviceToggle("player.hdr_enabled", "HDR")}
           {deviceToggle("player.dolby_vision_enabled", "Dolby Vision")}
-          {dolbyOn ? deviceToggle("player.dv_profile7_hdr10_fallback", "Profile 7 HDR10 Fallback") : null}
           {deviceToggle("player.force_hdr_passthrough", "Force HDR Passthrough")}
         </section>
       );
@@ -1176,15 +1196,6 @@ export function SettingsScreen({
           {limitShown ? valueRow("playback-learned-limit", `Limited to ${rateLabel(limit!.kbps)} after buffering${shortDate(limit!.observed_at) ? ` on ${shortDate(limit!.observed_at)}` : ""}`, "Reset", () => void resetLearnedLimitRow()) : null}
           {learnedResetFailed ? <p className="settings-footer">Couldn't reset the limit. Try again.</p> : null}
         </section>
-        {connectionVisible ? (
-          <section className="settings-group">
-            <h3>Connection</h3>
-            {valueRow("playback-connection-speed", "Connection speed", testing ? "Testing..." : probeUrl ? "Test speed" : "", () => void testSpeed())}
-            <p className="settings-footer">{connectionFooter()}</p>
-            {testMessage ? <p className="settings-footer">{testMessage}</p> : null}
-            {connection?.auto_budget_kbps && !budgetHidden ? <p className="settings-footer">Auto plays videos up to {rateLabel(connection.auto_budget_kbps)} without converting them.</p> : null}
-          </section>
-        ) : null}
         <section className="settings-group">
           <h3>Audio & episodes</h3>
           {definitions.has("playback.audio_language") ? valueRow("playback.audio_language", "Audio Language", describe(definitions.get("playback.audio_language")!, settingValue("playback.audio_language"), contract), () => activate(definitions.get("playback.audio_language")!)) : null}
@@ -1194,13 +1205,25 @@ export function SettingsScreen({
             {deviceToggle("playback.auto_skip_recap", "Auto-skip recaps")}
             {useProfileRow("use-profile-playback.auto_skip_recap", "playback.auto_skip_recap", ["playback.auto_skip_recap"])}
           </> : null}
-          {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
-          {layered("playback.auto_skip_credits") && isDeviceOverridden("playback.auto_skip_credits") ? valueRow("use-profile-auto-skip-credits", "Use Profile Setting", "", () => void useProfileSetting("playback.auto_skip_credits")) : null}
-          {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(settingValue("player.resume_rewind_seconds")), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds }))))}
-          {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(settingValue("player.passout_threshold")), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count }))))}
+          {definitions.has("playback.auto_skip_credits") ? <>
+            {deviceToggle("playback.auto_skip_credits", "Skip Credits")}
+            {useProfileRow("use-profile-auto-skip-credits", "playback.auto_skip_credits", ["playback.auto_skip_credits"])}
+          </> : null}
+          {valueRow("player.resume_rewind_seconds", "Rewind on Resume", resumeRewindLabel(rewind), () => openLocalPicker("player.resume_rewind_seconds", "Rewind on Resume", RESUME_REWIND_OPTIONS.map(seconds => ({ label: resumeRewindLabel(seconds), value: seconds })), rewind))}
+          {valueRow("player.passout_threshold", "Still Watching Prompt", passOutThresholdLabel(stillWatching), () => openLocalPicker("player.passout_threshold", "Still Watching Prompt", PASS_OUT_OPTIONS.map(count => ({ label: passOutThresholdLabel(count), value: count })), stillWatching))}
         </section>
-        {renderSeekGroup("Video", "video")}
-        {renderSeekGroup("Audiobooks", "audiobook")}
+        {renderVideoSeekGroup()}
+        {connectionVisible ? (
+          <section className="settings-group">
+            <h3>Connection</h3>
+            {canTestSpeed
+              ? valueRow("playback-connection-speed", "Connection speed", testing ? "Testing..." : "Test speed", () => void testSpeed())
+              : <div className="option-row settings-static"><span>Connection speed</span><strong>Test unavailable</strong></div>}
+            <p className="settings-footer">{connectionFooter()}</p>
+            {testMessage ? <p className="settings-footer">{testMessage}</p> : null}
+            {connection?.auto_budget_kbps && !budgetHidden ? <p className="settings-footer">Auto plays videos up to {rateLabel(connection.auto_budget_kbps)} without converting them.</p> : null}
+          </section>
+        ) : null}
         <section className="settings-group">
           <h3>Advanced</h3>
           {valueRow("playback-advanced", "Advanced", "", () => { setPlaybackAdvanced(true); refocus("playback-advanced-back"); })}
@@ -1383,7 +1406,7 @@ export function SettingsScreen({
           <>
             {segmentedRow("poster-size", "Poster Size", appearanceOptions.posterSize.map(option => ({ label: option.label, value: String(option.value) })), posterSize, value => void chooseAppearance("posterSize", value))}
             <button data-tv-focusable="true" data-setting-key="poster-device-only" className={`option-row settings-row settings-toggle${posterSource === "profile_device" ? " is-on" : ""}`} aria-pressed={posterSource === "profile_device"} onClick={() => void setPosterDeviceOnly(posterSource !== "profile_device")}><span>Only This Device</span><SettingsSwitch on={posterSource === "profile_device"} /></button>
-            {posterSource === "profile_client" ? <button data-tv-focusable="true" className="option-row settings-row" onClick={() => void useProfilePosterDefault()}><span>Use Profile Default</span></button> : null}
+            {posterSource === "profile_client" ? <button data-tv-focusable="true" data-setting-key="poster-profile-default" className="option-row settings-row" onClick={() => void useProfilePosterDefault()}><span>Use Profile Default</span></button> : null}
             {definitions.has("ui.card_overlays_enabled") ? (
               <>
                 {toggleRow("ui.card_overlays_enabled", "Poster Badges", badges.enabled, () => void toggleBadges(!badges.enabled))}
@@ -1427,7 +1450,7 @@ export function SettingsScreen({
         {scale && contract ? segmentedRow("ui.text_scale", "Text Size", choicesFor(scale, contract, values.get(scale.key)).map(choice => ({ label: choice.label, value: String(choice.value) })), String(values.get(scale.key) ?? "default"), value => void savePlaybackSetting(scale, value)) : null}
         {weight ? toggleRow("ui.text_weight", "Bold Text", bold, () => void savePlaybackSetting(weight, bold ? "default" : "strong")) : null}
         {contrast ? toggleRow("ui.high_contrast", "High Contrast", contrastOn, () => void savePlaybackSetting(contrast, !contrastOn)) : null}
-        {useProfileRow("use-profile-text", scale ? "ui.text_scale" : "ui.text_weight", TEXT_APPEARANCE_KEYS)}
+        {useProfileRow("use-profile-text", scale?.key ?? weight?.key ?? "ui.high_contrast", TEXT_APPEARANCE_KEYS)}
         {toggleRow("reduce-motion", "Reduce Motion", reduceMotion, () => { setReduceMotion(!reduceMotion); setReduceMotionState(!reduceMotion); })}
       </section>
     );
@@ -1613,7 +1636,7 @@ export function SettingsScreen({
         {box ? row("backgroundOpacity", "Background Opacity") : null}
         {box ? row("backgroundColor", "Background Color") : null}
         {toggleRow("subtitle-appearance-textOutline", "Text Outline", a.textOutline, () => void chooseAppearance("textOutline", !a.textOutline))}
-        {a.textOutline || a.backgroundStyle === "outline" ? row("textOutlineColor", "Outline Color") : null}
+        {a.textOutline ? row("textOutlineColor", "Outline Color") : null}
         {pills("position", "Position", SUBTITLE_APPEARANCE_CHOICES.position.map(choice => ({ label: choice.label, value: String(choice.value) })))}
         {brightness ? SUBTITLE_RANGES.map(range => <button key={range} data-tv-focusable="true" data-setting-key={`subtitle-brightness-${range}`} className="option-row settings-row" onFocus={() => setBrightnessRange(range)} onClick={() => pickBrightness(range)}><span>{SUBTITLE_RANGE_LABELS[range]} Brightness</span><strong>{brightness.value[range]}%</strong></button>) : null}
         <button data-tv-focusable="true" data-setting-key="subtitle-appearance-reset" className="option-row settings-row settings-destructive" onClick={() => setConfirmSubtitleReset(true)}><span>Reset subtitle style</span></button>
@@ -1666,33 +1689,31 @@ export function SettingsScreen({
           <button data-tv-focusable="true" data-setting-key="diag-clear-logs" className="option-row settings-row" onClick={() => setConfirmClearLogs(true)}><span>Clear Logs</span></button>
           {logsCleared ? <p className="settings-footer">Logs cleared.</p> : null}
         </section>
-        <section className="settings-group">
-          <h3>Privacy</h3>
-          <p className="settings-footer">The Silo maintainer does not accept diagnostic reports from third-party clients. This webOS app does not upload logs.</p>
-        </section>
       </>
     );
   }
 
-  /** The phones allowed to control this TV (#162); OK on one forgets it. */
+  function confirmForgetPhone() {
+    if (!confirmPhone) return;
+    const { deviceId, index } = confirmPhone;
+    setConfirmPhone(null);
+    forgetRemotePhone(deviceId);
+    requestAnimationFrame(() => {
+      const next = document.querySelector<HTMLElement>(`[data-setting-key="phone-${index}"]`)
+        ?? document.querySelector<HTMLElement>(`[data-setting-key="phone-${index - 1}"]`)
+        ?? document.querySelector<HTMLElement>('[data-setting-key="manage-servers"]');
+      next?.focus();
+    });
+  }
+
   function renderPhoneRemote() {
     if (!remoteControlAvailable()) return null;
-    const forget = (deviceId: string, index: number) => {
-      forgetRemotePhone(deviceId);
-      // The row goes away: focus the one that takes its place, else the next control.
-      requestAnimationFrame(() => {
-        const next = document.querySelector<HTMLElement>(`[data-setting-key="phone-${index}"]`)
-          ?? document.querySelector<HTMLElement>(`[data-setting-key="phone-${index - 1}"]`)
-          ?? document.querySelector<HTMLElement>('[data-setting-key="privacy-policy"]');
-        next?.focus({ preventScroll: true });
-      });
-    };
     return (
       <section className="settings-group">
         <h3>Phone Remote</h3>
         {phones.length
           ? phones.map((phone, index) => (
-            <button key={phone.deviceId} data-tv-focusable="true" data-setting-key={`phone-${index}`} className="option-row settings-row" onClick={() => forget(phone.deviceId, index)}>
+            <button key={phone.deviceId} data-tv-focusable="true" data-setting-key={`phone-${index}`} className="option-row settings-row" onClick={() => setConfirmPhone({ deviceId: phone.deviceId, name: phone.name, index })}>
               <span>{phone.name}</span><strong>Forget</strong>
             </button>
           ))
@@ -1727,8 +1748,8 @@ export function SettingsScreen({
           </section>
         ))}
         <section className="settings-group">
-          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeAccount}><span>Change Account</span></button>
-          <button data-tv-focusable="true" className="option-row settings-row" onClick={onChangeServer}><span>Manage Servers</span></button>
+          <button data-tv-focusable="true" data-setting-key="change-account" className="option-row settings-row" onClick={onChangeAccount}><span>Change Account</span></button>
+          <button data-tv-focusable="true" data-setting-key="manage-servers" className="option-row settings-row" onClick={onChangeServer}><span>Manage Servers</span></button>
         </section>
       </>
     );
@@ -1777,65 +1798,101 @@ export function SettingsScreen({
    */
   function captionFor(key: string | null): string | undefined {
     if (!key) return undefined;
-    const group = [...keysByCategory.general, ...keysByCategory.subtitles].find(entry => entry.keys.includes(key));
-    if (group?.footer) return group.footer;
-    if (key === "subtitles-after-skip-back") return "With subtitles off, a skip back of up to 30 seconds shows them until you're past where you were. Kept on this TV.";
-    if (key === "subtitle-match-device") return "Uses this TV's own caption settings instead of the appearance below. Kept on this TV.";
-    if (key === "subtitle-device-only") return subtitleDeviceOnly || brightness?.deviceOnly ? "Style and brightness stay on this device." : "Shared across your devices.";
-    if (key === "subtitle-appearance-reset") return "Restores font, color, background, position, and brightness to defaults.";
-    if (key.startsWith("subtitle-appearance-")) return subtitleDeviceOnly ? "Saved only on this device." : "Shared across your devices.";
-    if (key.startsWith("subtitle-brightness-")) return "Dims subtitles without making them transparent; not ones drawn into the picture.";
-    if (key.startsWith("library-pin-")) return "Gives this library its own item in the top menu, out of Movies, Series, Music or Audiobooks. Kept on this TV.";
-    if (key.startsWith("library-opens-")) return "The view OK on this library's menu item opens. Its other views stay in the menu below it. Kept on this TV.";
-    if (key.startsWith("phone-")) return "To add a phone, open Silo on a phone on this network and choose this TV. A phone you forget is asked about again.";
-    if (key.startsWith("child-pin")) return "Asked for before leaving a child's profile, or opening Settings on one. Kept on this TV only. The Home button still leaves Hopper.";
-    if (key.startsWith("account-")) return "Servers and the accounts signed in to them on this TV.";
-    if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies to every device on this profile.";
-    if (key.startsWith("player.audiobook_skip_")) return "Used by the audiobook player's skip buttons. Applies to every device on this profile.";
+    if (key.startsWith("library-pin-")) return "Give this library its own top menu item. If the menu is full, it appears under More. Kept on this TV.";
+    if (key.startsWith("library-opens-")) return "Choose the first view for this pinned library. Its other views stay in the menu below it. Kept on this TV.";
+    if (key.startsWith("phone-")) return "Remove this phone's permission. Hopper will ask again when it connects.";
+    if (key.startsWith("account-")) return "Sign out this account on this TV. You'll be asked to confirm.";
+    if (key.startsWith("player.video_skip_")) return "Used by left and right presses and the on-screen skip buttons. Applies on this profile.";
+    if (key.startsWith("subtitle-brightness-")) {
+      const range = key.slice("subtitle-brightness-".length) as SubtitleRange;
+      return `Dim text subtitles during ${SUBTITLE_RANGE_LABELS[range]} playback. Subtitles drawn into the picture are unaffected.`;
+    }
+    const textScope = () => {
+      const definition = definitions.get(key);
+      if (layered(key) || (definition && isClientLocal(definition))) return "Changes here apply to this TV.";
+      return "Changes use the scope supported by your server.";
+    };
+    const subtitleScope = subtitleDeviceOnly ? "Kept on this TV." : "Saved to your profile.";
     switch (key) {
+      case "catalog.metadata_language": return "Preferred language for titles, descriptions and artwork when available.";
+      case "nav.show_audiobooks": return "Show audiobook libraries in the top menu when available. Kept on this TV.";
       case "menu-libraries": return "Give a library its own item, and choose the view it opens.";
       case "libraries-back": return "Back to General. The Back button does the same.";
       case "profile-launch": return (profileLaunchChoices.find(choice => choice.value === launchBehavior) ?? profileLaunchChoices[0]).detail;
       case "screensaver": return "Shows artwork from your library when nothing has been pressed for a while. Never during playback. Kept on this TV.";
       case "home-sections": return "Choose which rows Home and each library's Recommended page show, and their order.";
-      case "ui.text_scale":
-      case "ui.text_weight":
-      case "ui.high_contrast": return isDeviceOverridden(key) ? "Saved for this TV only." : "Your profile's setting. A change here applies to this TV only.";
-      case "use-profile-text": return "Goes back to your profile's text size, bold text and high contrast.";
-      case "reduce-motion": return "Rows, menus and pictures change at once instead of sliding or fading. Kept on this TV.";
-      case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV; Server Colour is your admin's choice.";
-      case "poster-size":
-      case "poster-device-only": return "Poster size syncs with other TVs on this profile unless Only This Device is on.";
-      case "ui.card_overlays_enabled": return "Resolution, HDR, audio and rating badges on posters, as set up on your server. Applies on every device on this profile.";
+      case "ui.text_scale": return `Change the size of text in Hopper's menus and pages. ${textScope()}`;
+      case "ui.text_weight": return `Make text heavier in Hopper's menus and pages. ${textScope()}`;
+      case "ui.high_contrast": return `Increase contrast and make the focus ring easier to see. ${textScope()}`;
+      case "use-profile-text": return "Clear this TV's text size, bold text and high contrast overrides.";
+      case "reduce-motion": return "Reduces animations and smooth scrolling. Kept on this TV.";
+      case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV. Server Colour is your admin's choice.";
+      case "poster-size": return "Change poster size in Hopper on this profile. If Only This Device is on, the change stays on this TV.";
+      case "poster-device-only": return "Keep this TV's own poster size when on. Switch off to use the size saved for Hopper on this profile.";
+      case "poster-profile-default": return "Clear Hopper's poster-size choice and use your profile's default.";
+      case "ui.card_overlays_enabled": return "Show the poster badges your server makes available on this profile.";
       case "ui.title_art": return "Show logo artwork instead of plain text.";
-      case "ui.title_art.all": return sources.get("ui.title_art") === "profile" ? "On: every device on this profile uses this choice." : "Off: only affects this TV. Your other devices keep their own setting.";
+      case "ui.title_art.all": return "On saves a profile preference that device overrides can take precedence over. Off clears that preference and keeps this TV's choice.";
       case ADVISORY_AGE_KEY: return "Suggested viewer ages. Doesn't restrict playback.";
-      case "theme-music": return "Play a title's theme music while its page is open. Loop repeats it until you leave the page.";
-      case "catalog.hide_unwatched_episode_images":
-      case "catalog.hide_unwatched_episode_overviews": return "Hides spoilers until you start an episode, on every device on this profile.";
-      case "playback.preferred_quality":
-      case "playback.max_bitrate_kbps": return qualityDescription(settingValue("playback.preferred_quality"), settingValue("playback.max_bitrate_kbps"));
-      case "playback.buffering_quality_mode":
-      case "playback-learned-limit": return "What Silo does on Auto when playback keeps buffering. Silo always asks before lowering a quality you picked.";
-      case "playback-connection-speed": return "Measures how fast this TV reaches your server. Auto uses it to choose a quality.";
-      case "playback.audio_language": return "Used to pick a matching audio track when one is available.";
-      case "next-episode": return "What happens when an episode ends.";
-      case "playback.auto_skip_recap": return "Skip \"previously on\" recaps automatically when Silo can detect them.";
-      case "playback.intro_skip_mode": return "Skip an intro by itself, offer a Skip Intro button, or neither.";
-      case "playback.next_up_prompt_seconds": return "How long before the end Next Up appears.";
-      case "player.resume_rewind_seconds": return "Skips back when you return to a partly watched title.";
-      case "player.passout_threshold": return "Episodes played in a row before Silo asks if you're still watching.";
-      case "player.hdr_enabled":
-      case "player.dolby_vision_enabled":
-      case "player.dv_profile7_hdr10_fallback": return "Applies from the next title you start. With HDR off, Silo converts HDR titles to SDR.";
-      case "player.force_hdr_passthrough": return "Sends HDR even when the TV doesn't report it. Turn on only if your TV shows HDR.";
-      case "reset-playback": return "Use your profile's playback defaults here. Subtitles and the settings under Advanced stay as they are.";
-      case "playback-advanced": return "HDR and Dolby Vision.";
+      case "theme-music": return definitions.has("ui.theme_music_loop") ? "Play a title's theme music while its page is open. Loop repeats it until you leave the page." : "Play a title's theme music while its page is open.";
+      case "use-profile-theme-music": return "Clear this TV's theme music choice.";
+      case "catalog.hide_unwatched_episode_images": return "Blur images for episodes you haven't started. Saved to your profile.";
+      case "catalog.hide_unwatched_episode_overviews": return "Hide descriptions for episodes you haven't started. Saved to your profile.";
+      case "playback.preferred_quality": return "Choose the starting resolution, or let Silo choose on Auto.";
+      case "playback.max_bitrate_kbps": return "Limit the bitrate used to start playback on this TV.";
+      case "playback.buffering_quality_mode": return "Choose how Hopper reacts to repeated buffering on Auto. At a manually picked quality, Hopper asks before lowering it.";
+      case "use-profile-playback.buffering_quality_mode": return "Clear this TV's choice for how to handle repeated buffering.";
+      case "playback-learned-limit": return "Clear the limit learned from earlier buffering on this TV.";
+      case "playback-connection-speed": return "Test this TV's connection to your Silo server. The result helps Auto choose a quality.";
+      case "playback.audio_language": return "Prefer a language when a matching audio track is available. Choose Original where offered to prefer the title's original audio.";
+      case "next-episode": return definitions.has("playback.next_up_enabled")
+        ? "Automatically play the next episode, ask first, or turn off the card."
+        : "Automatically play the next episode or ask first.";
+      case "use-profile-next-episode": return "Clear this TV's choices for whether to show and automatically play the next episode.";
+      case "playback.auto_skip_recap": return "Skip marked recaps automatically when available.";
+      case "use-profile-playback.auto_skip_recap": return "Clear this TV's recap-skipping choice.";
+      case "playback.intro_skip_mode": return "Automatically skip a marked intro, offer a Skip Intro button, or leave the intro alone.";
+      case "use-profile-playback.intro_skip_mode": return "Clear this TV's intro-skipping choice.";
+      case "playback.auto_skip_credits": return "Skip marked credits automatically when available.";
+      case "use-profile-auto-skip-credits": return "Clear this TV's credits-skipping choice.";
+      case "playback.next_up_prompt_seconds": return "Choose how long before the end Next Up appears.";
+      case "player.resume_rewind_seconds": return "Skip back when you return to a partly watched title. Kept on this TV.";
+      case "player.passout_threshold": return "Choose how many episodes play in a row before Hopper asks if you're still watching. Kept on this TV.";
+      case "player.hdr_enabled": return "Allow HDR output on supported titles and displays. Applies from the next title you start.";
+      case "player.dolby_vision_enabled": return "Tell Silo which Dolby Vision profiles Hopper can play. Applies from the next title you start.";
+      case "player.force_hdr_passthrough": return "When HDR is on, tell Silo this TV supports HDR even if detection can't confirm it. Use only on an HDR TV.";
+      case "reset-playback": return "Clear this TV's quality, audio and episode overrides.";
+      case "playback-advanced": return "HDR output and Dolby Vision.";
       case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
-      case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
+      case "playback.subtitle_language": return "Choose the language used when picking a subtitle track.";
+      case "playback.subtitle_mode": return "Choose when Hopper shows subtitles automatically. Forced tracks follow their own setting.";
+      case "playback.show_forced_subtitles": return "Allow forced subtitles that match the audio language, including when Behavior is Off.";
+      case "subtitles-after-skip-back": return "With subtitles off, a skip back of up to 30 seconds shows them until you're past where you were, when a suitable track is available. Kept on this TV.";
+      case "subtitle-match-device": return "Use this TV's caption style where available. In this mode Hopper's brightness adjustments are bypassed.";
+      case "subtitle-device-only": return brightness && brightness.deviceOnly !== subtitleDeviceOnly
+        ? "Style and brightness are saved in different places. Switch off to use your profile settings for both."
+        : "Save Hopper's subtitle style and brightness on this TV or use the profile settings.";
+      case "subtitle-appearance-fontSize": return `Change the size of text subtitles. ${subtitleScope}`;
+      case "subtitle-appearance-fontFamily": return `Choose the typeface for text subtitles. ${subtitleScope}`;
+      case "subtitle-appearance-fontColor": return `Change the colour of text subtitles. ${subtitleScope}`;
+      case "subtitle-appearance-textOpacity": return `Make the subtitle text more or less transparent. ${subtitleScope}`;
+      case "subtitle-appearance-backgroundStyle": return `Choose a box, shadow or black outline behind subtitle text, or turn the background off. ${subtitleScope}`;
+      case "subtitle-appearance-backgroundOpacity": return `Make the background box more or less transparent. ${subtitleScope}`;
+      case "subtitle-appearance-backgroundColor": return `Change the colour of the background box. ${subtitleScope}`;
+      case "subtitle-appearance-textOutline": return `Add a coloured edge to subtitle text. ${subtitleScope}`;
+      case "subtitle-appearance-textOutlineColor": return `Choose the colour of the Text Outline effect. ${subtitleScope}`;
+      case "subtitle-appearance-position": return `Move text subtitles higher or lower on the screen. ${subtitleScope}`;
+      case "subtitle-appearance-reset": return "Restore Hopper's default subtitle style and brightness.";
+      case "change-account": return "Switch to another saved account or sign in.";
+      case "manage-servers": return "Add or manage the Silo servers saved on this TV.";
+      case "child-pin": return "Set or change the PIN for leaving a child's profile or opening Settings on one. The PIN stays on this TV. The Home button still leaves Hopper.";
+      case "child-pin-remove": return "Remove this TV's PIN for leaving children's profiles.";
+      case "acknowledgements": return "Service credits and open-source licenses.";
+      case "privacy-policy": return "Open Hopper's privacy policy on your phone.";
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
+      case "settings-retry": return "Try loading the settings from your Silo server again.";
       case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
-      case "diag-debug-logging": return "Records app logs and errors on this TV, with URLs redacted, and keeps the latest 400. Send Full Log to Phone under Report a Problem shares them. Nothing is sent to Silo.";
+      case "diag-debug-logging": return "Keep up to 400 recent log entries on this TV, with URLs redacted. Send Full Log to Phone shares them on your network. Hopper does not upload logs to Silo.";
       case "diag-clear-logs": return "Deletes the log Hopper keeps on this TV. Debug Logging stays as it is.";
       default: return undefined;
     }
@@ -1897,8 +1954,8 @@ export function SettingsScreen({
         <button data-tv-focusable="true" className="settings-account" onClick={onSwitchProfile}>
           <span className="settings-avatar" aria-hidden="true"><ProfileAvatar session={session} /></span>
           <span className="settings-account-text">
-            <span className="settings-account-name">{session.username}</span>
-            <small>{accountRole.toLowerCase() === "admin" ? "Administrator" : session.username ? session.username : "Signed in"}</small>
+            <span className="settings-account-name">{session.username || "Signed in"}</span>
+            {accountRole.toLowerCase() === "admin" ? <small>Administrator</small> : null}
           </span>
           <SettingsGlyph name="chevron" className="settings-chevron" />
         </button>
@@ -1923,7 +1980,6 @@ export function SettingsScreen({
           <SettingsGlyph name="signout" />
           <span className="settings-category-text"><span>Sign Out</span></span>
         </button>
-        <small className="settings-version">Hopper {clientIdentity.version}</small>
       </nav>
 
       <section className="settings-pane" aria-label={categories.find(entry => entry.id === category)?.label} onFocus={event => setFocusedKey((event.target as HTMLElement).closest("[data-setting-key]")?.getAttribute("data-setting-key") ?? null)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedKey(null); }}>
@@ -1983,7 +2039,7 @@ export function SettingsScreen({
               </div>
               <p className="settings-credit-notice">These names and logos belong to their owners. Hopper is not affiliated with or endorsed by them.</p>
               <h3>Open Source</h3>
-              <p>Hopper is free software under the GNU Affero General Public License. Its source code is at {SOURCE_CODE_URL}.</p>
+              <p>Hopper is free software under the GNU Affero General Public License. The Source Code row has the link.</p>
             </div>
             <div className="settings-acknowledgements-actions">
               <TvButton autoFocus className="secondary" onClick={() => { setShowAcknowledgements(false); refocus("acknowledgements"); }}>Done</TvButton>
@@ -2091,10 +2147,20 @@ export function SettingsScreen({
       {confirmSubtitleReset ? (
         <ConfirmDialog
           title="Reset subtitle style?"
-          body="Restores font, color, background, position, and brightness to defaults."
+          body="Restores Hopper's default subtitle style and brightness."
           confirm="Reset"
           onCancel={() => { setConfirmSubtitleReset(false); refocus("subtitle-appearance-reset"); }}
           onConfirm={() => { setConfirmSubtitleReset(false); void resetSubtitleAppearance(); refocus("subtitle-appearance-reset"); }}
+        />
+      ) : null}
+
+      {confirmPhone ? (
+        <ConfirmDialog
+          title={`Forget ${confirmPhone.name}?`}
+          body="Hopper will ask for permission again the next time this phone connects."
+          confirm="Forget"
+          onCancel={() => { refocus(`phone-${confirmPhone.index}`); setConfirmPhone(null); }}
+          onConfirm={confirmForgetPhone}
         />
       ) : null}
 

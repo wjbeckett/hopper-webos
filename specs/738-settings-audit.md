@@ -1,6 +1,6 @@
 # #738 Settings audit and navigation proposal
 
-Audit of Hopper at `7ac8e6e` for maintainer review. The first milestone is the inventory and agreement on the changes below. The issue stays open for implementation. [#738](https://github.com/wjbeckett/hopper-webos/issues/738)
+Audit of Hopper at `7ac8e6e` as the baseline for this inventory. PR #775 implements the accepted recommendations below. [#738](https://github.com/wjbeckett/hopper-webos/issues/738)
 
 ## Inventory and captions
 
@@ -122,7 +122,7 @@ Cached Android TV `ba1894e`, in `androidTvApp/src/androidMain/kotlin/org/siloser
 
 Cached tvOS `11d575d`, under `iosApp/iosApp/tvOS/Screens/Settings/`. `TVSettingsView.swift:321` and `:371` implement category focus and entry, `:446` renders the contextual caption bar and `:799` defines the same categories. `TVPlaybackSettingsView.swift:287` places Advanced after playback sections. Its focus-isolated overlay (`:465`) uses the remote's menu/Back affordance, disables Dolby Vision with HDR disabled, and includes platform-specific audio options. Hopper's one-level pane with explicit Back already suits the Magic Remote. Preserve it and the rail rather than switching to an overlay. The tvOS and Android sources give no navigation reason to flatten the hardware controls into ordinary playback rows.
 
-## Maintainer decisions and implementation boundaries
+## Accepted changes and implementation boundaries
 
 1. Approve removing Profile 7 HDR10 Fallback and the two audiobook skip rows with their old-server footer. Scope the change to Hopper UI and its own dead handling. Preserve server settings, including keys other clients may use. Gate Skip Credits by the contract. Verify the speed test capability and make the row static where testing is unavailable. Hide Outline Color when only the fixed black Background Outline is active.
 2. Approve merging the standalone diagnostic privacy note into the recording caption and removing the duplicate rail version and username. Keep Acknowledgements, licenses and the scannable Source Code. Review sign-out duplication separately before changing either entry point.
@@ -131,11 +131,10 @@ Cached tvOS `11d575d`, under `iosApp/iosApp/tvOS/Screens/Settings/`. `TVSettings
 5. Leave #759 responsible for Maximum Bitrate save behavior. The current layered picker adds “Use profile setting” and maps “No limit” to null, but both actions eventually send DELETE at `profile_device` by separate paths. The server manifest marks the value nullable. Verify inherited cap, inherited uncapped, numeric override and any empty-scope 404 before finalizing captions or press counts for those options. [#759](https://github.com/wjbeckett/hopper-webos/issues/759)
 6. Leave #740 responsible for the report QR destination, payload and disclosure. This audit's baseline opens a GitHub form and GitHub can receive its query when the phone opens it. The proposed helper page changes that boundary. Keep the Report a Problem launcher and local full-log sharing, and coordinate final captions and support/privacy text with #740. [#740](https://github.com/wjbeckett/hopper-webos/issues/740)
 
-Implementation would primarily touch `SettingsScreen.tsx`, with targeted companion changes to `core/deviceSettings.ts`, player setting tests where necessary, and `docs/architecture/state-screens-and-styling.md`. Update Decisions if a new difference is approved, and update README or the support/privacy docs if their current descriptions become inaccurate. Keep issue #738 open through implementation and review.
+The implementation keeps the six categories, both sign-out entry points, and the existing Advanced and library editor pages. Connection moves below Video, immediately above Advanced. Force HDR Passthrough stays reachable when HDR is off, and its caption explains when it takes effect. The text appearance reset continues to clear all three overrides together.
 
 ## Verification
 
-The baseline build passed and all 2,478 tests passed in 268 files. Source references and counts were checked against the pinned Hopper revision and cached upstream sources. Browser, live-server and physical-TV behavior remain unverified.
-
+Source references and press counts were checked against the pinned Hopper revision and cached upstream sources. Settings tests cover older contracts, test speed availability, the Show Next Up picker, subtitle outline options, and confirmation and focus return for forgetting a phone. Browser, live-server and physical-TV behavior remain unverified.
 
 Exercise the counted paths with arrows and OK in a browser, then verify D-pad, pointer, dialog Back and focus return on an LG TV. Test full/current and older contract shapes, existing scoped values, omitted capabilities and a failed setting read. Confirm live writes and next playback start for Maximum Bitrate, skip credits, local rewind/prompt and HDR/DV. Check captions against conditional subtitle rows, and style preview against a real text track on SDR/HDR/Dolby Vision. Scan both report and local-log QRs on a phone after #740. Source inspection establishes reachability and likely no-op branches. It cannot confirm webOS video output, server writes or actual press counts on a physical remote.

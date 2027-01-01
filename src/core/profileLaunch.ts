@@ -2,9 +2,9 @@ export type ProfileLaunchBehavior = "automatic" | "askEveryLaunch" | "afterOneHo
 
 export const profileLaunchChoices: Array<{ value: ProfileLaunchBehavior; label: string; detail: string; awayMs: number | null }> = [
   { value: "automatic", label: "Automatic", detail: "Use the last profile selected on this TV. A protected profile can reopen without asking for its PIN.", awayMs: null },
-  { value: "askEveryLaunch", label: "Every Time", detail: "Show Who's Watching whenever you return to Silo.", awayMs: null },
-  { value: "afterOneHour", label: "After 1 Hour", detail: "Show Who's Watching when you've been away from Silo for 1 hour.", awayMs: 60 * 60 * 1000 },
-  { value: "afterTwelveHours", label: "After 12 Hours", detail: "Show Who's Watching when you've been away from Silo for 12 hours.", awayMs: 12 * 60 * 60 * 1000 }
+  { value: "askEveryLaunch", label: "Every Time", detail: "Show Who's Watching whenever you return to Hopper.", awayMs: null },
+  { value: "afterOneHour", label: "After 1 Hour", detail: "Show Who's Watching when you've been away from Hopper for 1 hour.", awayMs: 60 * 60 * 1000 },
+  { value: "afterTwelveHours", label: "After 12 Hours", detail: "Show Who's Watching when you've been away from Hopper for 12 hours.", awayMs: 12 * 60 * 60 * 1000 }
 ];
 
 const BEHAVIOR_KEY = "silo-webos-profile-launch";
