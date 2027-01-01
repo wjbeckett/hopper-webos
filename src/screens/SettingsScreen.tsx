@@ -478,6 +478,7 @@ export function SettingsScreen({
   const [posterSize, setPosterSize] = useState("standard");
   const [reduceMotion, setReduceMotionState] = useState(reduceMotionStored);
   const [sources, setSources] = useState<Map<string, string>>(new Map());
+  const bitrateWrites = useRef(Promise.resolve());
   const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
@@ -783,8 +784,15 @@ export function SettingsScreen({
       returnKey: key,
       onPick: value => {
         setPicker(null);
-        if (layered && value === USE_PROFILE) void useProfileSetting(key);
-        else void savePlaybackSetting(definition, value);
+        const applyChoice = () => layered && value === USE_PROFILE
+          ? useProfileSetting(key)
+          : savePlaybackSetting(definition, value);
+        if (key === MAX_BITRATE_KEY) {
+          // Finish each save and its effective read before sending the next choice.
+          bitrateWrites.current = bitrateWrites.current.then(applyChoice).then(() => undefined);
+        } else {
+          void applyChoice();
+        }
         refocus(key);
       }
     });
@@ -822,7 +830,7 @@ export function SettingsScreen({
       const effective = await getEffectiveSettings(session, [key]);
       if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
-      if (key === MAX_BITRATE_KEY && entry) setSavedBitrateCap(entry.value);
+      if (key === MAX_BITRATE_KEY) setSavedBitrateCap(entry?.value);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
       mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
       setSources(current => new Map(current).set(key, entry?.source ?? ""));
@@ -854,8 +862,18 @@ export function SettingsScreen({
   async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown, generation: number): Promise<boolean> {
     const key = definition.key;
     if (layered(key)) {
-      // A null bitrate is an explicit unlimited cap, even above a finite profile cap (#759).
-      const clearsOverride = value == null && key !== MAX_BITRATE_KEY;
+      if (key === MAX_BITRATE_KEY) {
+        setError("");
+        try {
+          // Null explicitly overrides a finite profile cap (#759).
+          await putScopedSetting(session, key, "profile_device", value);
+          return true;
+        } catch (reason) {
+          setError(errorText(reason, "Couldn't save this setting."));
+          return false;
+        }
+      }
+      const clearsOverride = value == null;
       const previous = values.get(key);
       const previousSource = sources.get(key);
       setValues(current => new Map(current).set(key, value));

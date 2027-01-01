@@ -15,7 +15,8 @@ let root: Root;
 let host: HTMLElement;
 let resolutionOverridden: boolean;
 let bitrateOverride: number | null | undefined;
-let profileBitrate: number | null;
+let profileBitrate: number | null | undefined;
+let beforeBitratePut: ((value: number | null) => Promise<Response | undefined>) | undefined;
 let mutationError: { status: number; code: string; message: string } | undefined;
 
 const session = { serverUrl: "https://silo.test", accessToken: "a", userId: "1", username: "viewer", profileId: "p" };
@@ -38,6 +39,7 @@ beforeEach(async () => {
   bitrateOverride = 4000;
   profileBitrate = 40000;
   mutationError = undefined;
+  beforeBitratePut = undefined;
   playback.loadPreferredResolution.mockReset();
   playback.setSavedBitrateCap.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -47,7 +49,10 @@ beforeEach(async () => {
       if (mutationError) return json(mutationError, mutationError.status);
       if (url.includes(BITRATE)) {
         if (init.method === "PUT") {
-          bitrateOverride = JSON.parse(String(init.body)).value;
+          const value = JSON.parse(String(init.body)).value;
+          const refusal = await beforeBitratePut?.(value);
+          if (refusal) return refusal;
+          bitrateOverride = value;
         } else {
           if (bitrateOverride === undefined) return json({ code: "not_found", message: "No value is set at this scope" }, 404);
           bitrateOverride = undefined;
@@ -66,7 +71,9 @@ beforeEach(async () => {
     } : url.includes("/settings/values/effective") ? {
       items: [
         { key: RESOLUTION, value: resolutionOverridden ? "720p" : "2160p", source: resolutionOverridden ? "profile_device" : "profile" },
-        { key: BITRATE, value: bitrateOverride === undefined ? profileBitrate : bitrateOverride, source: bitrateOverride === undefined ? "profile" : "profile_device" }
+        ...(bitrateOverride === undefined && profileBitrate === undefined ? [] : [
+          { key: BITRATE, value: bitrateOverride === undefined ? profileBitrate : bitrateOverride, source: bitrateOverride === undefined ? "profile" : "profile_device" }
+        ])
       ]
     } : {};
     return json(body);
@@ -151,6 +158,41 @@ describe("Maximum Bitrate (#759)", () => {
     expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(40000);
     await openPicker(BITRATE);
     expect(pickerChoice("Use profile setting")?.classList.contains("is-selected")).toBe(true);
+  });
+
+  it("clears the playback cap when inheritance has no effective bitrate entry", async () => {
+    profileBitrate = undefined;
+    await pickSetting(BITRATE, "Use profile setting");
+    expect(bitrateOverride).toBeUndefined();
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(undefined);
+    expect(host.querySelector(`[data-setting-key="${BITRATE}"]`)?.textContent).toContain("No limit");
+    await openPicker(BITRATE);
+    expect(pickerChoice("Use profile setting")?.classList.contains("is-selected")).toBe(true);
+  });
+
+  it("refreshes a successful choice before a queued choice is refused", async () => {
+    let finishFirstWrite!: () => void;
+    const firstWrite = new Promise<void>(resolve => { finishFirstWrite = resolve; });
+    const attempted: Array<number | null> = [];
+    beforeBitratePut = async value => {
+      attempted.push(value);
+      if (value === 20000) {
+        await firstWrite;
+        return undefined;
+      }
+      return json({ code: "forbidden", message: "Profile cannot write this setting" }, 403);
+    };
+
+    await pickSetting(BITRATE, "20 Mbps");
+    await pickSetting(BITRATE, "10 Mbps");
+    expect(attempted).toEqual([20000]);
+    await act(async () => finishFirstWrite());
+
+    expect(attempted).toEqual([20000, 10000]);
+    expect(bitrateOverride).toBe(20000);
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(20000);
+    expect(host.querySelector(`[data-setting-key="${BITRATE}"]`)?.textContent).toContain("20 Mbps");
+    expect(document.body.textContent).toContain("Couldn't save this setting.");
   });
 
   it("refreshes inheritance when the override was already removed", async () => {
