@@ -11,7 +11,7 @@ import { lunaAvailable, lunaSubscribe } from "./luna";
 
 const SERVICE = "luna://com.hopperapp.hopper.service";
 
-export const TRAILER_SERVICE_TIMEOUT_MS = 5_000;
+export const TRAILER_SERVICE_TIMEOUT_MS = 12_000;
 export const TRAILER_PLAYER_TIMEOUT_MS = 15_000;
 export const TRAILER_PLAY_START_TIMEOUT_MS = 5_000;
 

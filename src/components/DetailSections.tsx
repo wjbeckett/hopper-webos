@@ -100,7 +100,6 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
     if (child) return;
     requestAnimationFrame(() => {
       if (target && target.isConnected) {
-        placeRailItem(target);
         target.focus({ preventScroll: true });
         return;
       }

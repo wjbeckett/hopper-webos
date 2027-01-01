@@ -290,6 +290,22 @@ describe("in-app YouTube trailer loopback player (#772)", () => {
     expect(document.activeElement).toBe(modalButton("Play"));
   });
 
+  it("offers Retry if an explicit Play request never starts playback", () => {
+    render(false);
+    click(card("youtube"));
+    openService(0);
+    const source = frame()!.contentWindow;
+    sendEvent(source, { type: "ready" });
+    sendEvent(source, { type: "blocked" });
+    click(modalButton("Play")!);
+    sendEvent(source, { type: "state", code: 3 });
+    act(() => { vi.advanceTimersByTime(TRAILER_PLAYER_TIMEOUT_MS); });
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("too long to start playing");
+    expect(modalButton("Retry")).toBeTruthy();
+    expect(bridges[0].cancelled).toBe(true);
+    expect(frame()).toBeNull();
+  });
+
   it("handles service timeout, player timeout, invalid replies, no bridge, and explicit fallback", () => {
     render(false);
     // Service timeout.

@@ -181,7 +181,7 @@ function readCapability() {
 let interruptions = 0;
 
 function apply() {
-  if (interruptions || !enabled || !page) { stopPlayer(false); return; }
+  if (document.hidden || interruptions || !enabled || !page) { stopPlayer(false); return; }
   if (Date.now() - availableAt >= CAPABILITY_TTL_MS) readCapability();
   if (available !== true || !selection || !selection.themes.length) { stopPlayer(false); return; }
   select(selection);
@@ -239,6 +239,15 @@ export function suspendThemeMusic() {
   interruptThemeMusic();
   return () => {
     interruptions = Math.max(0, interruptions - 1);
-    apply();
+    if (!document.hidden) {
+      apply();
+      return;
+    }
+    const resumeWhenVisible = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", resumeWhenVisible);
+      apply();
+    };
+    document.addEventListener("visibilitychange", resumeWhenVisible);
   };
 }

@@ -67,6 +67,7 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
   const focusControl = useRef<HTMLButtonElement>(null);
   const closeRef = useRef(onClose);
   const closing = useRef(false);
+  const onPlayRequested = useRef<(() => void) | null>(null);
   const serviceCancel = useRef<(() => void) | null>(null);
   const targetRef = useRef<TrailerTarget | null>(null);
   const viewRef = useRef<View>({ kind: "starting" });
@@ -97,6 +98,7 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
     const current = targetRef.current;
     if (!current || !playerReadyRef.current) return;
     frame.current?.contentWindow?.postMessage({ command }, current.origin);
+    if (command === "play") onPlayRequested.current?.();
   };
 
   const leave = () => {
@@ -284,6 +286,13 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
       setView({ kind: "error", message, recoverable });
     };
 
+    onPlayRequested.current = () => {
+      if (playTimer) return;
+      playTimer = window.setTimeout(() => {
+        fail("YouTube took too long to start playing.", true);
+      }, TRAILER_PLAYER_TIMEOUT_MS);
+    };
+
     const showPlayButton = () => {
       window.clearTimeout(playTimer);
       playTimer = 0;
@@ -355,6 +364,7 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
     if (!navigator.onLine) onOffline();
     return () => {
       finished = true;
+      onPlayRequested.current = null;
       playerReadyRef.current = false;
       clearTimers();
       window.removeEventListener("message", receive);
