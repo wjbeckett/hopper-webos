@@ -1,0 +1,13 @@
+# Report a Problem on a phone (#740)
+
+The TV's Report a Problem dialog shows a QR code for the Hopper Pages helper. It offers the same playback opt-out and full-log share. When the viewer changes the playback choice, the previous code is hidden while the replacement is drawn. If scanning or opening the page fails, the TV shows the GitHub issues address for a manual report.
+
+The QR code carries a `#v1.` fragment with unpadded base64url of zlib-wrapped DEFLATE over UTF-8 JSON. The only fields are `hopper` (the version label), `tv` (model and webOS version) and `playback` (safe lines from `core/playbackSummary.ts`). The TV uses fflate to encode the payload on webOS 5. It drops the oldest plan or event first and keeps the HDR and sent-capabilities lines as long as possible. The QR URL is capped at 2,000 characters for error correction M. The decoded report is capped at 8,192 bytes, with a 7,000-character cap on the prefilled form query.
+
+Pages serves `docs/report/index.html` at `/hopper-webos/report/`. The helper bounds the fragment before decoding and stops reading decompressed bytes above the cap. It only displays text. Copy for Discord writes to the clipboard, with selection for manual copy when automatic copying fails. Opening the GitHub issue submits a GET form with the existing bug template and populated fields. Reading and copying need no network after the page loads. The page has no external assets, analytics or uploads and the QR includes no server identifiers, accounts or logs.
+
+## Verification and rollout
+
+GitHub's Pages settings show `main:/docs`. The live privacy page returned HTTP 200. Verify the new route after Pages publishes and before shipping the TV build. The TV shows the manual GitHub address and the helper has a blank-form fallback when it cannot read a code. Browsers without `DecompressionStream` need a newer browser to decode the report.
+
+Automated checks exercise Unicode, QR capacity and pruning, malformed and oversized inputs, offline read and copy, clipboard rejection and the existing GitHub form fields. Headless desktop Chrome also decoded a Unicode report, kept its form fields available with the network disabled and selected the summary when clipboard access was denied. On a physical TV, check a short QR and a dense playback QR from the sofa, and confirm the playback toggle regenerates the code. Scan both with an iPhone and Android phone, copy to Discord, and open the prefilled GitHub form. Turn the phone's network off after loading the helper and repeat reading and copying. Those hardware, phone and live GitHub form checks are pending.
