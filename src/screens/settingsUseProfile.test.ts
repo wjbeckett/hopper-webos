@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsScreen } from "./SettingsScreen";
 
-const playback = vi.hoisted(() => ({ loadPreferredResolution: vi.fn(), setSavedBitrateCap: vi.fn() }));
+const playback = vi.hoisted(() => ({ setSavedBitrateCap: vi.fn() }));
 vi.mock("../api/playback", async importOriginal => ({ ...(await importOriginal<typeof import("../api/playback")>()), ...playback }));
 vi.mock("../components/LicensesDialog", () => ({ LicensesDialog: () => null }));
 
@@ -14,6 +14,9 @@ const BITRATE = "playback.max_bitrate_kbps";
 let root: Root;
 let host: HTMLElement;
 let resolutionOverridden: boolean;
+let allowResolutionPut: boolean;
+let resolutionValue: string;
+let failResolutionRead: boolean;
 let afterResolutionDelete: (() => Promise<void>) | undefined;
 let failBitrateRefresh: boolean;
 let bitrateOverride: number | null | undefined;
@@ -38,17 +41,23 @@ async function mountSettings() {
 beforeEach(async () => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   resolutionOverridden = true;
+  allowResolutionPut = false;
+  resolutionValue = "720p";
+  failResolutionRead = false;
   afterResolutionDelete = undefined;
   failBitrateRefresh = false;
   bitrateOverride = 4000;
   profileBitrate = 40000;
   mutationError = undefined;
   beforeBitratePut = undefined;
-  playback.loadPreferredResolution.mockReset();
   playback.setSavedBitrateCap.mockReset();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (failResolutionRead && url.includes("/settings/values/effective") && url.includes(RESOLUTION)) {
+      failResolutionRead = false;
+      return json({ code: "unavailable", message: "Read failed" }, 500);
+    }
     if (failBitrateRefresh && url.includes("/settings/values/effective") && url.includes(BITRATE)) {
       return json({ code: "unavailable", message: "Read failed" }, 500);
     }
@@ -65,6 +74,11 @@ beforeEach(async () => {
           bitrateOverride = undefined;
         }
       } else if (url.includes(RESOLUTION)) {
+        if (init.method === "PUT" && allowResolutionPut) {
+          resolutionValue = JSON.parse(String(init.body)).value;
+          resolutionOverridden = true;
+          return json({});
+        }
         if (init.method === "PUT") return json({ code: "forbidden", message: "Profile cannot write Resolution" }, 403);
         resolutionOverridden = false;
         await afterResolutionDelete?.();
@@ -79,7 +93,7 @@ beforeEach(async () => {
       ]
     } : url.includes("/settings/values/effective") ? {
       items: [
-        { key: RESOLUTION, value: resolutionOverridden ? "720p" : "2160p", source: resolutionOverridden ? "profile_device" : "profile" },
+        { key: RESOLUTION, value: resolutionOverridden ? resolutionValue : "2160p", source: resolutionOverridden ? "profile_device" : "profile" },
         ...(bitrateOverride === undefined && profileBitrate === undefined ? [] : [
           { key: BITRATE, value: bitrateOverride === undefined ? profileBitrate : bitrateOverride, source: bitrateOverride === undefined ? "profile" : "profile_device" }
         ])
@@ -120,12 +134,28 @@ describe("Use profile setting reaches the next video (#698)", () => {
   it("reloads the Resolution playback starts with", async () => {
     await pickSetting(RESOLUTION, "Use profile setting");
     expect(resolutionOverridden).toBe(false);
-    expect(playback.loadPreferredResolution).toHaveBeenCalled();
+    const actual = await vi.importActual<typeof import("../api/playback")>("../api/playback");
+    expect(actual.startQuality({ codec_video: "h264", audio_tracks: [] })).toBe("2160p");
+  });
+
+  it("keeps the saved Resolution and reports a failed effective read", async () => {
+    const actual = await vi.importActual<typeof import("../api/playback")>("../api/playback");
+    actual.setPreferredResolution("720p");
+    allowResolutionPut = true;
+    failResolutionRead = true;
+    try {
+      await pickSetting(RESOLUTION, "1080p");
+      expect(resolutionValue).toBe("1080p");
+      expect(host.querySelector(`[data-setting-key="${RESOLUTION}"]`)?.textContent).toContain("1080p");
+      expect(actual.startQuality({ codec_video: "h264", audio_tracks: [] })).toBe("1080p");
+      expect(host.textContent).toContain("Couldn't refresh Resolution.");
+    } finally {
+      actual.setPreferredResolution("auto");
+    }
   });
 
   it("keeps inherited Resolution when the next choice is refused", async () => {
     const actualPlayback = await vi.importActual<typeof import("../api/playback")>("../api/playback");
-    playback.loadPreferredResolution.mockImplementation(actualPlayback.loadPreferredResolution);
     actualPlayback.setPreferredResolution("720p");
     let finishDelete!: () => void;
     const deleteResponse = new Promise<void>(resolve => { finishDelete = resolve; });

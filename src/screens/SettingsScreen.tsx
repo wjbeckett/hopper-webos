@@ -14,7 +14,7 @@ import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { invalidateWatchDetail, loadPreferredResolution, setSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap } from "../api/playback";
 import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
@@ -832,12 +832,13 @@ export function SettingsScreen({
       if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
       if (key === MAX_BITRATE_KEY) setSavedBitrateCap(entry?.value);
+      if (key === RESOLUTION_KEY) setPreferredResolution(entry?.value);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
       mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
       setSources(current => new Map(current).set(key, entry?.source ?? ""));
     } catch (reason) {
-      if (key === MAX_BITRATE_KEY && (writeGeneration.current.get(key) ?? 0) === started) {
-        setError(errorText(reason, "Couldn't refresh Maximum Bitrate."));
+      if ((key === MAX_BITRATE_KEY || key === RESOLUTION_KEY) && (writeGeneration.current.get(key) ?? 0) === started) {
+        setError(errorText(reason, "Couldn't refresh " + pickerTitle(key) + "."));
       }
     }
   }
@@ -848,14 +849,11 @@ export function SettingsScreen({
     const saved = await savePlaybackSettingValue(definition, value, generation);
     if (!saved || writeGeneration.current.get(definition.key) !== generation) return saved;
     if (definition.key === MAX_BITRATE_KEY || definition.key === RESOLUTION_KEY) await refreshPlaybackValue(definition.key);
-    await playbackSettingChanged(definition.key);
+    playbackSettingChanged(definition.key);
     return saved;
   }
 
-  /** Playback keeps its own copy of some settings: a save and Use Profile Setting both refresh it (#698). */
-  async function playbackSettingChanged(key: string) {
-    // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
-    if (key === RESOLUTION_KEY) await loadPreferredResolution(session);
+  function playbackSettingChanged(key: string) {
     // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
     if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
   }
@@ -870,6 +868,10 @@ export function SettingsScreen({
           await putScopedSetting(session, key, "profile_device", value);
           // Reset needs the confirmed scope even if the effective read fails.
           if (writeGeneration.current.get(key) === generation) {
+            if (key === RESOLUTION_KEY) {
+              setValues(current => new Map(current).set(key, value));
+              setPreferredResolution(value);
+            }
             setSources(current => new Map(current).set(key, "profile_device"));
           }
           return true;
@@ -913,7 +915,7 @@ export function SettingsScreen({
     try {
       await clearDeviceSettingOverride(session, key);
       if (writeGeneration.current.get(key) !== generation) return true;
-      await playbackSettingChanged(key);
+      playbackSettingChanged(key);
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
@@ -994,7 +996,7 @@ export function SettingsScreen({
       for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
       for (const key of Object.keys(DEVICE_DEFAULTS)) if (!allKeys.includes(key) && definitions.has(key) && !isClientLocal(definitions.get(key)!)) await refreshPlaybackValue(key);
       // Playback reads these two outside Settings (#199, #330).
-      await loadPreferredResolution(session);
+      setPreferredResolution(effective.get(RESOLUTION_KEY)?.value);
       setSavedBitrateCap(effective.get(MAX_BITRATE_KEY)?.value);
       setResetNotice("Now using your profile's settings.");
     } catch {
