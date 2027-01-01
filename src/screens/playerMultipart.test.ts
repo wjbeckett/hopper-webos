@@ -49,7 +49,8 @@ let session: Session;
 let profile = 0;
 let supported: boolean;
 let watchAnswer: WatchDetail;
-let replanAnswer: (() => Promise<Response>) | undefined;
+let replanAnswer: ((body: Record<string, unknown>) => Promise<Response>) | undefined;
+let sidecarAnswer: (() => Promise<Response>) | undefined;
 let startAnswer: (payload: Payload, number: number) => Response | Promise<Response>;
 let host: HTMLDivElement;
 let root: Root;
@@ -57,13 +58,13 @@ let ended: boolean;
 const video = () => host.querySelector("video")!;
 const slider = () => host.querySelector('[role="slider"]')!;
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
-const startPlan = (file: number, n: number, offset: number) => json({
+const startPlan = (file: number, n: number, offset: number, tracks = {}) => json({
   outcome: "playable", playback_plan: {
     protocol_version: 3, plan_id: `P${n}`, plan_attempt_key: `P${n}`, session_id: `S${n}`,
     delivery: "server_remux_progressive", effective_media_file_id: String(file),
     stream: { url: `/s/${file}-${n}.mp4`, protocol: "http" },
     timeline: { source_start_seconds: offset, player_start_seconds: 0, timeline_offset_seconds: offset, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: offset, seek_window_end_seconds: null },
-    selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: []
+    selected_tracks: {}, subtitle: { mode: "off", inventory: [] }, available_qualities: [], ...tracks
   }
 });
 
@@ -76,6 +77,7 @@ beforeEach(() => {
   supported = true;
   watchAnswer = watch;
   replanAnswer = undefined;
+  sidecarAnswer = undefined;
   startRequests = [];
   stops = [];
   progress = [];
@@ -87,7 +89,8 @@ beforeEach(() => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith("/playback/capabilities")) return json({ installation_id: "i", features: supported ? [MULTIPART_VIDEO_FEATURE] : [] });
     if (path.endsWith(`/watch/${item.Id}`)) return json(watchAnswer);
-    if (path.endsWith("/replan") && replanAnswer) return replanAnswer();
+    if (path.endsWith("/replan") && replanAnswer) return replanAnswer(JSON.parse(String(init?.body)));
+    if (path.endsWith("/late.vtt") && sidecarAnswer) return sidecarAnswer();
     if (path.endsWith("/playback/start")) {
       const payload = JSON.parse(String(init?.body)) as Payload;
       startRequests.push(payload);
@@ -213,6 +216,72 @@ describe("multipart VOD (#692)", () => {
     expect(startRequests.map(({ file_id, start_position }) => [file_id, start_position])).toEqual(
       crossPart ? [[11, 0], [12, 44]] : [[11, 0], [11, 10]]
     );
+  });
+
+  it("chooses a copy that reaches the explicit position", async () => {
+    const short = { ...first, duration_seconds: 80 };
+    const long = { ...first, file_id: 13 };
+    const [variant, other] = watch.playback_variants!;
+    watchAnswer = {
+      ...watch, versions: [short, long, second, otherCut, otherEnd],
+      playback_variants: [{ ...variant, parts: [{ ...variant.parts[0], versions: [short, long] }, variant.parts[1]] }, other]
+    };
+    await open(97, false, { fileId: 11 });
+    expect(startRequests[0]).toMatchObject({ file_id: 13, start_position: 90 });
+  });
+
+  it.each([false, true])("checks the returned resume part for Auto (explicit Off: %s)", async subtitleOff => {
+    watchAnswer = watchWithLaterSubtitles;
+    const requests: Record<string, unknown>[] = [];
+    replanAnswer = async body => {
+      requests.push(body);
+      return startPlan(12, 1, 28, { plan_id: "corrected" });
+    };
+    await open(0, true, { subtitleOff });
+    expect(startRequests).toHaveLength(1);
+    expect(startRequests[0]).not.toHaveProperty("start_position");
+    expect(requests).toEqual(subtitleOff ? [] : [expect.objectContaining({
+      operation: "track_change", position_seconds: 28, selected_tracks: { subtitle: { id: "file:12:subtitle:0", index: 0 } }
+    })]);
+    await frame(5);
+    expect(slider().getAttribute("aria-valuenow")).toBe("133");
+  });
+
+  it("disables a sidecar that loads after switching parts", async () => {
+    let answer!: (response: Response) => void;
+    sidecarAnswer = () => new Promise(resolve => { answer = resolve; });
+    const track = { mode: "hidden", addCue: vi.fn() };
+    vi.spyOn(HTMLMediaElement.prototype, "addTextTrack").mockReturnValue(track as unknown as TextTrack);
+    vi.stubGlobal("VTTCue", class {});
+    startAnswer = (payload, n) => startPlan(payload.file_id, n, payload.start_position ?? 0, n === 1 ? {
+      selected_tracks: { subtitle: { id: "file:11:subtitle:0", index: 0 } },
+      subtitle: { mode: "sidecar", inventory: [], artifact: { url: "/late.vtt", format: "webvtt" } }
+    } : {});
+    await open(0);
+    await frame(10);
+    await seekByPointer(80);
+    await act(async () => answer(new Response("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nOutgoing cue\n")));
+    expect(track.addCue).toHaveBeenCalledOnce();
+    expect(track.mode).toBe("disabled");
+  });
+
+  it.each([false, true])("only exits for a 410 on the active session (cross-part seek: %s)", async crossPart => {
+    let answer!: (response: Response) => void;
+    replanAnswer = () => new Promise(resolve => { answer = resolve; });
+    await open(0);
+    await frame(10);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Subtitles ·"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[data-subtitle-row="off"]')!.click());
+    await tick();
+    if (crossPart) {
+      await endPart(100);
+      expect(startRequests[1]).toMatchObject({ file_id: 12 });
+    }
+    await act(async () => answer(new Response(JSON.stringify({ code: "playback_session_ended" }), {
+      status: 410, headers: { "Content-Type": "application/json" }
+    })));
+    await tick();
+    expect(onBack).toHaveBeenCalledTimes(crossPart ? 0 : 1);
   });
 
   it("stops part one once, starts part two at zero and only finishes at its end", async () => {

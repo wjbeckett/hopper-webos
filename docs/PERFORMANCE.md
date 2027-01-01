@@ -206,7 +206,7 @@ A season of 130 episodes decodes in well under 150 ms once, and results are cach
 
 ## Playback start
 
-The timings below cover single-file starts. Multipart starts map an explicit title position to a file and offset using the catalog already loaded for playback. Time to the first frame across a part boundary has yet to be measured on a TV.
+The timings below cover single-file starts. Multipart starts map an explicit title position to a file and offset using the catalog already loaded for playback. A server resume that opens a different file can need one subtitle replan before the first frame. Time to the first frame for that resume or across a part boundary has yet to be measured on a TV.
 
 Time from the OK press on Play to the first frame, three plays each. The first play after a cold launch is about 2 s slower than the rest (see "The first start after a launch" below for where that time goes now).
 
