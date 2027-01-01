@@ -403,6 +403,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [secondaryFailed, setSecondaryFailed] = useState(false);
   const closedSessions = useRef(new Set<string>());
   const stateRef = useRef<PlaybackState | undefined>(undefined);
+  const pendingResume = useRef<PlaybackState | undefined>(undefined);
+  const sidecarLoad = useRef(0);
   const remoteRef = useRef<RemotePlayer | null>(null);
   // Track and quality changes on their way to Silo, true for a quality pick. A phone can send another
   // before one lands, and that request would carry the old choice for the other track, so the remote
@@ -1311,8 +1313,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     else video.removeAttribute("crossorigin");
     video.addEventListener("playing", () => { if (stateRef.current === next) startingAt.current = null; }, { once: true });
     const streamUrl = playbackUrl(session, next.plan.stream.url);
+    const load = ++sidecarLoad.current;
     void attachSidecarSubtitle(video, next.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => {
-      if (stateRef.current !== next || closedSessions.current.has(next.plan.session_id) || unmounted.current) {
+      if (load !== sidecarLoad.current || closedSessions.current.has(next.plan.session_id) || unmounted.current) {
         if (track) track.mode = "disabled";
         return;
       }
@@ -1542,8 +1545,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   /** Ends the session; resolves once the final report and the stop have landed (or failed). */
   const closePlayback = useCallback((keepalive = false): Promise<void> => {
-    const active = stateRef.current;
+    const active = pendingResume.current ?? stateRef.current;
     if (!active || closedSessions.current.has(active.plan.session_id)) return Promise.resolve();
+    pendingResume.current = undefined;
     closedSessions.current.add(active.plan.session_id);
     skipWatch.current = null;
     // The playing plan ends here: a restart (same title) keeps the controller's per-title state.
@@ -2122,32 +2126,38 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           await stopLate(started.plan.session_id).then(landed);
           throw new PlainError("Silo opened a file outside this title’s selected parts.");
         }
+        landed(true);
+        multipart.current = { parts: video, index };
+        setMarkers(null);
         const actual = playingVersion(watch.versions, started.plan, startVersion);
         if (serverResume && automaticSubtitle && actual && actual !== startVersion) {
+          const resume = { ...started, attemptedKeys: [] };
+          pendingResume.current = resume;
+          const timeline = started.plan.timeline;
+          const position = timeline.timeline_offset_seconds + timeline.player_start_seconds;
+          startingAt.current = position;
+          const stillResuming = () => alive && !leftForRemoteStop.current && !leftSelection.current && pendingResume.current === resume;
           await subtitlesReady;
-          if (!alive || leftForRemoteStop.current || leftSelection.current) { void stopLate(started.plan.session_id).then(landed); return; }
+          if (!stillResuming()) return;
           const audio = started.plan.selected_tracks.audio;
           const desired = autoSubtitleIndex(session, watch, actual, audio?.index);
           const current = started.plan.selected_tracks.subtitle;
           const inventory = started.plan.subtitle.inventory.find(track => track.combined_index === desired);
           if (desired != null && (desired < 0 ? current != null : current?.index !== desired && (!inventory || current?.id !== inventory.track_id))) {
             const subtitle = desired < 0 ? undefined : { id: inventory?.track_id ?? `file:${actual.file_id}:subtitle:${desired}`, index: desired };
-            const timeline = started.plan.timeline;
-            const position = timeline.timeline_offset_seconds + timeline.player_start_seconds;
             // Correct Auto once on the returned session, keeping the server's resume point.
             try {
-              const corrected = await replanPlaybackV3(session, { ...started, attemptedKeys: [] }, "track_change", position, started.quality, { audio, subtitle });
+              const corrected = await replanPlaybackV3(session, resume, "track_change", position, started.quality, { audio, subtitle });
               started = { ...started, ...corrected };
             } catch (reason) {
+              if (!stillResuming() || serverEnded.current(reason, resume.plan.session_id)) return;
               clientDiagnostic("resume subtitle replan failed", { reason: String(reason) });
             }
-            if (!alive || leftForRemoteStop.current || leftSelection.current) { void stopLate(started.plan.session_id).then(landed); return; }
           }
+          if (!stillResuming()) return;
+          pendingResume.current = undefined;
         }
-        multipart.current = { parts: video, index };
-        setMarkers(null);
-      }
-      landed(true);
+      } else landed(true);
       qualityRef.current = started.quality;
       qualityFromSettings.current = true;
       // A remote start is a position other screens share: don't begin far ahead of it.
@@ -2390,24 +2400,23 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           else if (tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, now), target, metadataAt: null };
         })
         .catch(reason => {
-          if (serverEnded.current(reason, active.plan.session_id)) return;
+          if (unmounted.current || closedSessions.current.has(active.plan.session_id) || stateRef.current?.plan.session_id !== active.plan.session_id) return;
+          if (serverEnded.current(reason, active.plan.session_id) || generation !== seekGeneration.current) return;
           // The new session starts at this target, so the seek has not failed.
           if (renewLostSession.current(reason, active.plan.session_id, true)) return;
           onFailed?.();
           // After a skip in place the old stream stands still: start it again, rather than leave it.
           // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
-          if (afterInPlace && generation === seekGeneration.current) {
+          if (afterInPlace) {
             if (!unmounted.current && stateRef.current === active) restartSkipRef.current(target, "no new stream");
             return;
           }
-          if (generation === seekGeneration.current) {
-            clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
-            setPassingError(playerErrorText("seek", reason));
-          }
+          clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
+          setPassingError(playerErrorText("seek", reason));
         })
         .finally(() => {
           if (reanchoring.current === generation) reanchoring.current = 0;
-          if (generation === seekGeneration.current) setBusy(false);
+          if (!unmounted.current && generation === seekGeneration.current && stateRef.current?.plan.session_id === active.plan.session_id && !closedSessions.current.has(active.plan.session_id)) setBusy(false);
         });
     } else {
       seekStep.current = direct ? { from: video.currentTime, target: Math.max(0, localTarget), attempt: 0 } : null;
@@ -3240,8 +3249,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const active = stateRef.current;
     const video = videoRef.current;
     if (!active || !video || active.plan.subtitle.inventory.find(track => track.track_id === active.plan.selected_tracks.subtitle?.id)?.sync_key !== key) return;
+    const load = ++sidecarLoad.current;
     void attachSidecarSubtitle(video, active.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => {
-      if (stateRef.current !== active || closedSessions.current.has(active.plan.session_id) || unmounted.current) {
+      if (load !== sidecarLoad.current || closedSessions.current.has(active.plan.session_id) || unmounted.current) {
         if (track) track.mode = "disabled";
         return;
       }
@@ -3291,6 +3301,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     recoveryInstall.current = false;
     replacementSeeks.current = new ReplacementSeeks();
     void closePlayback(false);
+    seekGeneration.current += 1;
+    reanchoring.current = 0;
     clearPendingSeek();
     // Keep the old file and its clock in the UI until there is a plan for the new one.
     startingAt.current = previous;
@@ -3835,7 +3847,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   serverEnded.current = (reason: unknown, sessionId?: string) => {
     const end = playbackServerEnd(reason);
     if (!end) return false;
-    if (sessionId && (stateRef.current?.plan.session_id !== sessionId || closedSessions.current.has(sessionId))) return true;
+    if (sessionId && ((pendingResume.current ?? stateRef.current)?.plan.session_id !== sessionId || closedSessions.current.has(sessionId))) return true;
     if (leftForServerEnd.current || unmounted.current) return true;
     leftForServerEnd.current = true;
     clientDiagnostic("the server ended this playback session; leaving", { end });

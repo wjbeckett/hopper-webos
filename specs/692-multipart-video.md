@@ -2,7 +2,7 @@
 
 Group files by the selected playback variant and ordered part index. Use the catalog duration for each part or its longest available copy. Reject incomplete timelines on supported servers. Preserve existing starts on older servers, for audiobooks and for shared or remote playback.
 
-Silo stores one title bookmark. Resume lets the server choose the file. A phone launch without a position resumes too. Explicit starts use the title position after the existing rewind. Start Over opens part one at zero. The player maps file times to a single seek bar and translates seeks back to a file and offset. Stop each outgoing session once. Retry a refused transition at the requested part. Cancel recovery for the outgoing part during a transition. Apply subtitle preferences to each incoming part and keep explicit Off across parts. Ignore duplicate end events and close a late session after leaving.
+Silo stores one title bookmark. Resume lets the server choose the file. A phone launch without a position resumes too. Explicit starts use the title position after the existing rewind. Start Over opens part one at zero. The player maps file times to a single seek bar and translates seeks back to a file and offset. Stop each outgoing session once. Retry a refused transition at the requested part. Cancel recovery and pending seeks for the outgoing part during a transition. Back stops a resumed session at its returned position even while subtitle correction waits. Apply subtitle preferences to each incoming part and keep explicit Off across parts. Ignore duplicate end events and close a late session after leaving.
 
 ## Verification
 

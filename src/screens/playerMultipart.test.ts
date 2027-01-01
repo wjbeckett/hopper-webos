@@ -265,6 +265,75 @@ describe("multipart VOD (#692)", () => {
     expect(track.mode).toBe("disabled");
   });
 
+  it("keeps a pending sidecar when direct-play audio changes in place", async () => {
+    let answer!: (response: Response) => void;
+    sidecarAnswer = () => new Promise(resolve => { answer = resolve; });
+    const track = { mode: "hidden", addCue: vi.fn() };
+    vi.spyOn(HTMLMediaElement.prototype, "addTextTrack").mockReturnValue(track as unknown as TextTrack);
+    vi.stubGlobal("VTTCue", class {});
+    watchAnswer = { ...watch, versions: [{ ...first, audio_tracks: [{ index: 0, codec: "aac", language: "eng" }, { index: 1, codec: "aac", language: "fra" }] }, second, otherCut, otherEnd] };
+    startAnswer = (payload, n) => startPlan(payload.file_id, n, 0, {
+      delivery: "original_http",
+      selected_tracks: { subtitle: { id: "file:11:subtitle:0", index: 0 } },
+      subtitle: { mode: "sidecar", inventory: [], artifact: { url: "/late.vtt", format: "webvtt" } }
+    });
+    await open(0);
+    const audio = [{ enabled: true }, { enabled: false }];
+    Object.defineProperty(video(), "audioTracks", { value: audio });
+    await frame(10);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Audio"]')!.click());
+    await act(async () => host.querySelectorAll<HTMLButtonElement>("button.option-row")[1].click());
+    expect(audio.map(track => track.enabled)).toEqual([false, true]);
+    await act(async () => answer(new Response("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nCurrent cue\n")));
+    expect(track.addCue).toHaveBeenCalledOnce();
+    expect(track.mode).toBe("showing");
+  });
+
+  it.each(["Back", "unmount"] as const)("stops a pending resumed session on %s before the subtitle answer", async leave => {
+    watchAnswer = watchWithLaterSubtitles;
+    let answer!: (response: Response) => void;
+    replanAnswer = () => new Promise(resolve => { answer = resolve; });
+    await open(0, true);
+    expect(answer).toBeDefined();
+    if (leave === "Back") {
+      await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(onBack.mock.calls[0][0]).toBe(128);
+      await onBack.mock.calls[0][1].stopped;
+    } else {
+      await act(async () => root.render(null));
+    }
+    expect(stops).toEqual([expect.objectContaining({ path: expect.stringMatching(/S1$/), body: expect.objectContaining({ position: 28 }) })]);
+    await act(async () => answer(startPlan(12, 1, 28)));
+    expect(stops).toHaveLength(1);
+    expect(host.querySelector("video")?.getAttribute("src") ?? null).toBeNull();
+  });
+
+  it.each([false, true])("falls back only for a non-terminal subtitle refusal (ended: %s)", async ended => {
+    watchAnswer = watchWithLaterSubtitles;
+    replanAnswer = async () => ended
+      ? new Response(JSON.stringify({ code: "playback_session_ended" }), { status: 410, headers: { "Content-Type": "application/json" } })
+      : json({ outcome: "refused", terminal: { reason: "unsupported_subtitle", message: "Unavailable" } });
+    await open(0, true);
+    expect(onBack).toHaveBeenCalledTimes(ended ? 1 : 0);
+    if (ended) expect(video().getAttribute("src")).toBeNull();
+    else expect(video().getAttribute("src")).toContain("/s/12-1.mp4");
+  });
+
+  it("ignores a late HTTP 500 from an outgoing seek", async () => {
+    let answer!: (response: Response) => void;
+    replanAnswer = () => new Promise(resolve => { answer = resolve; });
+    await open(0);
+    await frame(10);
+    await seekByPointer(25);
+    expect(answer).toBeDefined();
+    await seekByPointer(80);
+    expect(startRequests[1]).toMatchObject({ file_id: 12, start_position: 44 });
+    await act(async () => answer(new Response(null, { status: 500 })));
+    await tick();
+    expect(host.textContent).not.toContain("Couldn't seek");
+    expect(video().getAttribute("src")).toContain("/s/12-2.mp4");
+  });
+
   it.each([false, true])("only exits for a 410 on the active session (cross-part seek: %s)", async crossPart => {
     let answer!: (response: Response) => void;
     replanAnswer = () => new Promise(resolve => { answer = resolve; });
