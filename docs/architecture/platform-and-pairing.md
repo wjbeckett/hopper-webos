@@ -36,3 +36,14 @@ Verified on Chrome 79 and 87 TVs. The Chrome 68 notes are from desktop checks.
 - A transition or animation on an element makes it a compositor layer for as long as it runs. Inside lists that means layers made and dropped on every focus change, which costs more than it draws.
 - Animations of shapes inside one `<svg>` are painted on the main thread, so they drop frames whenever the app is busy (launch, page loads). For anything that must stay smooth, animate separate HTML elements with `transform` and `opacity` only; the compositor runs those without the main thread.
 - `scripts/webos-rules.mjs`, run by `npm test`, fails on some of these: `:has(`, `:focus-visible` in a selector list, multi-value `inset`, `padding-inline` and `margin-inline`, syntax newer than Node 12 in `services/pairing`, and a lazy image without `releaseWhenRemoved`. A new rule that can be checked from the source belongs there.
+
+## YouTube trailer test wrapper
+
+A development build can set `VITE_TRAILER_WRAPPER` to an approved HTTPS test wrapper or a private
+HTTP address for hardware diagnostics. Build and package after setting it. The static wrapper
+source is `scripts/trailer-probe/index.html`. Serve it with `strict-origin-when-cross-origin`
+and allow it to be framed by the packaged web app. The iframe loads only on selection. It gets
+the video ID in the fragment and receives Play and Pause messages at its own origin. Hopper
+checks the frame window, origin and shape of every reply. The wrapper loads the official YouTube
+IFrame Player API from YouTube. The shipped app still uses Luna's external launcher for YouTube.
+See the [BedroomTV results and hosting requirements](../../specs/772-in-app-youtube-trailers.md).

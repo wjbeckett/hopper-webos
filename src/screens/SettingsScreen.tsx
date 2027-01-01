@@ -1,3 +1,4 @@
+import { configuredTrailerWrapper } from "../platform/youtubeTrailer";
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatchesDevice } from "../platform/captions";
 import { setTitleArtEnabled } from "../core/titleArt";
 import { ADVISORY_AGE_KEY, setAdvisoryAgeShown } from "../core/advisoryAge";
@@ -69,7 +70,9 @@ const SERVICE_CREDITS: Array<{ name: string; description: string; notice?: strin
   { name: "Rotten Tomatoes", description: "Critic and audience scores shown on titles, when your server provides them." },
   { name: "Common Sense Media & MDBList", description: "Suggested minimum viewer ages, when your server provides them." },
   { name: "OpenSubtitles, SubDL & Subsource", description: "Subtitle search results, found through your server." },
-  { name: "YouTube", description: "Trailer thumbnails. Trailers open in the YouTube app." }
+  { name: "YouTube", description: configuredTrailerWrapper()
+    ? "Trailer thumbnails and playback. This test build loads YouTube when you select a trailer."
+    : "Trailer thumbnails. Trailers open in the YouTube app." }
 ];
 
 /** Android TV's six categories (#334, Theatre Glass). */

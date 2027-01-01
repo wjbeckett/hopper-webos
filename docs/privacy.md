@@ -70,7 +70,11 @@ server is up to its operator. For the Silo server software, see
   from The Movie Database's image service (`image.tmdb.org`).
 - **Trailers:** trailer thumbnails are loaded from YouTube (`i.ytimg.com`). Opening a trailer
   hands it to the TV's YouTube app, where YouTube's and Google's own terms and privacy policy
-  apply.
+  apply. Development builds can use an explicitly configured test wrapper. Selecting a trailer
+  loads that wrapper and the official YouTube player. The wrapper receives the video ID in its
+  page URL fragment and playback commands. YouTube receives the video ID, normal browser referrer
+  and the information its embedded player uses. Hopper sends no Silo account, server or viewing
+  history data to the wrapper, and sends no playback progress for that trailer to Silo.
 - **Phone setup:** to sign in with your phone, Hopper announces itself on your home network
   (mDNS) so the Silo app on your phone can find it. That exchange stays on your local network,
   between your phone, your TV and your server. The TV contacts a server the phone names only after

@@ -19,3 +19,5 @@
   - New controls need `data-tv-focusable="true"` (or to be a button in the player) and a visible focus style. No `:hover` styles for them. Focus is a white fill (`--primary`), or a white ring on artwork; the selected tab, season, day or choice is grey (`--selected`), never white, so the two can't be confused (#443). Text inside a focused control needs a dark colour of its own if it had a grey one.
 
 - **Just said** (#743): focus enters on Close, moves down through replayable lines and goes back to the opener on Back or replay. The reader owns the keys and pointer while open. Lines that arrive after opening keep the current focus.
+
+- **YouTube trailer test view** (#772): Details and Series use the same trailer rail. With a configured test wrapper, the rail keeps its place while a modal holds focus. Back or the end of the trailer removes the iframe and returns focus to its card. Hiding the app, leaving the page or changing profiles also removes the player.

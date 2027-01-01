@@ -1,10 +1,12 @@
 import { releaseWhenRemoved } from "../core/lazyImage";
 import { hideThemeMusic, showThemeMusic } from "../core/themeMusic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { heroEntry, placeRailItem } from "../navigation/spatial";
 import { getDetailExtras } from "../api/silo";
 import type { DetailExtras, DetailPerson, DetailTrailer } from "../api/silo";
 import { openYoutube } from "../platform/youtube";
+import { configuredTrailerWrapper, validYoutubeId } from "../platform/youtubeTrailer";
+import { YoutubeTrailerPlayer } from "./YoutubeTrailerPlayer";
 import { childTrailers } from "../core/childProfile";
 import type { Session } from "../types";
 
@@ -78,6 +80,24 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
   onPlayLocal: (trailer: DetailTrailer) => void;
 }) {
   const trailers = child ? childTrailers(all) : all;
+  const [selectedYoutube, setSelectedYoutube] = useState<{ id: string; wrapper: URL } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (child) setSelectedYoutube(null); }, [child]);
+
+  function closeYoutube() {
+    setSelectedYoutube(null);
+    opener.current?.focus({ preventScroll: true });
+    opener.current = null;
+  }
+
+  function selectTrailer(trailer: DetailTrailer, card: HTMLButtonElement) {
+    if (trailer.kind !== "youtube") { onPlayLocal(trailer); return; }
+    if (child || !validYoutubeId(trailer.youtubeKey) || selectedYoutube) return;
+    const wrapper = configuredTrailerWrapper();
+    if (!wrapper) { openYoutube(trailer.youtubeKey); return; }
+    opener.current = card;
+    setSelectedYoutube({ id: trailer.youtubeKey, wrapper });
+  }
   useEffect(() => {
     if (restoreKey == null) return;
     const frame = requestAnimationFrame(() => {
@@ -100,7 +120,7 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
       <div className="detail-trailer-track" data-slide="true"><div className="rail-strip">
         {trailers.map(trailer => (
           <button key={trailer.key} type="button" data-tv-focusable="true" className="detail-trailer-card" data-trailer-key={trailer.key}
-            onClick={() => trailer.kind === "youtube" && trailer.youtubeKey ? openYoutube(trailer.youtubeKey) : onPlayLocal(trailer)}>
+            onClick={event => selectTrailer(trailer, event.currentTarget)}>
             <span className="detail-trailer-art">
               {trailer.thumbnail ? <img ref={releaseWhenRemoved} src={trailer.thumbnail} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : null}
               {trailer.durationSeconds ? <em>{duration(trailer.durationSeconds)}</em> : null}
@@ -109,6 +129,7 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
           </button>
         ))}
       </div></div>
+      {selectedYoutube && <YoutubeTrailerPlayer {...selectedYoutube} child={child} onClose={closeYoutube} />}
     </section>
   );
 }

@@ -6830,3 +6830,39 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-onnow-card:focus { outline: none; background: var(--primary); color: var(--primary-foreground); }
 .live-onnow-card:focus .live-onnow-channel, .live-onnow-card:focus small, .live-onnow-card.off-air:focus strong { color: inherit; }
 .nav-callout button[aria-checked="true"] span { font-weight: calc(700 + var(--font-weight-boost)); }
+
+.youtube-trailer-player {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.youtube-trailer-player iframe {
+  width: 85vw;
+  height: 80vh;
+  border: 0;
+}
+
+.youtube-trailer-actions {
+  display: flex;
+  align-items: center;
+  padding: 16px;
+}
+
+.youtube-trailer-actions > * + * {
+  margin-left: 20px;
+}
+
+.youtube-trailer-actions .tv-button:focus {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}

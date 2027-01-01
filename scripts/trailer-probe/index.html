@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>YouTube trailer test wrapper</title>
+<style>
+  html, body, #player { margin: 0; width: 100%; height: 100%; background: black; }
+  iframe { display: block; border: 0; }
+</style>
+<div id="player"></div>
+<script>
+(function () {
+  "use strict";
+  var id = location.hash.slice(1);
+  var player;
+  var ready = false;
+  function report(type, code) {
+    // Packaged callers have an opaque origin. Reports contain only player state and errors.
+    parent.postMessage({ type: type, code: code }, "*");
+  }
+  if (id.length !== 11 || !/^[A-Za-z0-9_-]+$/.test(id)) {
+    report("error", 2);
+    return;
+  }
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player("player", {
+      videoId: id,
+      playerVars: { origin: location.origin, playsinline: 1 },
+      events: {
+        onReady: function () { ready = true; report("ready"); },
+        onAutoplayBlocked: function () { report("blocked"); },
+        onStateChange: function (event) { report("state", event.data); },
+        onError: function (event) { report("error", event.data); }
+      }
+    });
+  };
+  window.addEventListener("message", function (event) {
+    if (event.source !== parent || !ready || !event.data || typeof event.data !== "object") return;
+    if (event.data.command === "play") player.playVideo();
+    if (event.data.command === "pause") player.pauseVideo();
+  });
+  var api = document.createElement("script");
+  api.src = "https://www.youtube.com/iframe_api";
+  api.onerror = function () { report("error", 5); };
+  document.head.appendChild(api);
+})();
+</script>
+</html>
