@@ -101,14 +101,14 @@ Counts are from Settings open and focused on General, with a loaded contract, al
 | Task | Current presses | With proposed changes |
 | --- | --- | --- |
 | Change Profile Selection to adjacent option | 4. Right, OK, one direction, OK. | 4. |
-| Toggle Screensaver to adjacent option | 6 without Metadata Language, 7 with it. Right, 2–3 Down, OK, direction, OK. | Same. |
+| Toggle Screensaver to adjacent option | 7 without Metadata Language, 8 with it. Right, 3–4 Down, OK, direction, OK. | Same. |
 | Open Home Sections | 3. Down, Right, OK. | 3. |
 | Advance Text Size one step | 4. Down, Right, Down, OK. | 4. |
 | Change Resolution to adjacent option | 6. 2 Down, Right, OK, direction, OK. | 6. |
 | Change Maximum Bitrate to adjacent option | 7. Same as Resolution with one more Down. Count reaches submission only, including the #759 failure case. | 7, subject to #759's actual picker behavior. |
 | Advance Next episode one step | 8. 2 Down, Right, 4 Down, OK. | 8. |
 | Toggle HDR | 21. 2 Down, Right, 15 Down, OK, Down past the Back row, OK. Connection, learned limit and override rows can add stops. | 19 if only the two ineffective audiobook rows disappear. An optional move of Advanced above Video skips gives 17 and adds one Down to each Video skip path. Prefer 19 initially. |
-| Pin the first library | 5 without Metadata Language, 6 with it. Right, 2–3 Down, OK, Down, OK. Back restores the launcher in one press. | Same. |
+| Pin the first library | 6 without Metadata Language, 7 with it. Right, 2–3 Down, OK, Down, OK. Back restores the launcher in one press. | Same. |
 | Change subtitle language to adjacent option | 7. 3 Down, Right, OK, direction, OK. | 7. |
 | Advance subtitle Font Size | 11. 3 Down, Right, 6 Down, OK, with Use Device Settings off. | 11. |
 | Show Report a Problem QR | 7. 5 Down, Right, OK. | 7. |
