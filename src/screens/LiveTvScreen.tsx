@@ -218,7 +218,7 @@ export function LiveTvScreen({ session, docked = false, onWatch }: { session: Se
     focusTarget();
   }, [guide.loaded, total]);
 
-  // The top menu chose Full Guide while it was open (#667): back to the channel and time it was on.
+  // The top menu returned to this open guide (#664, #667): focus the channel and time already shown.
   useEffect(() => {
     const reentered = () => { if (!guide.loaded || !total) return; ownsFocus.current = true; focusTarget(); };
     window.addEventListener(PAGE_REENTERED, reentered);
