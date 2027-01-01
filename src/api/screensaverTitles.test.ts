@@ -4,7 +4,7 @@ import { getScreensaverTitles } from "./silo";
 
 const session: Session = { serverUrl: "https://silo.example.com", accessToken: "a", userId: "u", username: "", profileId: "p" };
 const query = "source=query&type=video&sort=-added_at";
-const countQuery = `${query}&limit=1&skip_total=true`;
+const countQuery = `${query}&limit=1`;
 const windowQuery = `${query}&limit=200&skip_total=true`;
 
 function json(body: unknown, status = 200) {
@@ -33,9 +33,12 @@ afterEach(() => {
 });
 
 describe("screensaver titles (#760)", () => {
-  it("reads the size and a random window using the supported sort", async () => {
+  it("requires an exact count to choose a random window", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
-    const queries = answer(params => params.get("limit") === "1" ? json({ total: 5000 }) : json({ items: [title("older movie")] }));
+    const queries = answer(params => json({
+      total: params.get("skip_total") === "true" ? 0 : 5000,
+      items: params.has("seek") ? [title("older movie")] : [title("newest movie")]
+    }));
 
     expect((await getScreensaverTitles(session)).map(item => item.Id)).toEqual(["older movie"]);
     expect(queries).toEqual([countQuery, `${windowQuery}&seek=2400`]);
