@@ -2,7 +2,6 @@
 export const DEVICE_DEFAULTS: Record<string, unknown> = {
   "player.hdr_enabled": true,
   "player.dolby_vision_enabled": true,
-  "player.dv_profile7_hdr10_fallback": false,
   "player.force_hdr_passthrough": false
 };
 
