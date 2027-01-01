@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { observeOutage } from "./tvbench/buffer-outage.mjs";
 
@@ -9,11 +10,19 @@ if (!Number.isFinite(seconds) || seconds < 2 || seconds > 300) {
 
 const { attach, sleep } = await import("./tvbench/tv.mjs");
 const probe = "window.__hopperBufferOutageBench";
+const owner = JSON.stringify(randomUUID());
+const ownsProbe = `${probe} && ${probe}.owner === ${owner}`;
 let tv;
 let input;
-let installed = false;
+let armAttempted = false;
 let canceled = false;
 
+function cancel() {
+  canceled = true;
+  input?.close();
+}
+
+process.on("SIGINT", cancel);
 try {
   tv = await attach({ remoteKeys: false });
   // The timeout also lets us exit if the inspector disconnects during a request.
@@ -25,33 +34,38 @@ try {
     return Promise.race([tv.evaluate(expression), deadline]).finally(() => clearTimeout(timeout));
   };
 
+  armAttempted = true;
   const armed = await evaluate(`(function () {
     if (${probe} && !${probe}.read()) return false;
     var video = document.querySelector("video.player");
     if (!video || video.paused || video.ended || video.seeking || video.error || video.readyState < 3) return false;
     ${probe} = (${observeOutage.toString()})(video, ${seconds});
+    ${probe}.owner = ${owner};
     return true;
   })()`);
-  if (!armed) {
+  if (canceled) {
+    console.error("Observation canceled.");
+  } else if (!armed) {
     console.error("Start steady playback and ensure no other observer is attached.");
     process.exitCode = 1;
   } else {
-    installed = true;
     input = createInterface({ input: process.stdin });
-    input.on("SIGINT", () => input.close());
+    input.on("SIGINT", cancel);
     input.on("close", () => { canceled = true; });
     input.on("line", line => {
       const method = { down: "markOutage", restore: "markRecovery" }[line.trim()];
       if (method !== "markOutage" && method !== "markRecovery") return;
-      void evaluate(`${probe} && ${probe}.${method}()`).then(accepted => {
+      void evaluate(`${ownsProbe} && ${probe}.${method}()`).then(accepted => {
         if (accepted) console.error(method === "markOutage" ? "Outage marked. Stop the server now." : "Recovery window marked. Start the server now.");
-      }).catch(() => { canceled = true; });
+      }).catch(cancel);
     });
 
     console.error("Type down just before stopping the server. For a restart run, type restore just before starting it.");
     const deadline = Date.now() + (seconds + 65) * 1000;
     while (!canceled && Date.now() < deadline) {
-      const result = await evaluate(`${probe} ? ${probe}.read() : { outcome: "page-reloaded" }`);
+      const result = await evaluate(`${ownsProbe} ? ${probe}.read()
+        : { outcome: ${probe} ? "observer-replaced" : "page-reloaded" }`);
+      if (canceled) break;
       if (result) {
         console.log(JSON.stringify(result, null, 2));
         break;
@@ -65,13 +79,14 @@ try {
   process.exitCode = 1;
 } finally {
   input?.close();
-  if (installed) {
+  if (armAttempted) {
     let cleanupTimeout;
     await Promise.race([
-      tv.evaluate(`if (${probe}) { ${probe}.stop(); delete ${probe}; }`).catch(() => {}),
+      tv.evaluate(`if (${ownsProbe}) { ${probe}.stop(); delete ${probe}; }`).catch(() => {}),
       new Promise(resolve => { cleanupTimeout = setTimeout(resolve, 1000); }),
     ]);
     clearTimeout(cleanupTimeout);
   }
   tv?.close();
+  process.off("SIGINT", cancel);
 }
