@@ -23,7 +23,7 @@ Hopper base `7ac8e6e`, Silo server `main` at `189807ced97a126e013d518b29c7524f2a
    | DV toggle | With ID 1 and HDR10 output, removing profile 8 disables native DV. A separate server test with the scoped fallback claim and positive decode evidence can yield original HDR10. ID 6 cannot take that fallback. |
    | Audio | Replace AAC with the exact selected TrueHD track and matching output/delivery evidence, then remove only the TrueHD claim. Compare original-route blockers and keep selected track identity fixed. |
    | Estimate | Compare 70,000 and 50,000 kbps. With a confirmed 41,700 kbps source, those budget 56,000 and 40,000 respectively. |
-   | Caps | With no administrator cap, test request caps above and below the source rate used by quality policy. Then set an administrator cap above the video rate but below the known total rate, and repeat with total rate unknown. |
+   | Caps | With no administrator cap, test request caps above and below the source rate used by quality policy. For each administrator-cap case, start with a fresh request and omit the request cap. Hold video at 41,700 kbps and the administrator cap at 45,000 kbps. A known total of 44,000 kbps passes this cap check. A total of 46,000 kbps or an unknown total rules out preserving the source. |
 
 ## Physical TV comparison and implementation gate
 
