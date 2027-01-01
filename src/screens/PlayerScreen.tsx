@@ -1,3 +1,7 @@
+import { JustSaid } from "../components/player/JustSaid";
+import type { CompanionCapability, Dialogue, DialogueLine } from "../api/watchCompanion";
+import { companionCapability, companionOwner, followDialogue, readerMayResume, readerPause, readerSeek } from "../core/watchCompanion";
+import { takeBackRepeats } from "../navigation/heldBack";
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice } from "../platform/captions";
 import { interruptThemeMusic } from "../core/themeMusic";
 import { behindLive } from "../core/channelTuner";
@@ -268,7 +272,7 @@ type PillKind = "intro" | "credits" | "recap";
 type Pill = { kind: PillKind; key: string; label: string; secondsRemaining: number | null; undo?: boolean; start: number; end: number };
 /** The player's menus, as tvOS has them (#301): Audio, Subtitles and Playback ("quality") open from
  * their buttons. Down from the controls opens the row of chapter pictures (#483), and Down again Info. */
-type PanelName = "audio" | "subtitles" | "quality" | "info" | "chapters";
+type PanelName = "dialogue" | "audio" | "subtitles" | "quality" | "info" | "chapters";
 type UiSnapshot = { upNextOpen: boolean; upNextEnded: boolean; hud: boolean; panel: PanelName | null; hudTab: HudTab; audioAvailable: boolean; subtitlesAvailable: boolean; scrubPreview: number | null; autoSeekRate: number; cleanSeek: { rate: number; preview: number } | null; pill: Pill | null; position: number; duration: number; playing: boolean };
 
 type LgMediaKey = "play" | "pause" | "playpause" | "stop" | "rewind" | "forward";
@@ -3316,6 +3320,95 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playingFile?.file_id, chapterCount, audioTrackCount, panel, hudTab, hudPicker]);
 
+  const owner = companionOwner(session);
+  const companionEligible = !channel && !isAudioOnly(item.Type, playingFile) && (item.Type === "Movie" || item.Type === "Episode");
+  const companionEntry = useMemo(() => ({ owner, title: item.Id, eligible: companionEligible }), [owner, item.Id, companionEligible]);
+  const [companion, setCompanion] = useState<{ entry: typeof companionEntry; value: CompanionCapability }>();
+  const companionValue = companion?.entry === companionEntry && !session.temporary?.ended ? companion.value : undefined;
+  const [dialogue, setDialogue] = useState<Dialogue>({ state: "preparing", lines: [], fallback: false });
+  const readerRef = useRef<HTMLElement>(null);
+  const reader = useRef<{ target: string; cancel(): void; pauseIntent?: number; origin: HTMLButtonElement; party: boolean } | null>(null);
+  const readerKeys = useRef(new Set<string>());
+  const targetFor = (active: PlaybackState | null | undefined) => JSON.stringify([
+    owner, item.Id, active?.playbackAttemptId, active?.plan.session_id, playingFileId(active?.plan, playingFile?.file_id), party?.roomId
+  ]);
+  const readerTarget = targetFor(stateRef.current);
+  const currentReaderTarget = useRef(() => readerTarget);
+  currentReaderTarget.current = () => targetFor(stateRef.current);
+
+  useEffect(() => {
+    if (!companionEntry.eligible) return;
+    const controller = new AbortController();
+    void companionCapability(session, { fresh: true, signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setCompanion(value ? { entry: companionEntry, value } : undefined);
+    });
+    return () => controller.abort();
+  }, [companionEntry]);
+
+  function closeReader(line?: DialogueLine, replaced = false) {
+    const open = reader.current;
+    if (!open) return;
+    reader.current = null;
+    open.cancel();
+    setDialogue({ state: "preparing", lines: [], fallback: false });
+    setPanel(null);
+    ui.current = { ...ui.current, panel: null };
+    const valid = !replaced && open.target === currentReaderTarget.current() && !session.temporary?.ended;
+    if (valid && !open.party && !partyRef.current) {
+      const target = line && readerSeek(line, false);
+      if (target != null) userSeek(target);
+      if (readerMayResume(open.pauseIntent, playIntent.current, videoRef.current?.paused === true, false)) playVideo();
+    }
+    if (replaced) return;
+    revealHud();
+    if (open.origin.isConnected) open.origin.focus();
+    else (transportRef.current?.querySelector<HTMLElement>('[aria-label="Playback"]') ?? null)?.focus();
+  }
+
+  const closeReaderRef = useRef(closeReader);
+  closeReaderRef.current = closeReader;
+  useLayoutEffect(() => {
+    if (reader.current && (reader.current.target !== readerTarget || partyLobby || failure || corner || upNextCard || filmEnding.page || !companionEligible)) {
+      closeReaderRef.current(undefined, true);
+    }
+  }, [readerTarget, partyLobby, failure, corner, upNextCard, filmEnding.page, companionEligible]);
+  useLayoutEffect(() => () => {
+    reader.current?.cancel();
+    reader.current = null;
+  }, []);
+
+  function openReader(origin: HTMLButtonElement) {
+    const active = stateRef.current;
+    const video = videoRef.current;
+    const fileId = playingFileId(active?.plan, playingFile?.file_id);
+    if (!companionValue || reader.current || !active || !video || fileId == null || video.ended) return;
+    const at = sourcePosition();
+    if (!Number.isFinite(at) || at < 0 || at > 1_000_000) return;
+    const track = active.plan.subtitle.inventory.find(candidate => candidate.track_id === active.plan.selected_tracks.subtitle?.id);
+    const language = liveSubtitles.state.track?.language ?? track?.language;
+    const subtitleLanguage = language && /^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(language) ? language : undefined;
+    const target = currentReaderTarget.current();
+    const inParty = Boolean(partyRef.current);
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    pressBegan.current = null;
+    setDialogue({ state: "preparing", lines: [], fallback: false });
+    ui.current = { ...ui.current, panel: "dialogue" };
+    setPanel("dialogue");
+    const ownsPause = readerPause(!video.paused, inParty);
+    if (ownsPause) pauseVideo();
+    const pauseIntent = ownsPause ? playIntent.current : undefined;
+    const open = { target, cancel: () => {}, pauseIntent, origin, party: inParty };
+    reader.current = open;
+    const ownsReader = () => reader.current === open && target === currentReaderTarget.current();
+    open.cancel = followDialogue(session, { contentId: item.Id, fileId, at, language: subtitleLanguage }, result => {
+      if (ownsReader()) setDialogue(result);
+    }, () => {
+      if (!ownsReader()) return;
+      setCompanion(undefined);
+      setDialogue({ state: "failed", lines: [], fallback: false });
+    });
+  }
+
   function focusHudEntry(tab = hudTab, selector?: string) {
     requestAnimationFrame(() => {
       const pane = document.querySelector<HTMLElement>(`[data-hud-pane="${tab}"]`);
@@ -3970,6 +4063,22 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (reader.current || event.repeat && readerKeys.current.has(event.key)) {
+        event.preventDefault(); event.stopPropagation();
+        readerKeys.current.add(event.key);
+        if (!reader.current || event.repeat) return;
+        if (isBackKey(event)) {
+          takeBackRepeats();
+          closeReaderRef.current();
+          return;
+        }
+        const actions = Array.from(readerRef.current?.querySelectorAll<HTMLElement>("[data-dialogue-action]") ?? []);
+        const index = actions.indexOf(document.activeElement as HTMLElement);
+        if (event.key === "ArrowDown") actions[index + 1]?.focus();
+        if (event.key === "ArrowUp") actions[Math.max(0, index - 1)]?.focus();
+        if (event.key === "Enter" || event.key === "OK" || event.key === " ") actions[Math.max(0, index)]?.click();
+        return;
+      }
       // The Watch Party lobby over the player takes every key while it shows, as the guide does over a channel in the corner.
       if (partyLobbyRef.current || cornerRef.current) return;
       // The Devices picker has the keys, the remote's media keys aside, which still work the video.
@@ -4380,6 +4489,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
+      if (readerKeys.current.delete(event.key) || reader.current) {
+        pressBegan.current = null;
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       const beganHere = pressBegan.current === event.key;
       if (beganHere) pressBegan.current = null;
       if (!beganHere && (event.key === "Enter" || event.key === "OK" || event.key === " ")) {
@@ -4980,7 +5094,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
       overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
 
-    <div className={`player-chrome ${cleanSeek || (hud && (started || startTouched || audioOnly)) ? "visible" : ""}`} data-timeline-only={timelineOnly.current || undefined} data-raised={panel === "chapters"} data-info={infoOpen || undefined}>
+    <div className={`player-chrome ${cleanSeek || (hud && (started || startTouched || audioOnly)) ? "visible" : ""}`} data-timeline-only={timelineOnly.current || undefined} data-raised={panel === "chapters"} data-info={infoOpen || undefined} data-dialogue={panel === "dialogue" || undefined}>
+      {panel === "dialogue" ? <div className="player-dialogue-overlay" /> : null}
       <div className="player-scrim" />
       {sleepShown != null ? <div className="player-sleep-chip" aria-label={`Sleep timer ${formatClock(sleepShown)}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.3 6.3 0 0 0 10.2 10.2z" fill="currentColor" /></svg><span>{formatClock(sleepShown)}</span></div> : null}
       <div className="player-overlay-block">
@@ -4990,6 +5105,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           {audioOnly ? null : <DeliveredLine plan={plan} />}
         </div>
 
+        {panel === "dialogue" ? <div className="player-dialogue-anchor"><JustSaid readerRef={readerRef} dialogue={dialogue} party={Boolean(party)} onClose={() => closeReader()} onReplay={closeReader} /></div> : null}
         <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null || timelineOnly.current} data-focused={scrubberFocused || timelineOnly.current}
           role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
           onFocus={() => setScrubberFocused(true)} onBlur={() => setScrubberFocused(false)}>
@@ -5055,6 +5171,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
             {audioTracks.length > 1 ? <button className="transport-button labeled" onClick={() => openPanel("audio")} aria-label={`Audio · ${audioTrackDescription(selectedAudioTrack, audioTracks.indexOf(selectedAudioTrack))}`}><TransportGlyph name="audio" /><span>Audio</span></button> : null}
             {/* Subtitles when there is a track to choose, or search or translation may be offered for the file. */}
             {subtitles.length || aiFileId != null ? <button className="transport-button labeled" onClick={() => openPanel("subtitles")} aria-label={`Subtitles · ${subtitleValue}`}><TransportGlyph name="subtitles" /><span>Subtitles</span></button> : null}
+            {companionValue && playingFileId(plan, playingFile?.file_id) != null ? <button className="transport-button labeled" onClick={event => openReader(event.currentTarget)}><TransportGlyph name="dialogue" /><span>{companionValue.recaps ? "Catch Up" : "Just said"}</span></button> : null}
             <button className="transport-button labeled" onClick={() => openPanel("quality")} aria-label="Playback"><TransportGlyph name="tune" /><span>Playback</span></button>
             <button className="transport-button labeled" onClick={() => exitPlayer()} aria-label="Close player"><TransportGlyph name="close" /><span>Close</span></button>
           </div>
@@ -5157,7 +5274,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       subtitleSources={subtitles.filter(track => !/pgs|hdmv|dvd|vobsub|dvb/i.test(track.codec ?? "")).map((track): AiSource => ({ label: `${subtitleFullName(track)}${track.codec ? ` ${track.codec.toUpperCase()}` : ""}${track.source === "external" ? " (External)" : ""}`, index: track.combined_index, language: track.language ?? "" }))}
       audioSources={audioTracks.map((track, i): AiSource => ({ label: audioTrackDescription(track, i), index: track.index ?? i, language: track.language ?? "" }))} /> : null}
     <ChapterRow open={panel === "chapters"}>{chapterStrip}</ChapterRow>
-    {panel && panel !== "chapters" ? <section className={infoOpen ? "player-options is-info" : "player-options"} data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
+    {panel && panel !== "chapters" && panel !== "dialogue" ? <section className={infoOpen ? "player-options is-info" : "player-options"} data-modal="true" aria-label={panel === "audio" ? "Audio" : panel === "subtitles" ? "Subtitles" : panel === "info" ? "Info" : "Playback"}>
       <div className={hudTab === "Info" ? "player-info-sheet" : "player-hud-card"} data-hud-pane={hudTab} tabIndex={-1}>
         {hudTab === "Info" ? <>
           <div className="player-info-columns">

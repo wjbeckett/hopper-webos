@@ -11,7 +11,7 @@ import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type F
 import { SCREENSAVER_WINDOW, screensaverSeek } from "../core/screensaver";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
-import { answeredWith, apiError, authExpired, PlainError, refusalText, responseError } from "./errors";
+import { answeredWith, apiError, ApiError, authExpired, PlainError, refusalText, responseError, retryAfter } from "./errors";
 
 function normalizeServerUrl(input: string): string {
   return input.trim().replace(/\/+$/, "");
@@ -26,7 +26,8 @@ async function requestApi<T>(
   path: string,
   init: RequestInit,
   version: string,
-  includeProfile = true
+  includeProfile = true,
+  companion?: { onResponse(response: Response): void; singleAttempt: boolean }
 ): Promise<T> {
   const perform = () => serverFetch(session.serverUrl, apiUrl(session.serverUrl, path, version), {
     ...init,
@@ -42,7 +43,7 @@ async function requestApi<T>(
 
   if (path !== "/auth/refresh") await ensureAccessToken(session);
   let response = await perform();
-  if (response.status === 401 && session.refreshToken && path !== "/auth/refresh") {
+  if (response.status === 401 && session.refreshToken && path !== "/auth/refresh" && !companion?.singleAttempt) {
     await refreshSession(session);
     response = await perform();
   } else if (response.status === 401 && !session.refreshToken) {
@@ -50,12 +51,15 @@ async function requestApi<T>(
     expireSession(session);
   }
 
+  companion?.onResponse(response);
+  if (companion && !response.ok) throw new ApiError({ path, status: response.status, retryAfterSeconds: retryAfter(response) });
   if (response.status === 401) throw authExpired(path);
   if (!response.ok) throw await responseError(path, response);
   if (response.status === 204) return undefined as T;
 
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) {
+    if (companion) throw new ApiError({ path, status: 0, code: "not_json" });
     throw apiError(path, 0, contentType || "no content type", { code: "not_json" });
   }
   return response.json() as Promise<T>;
@@ -63,6 +67,20 @@ async function requestApi<T>(
 
 export function requestV2<T>(session: Session, path: string, init: RequestInit = {}) {
   return requestApi<T>(session, path, init, "v2");
+}
+
+/** Companion errors can echo viewer text. Keep their bodies out of diagnostics. */
+export async function requestCompanionV2<T>(session: Session, path: string, init: RequestInit) {
+  let status = 0;
+  let retryAfterSeconds: number | undefined;
+  const data = await requestApi<T>({ ...session }, path, { ...init, cache: "no-store" }, "v2", true, {
+    singleAttempt: init.method === "POST",
+    onResponse(response) {
+      status = response.status;
+      retryAfterSeconds = retryAfter(response);
+    }
+  });
+  return { data, status, retryAfterSeconds };
 }
 
 /** Absolute v2 URL for a raw (non-JSON) request such as the bandwidth probe. */
