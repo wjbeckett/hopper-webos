@@ -154,7 +154,7 @@ LG 50UQ9000PSD (webOS 22), 2026-12-22, 75 minutes each, about 44 rounds with fou
 
 The first session's start is higher because the app had been in use before it.
 
-- **It was a leak, in a straight line:** closed series pages and Home screens held by lazy images that never loaded, and closed players held by a video that was never unloaded. Both are Chrome 87 behaviour; the rules are in `CLAUDE.md`, "webOS runtime gotchas".
+- **It was a leak, in a straight line:** closed series pages and Home screens held by lazy images that never loaded, and closed players held by a video that was never unloaded. Both are Chrome 87 behaviour; the rules are in [webOS runtime gotchas](architecture/platform-and-pairing.md#webos-runtime-gotchas).
 - **Speed didn't fall in 75 minutes, even with the leak.** Direct-play starts took 1.1 to 1.9 s from first to last. Held Down dropped 13.5 frames per second at the start and 11.8 at the end; Held Right 12.4 and 11.9.
 - The TV never closed the app.
 - With the fix, one skip in the HLS film out of 21 didn't resume within 20 s. The first session's HLS skips don't count: a leftover from another test was blocking them.
