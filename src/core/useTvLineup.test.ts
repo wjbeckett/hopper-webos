@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { ApiError } from "../api/errors";
 import { readTvOnNow, type TvOnNowPage } from "../api/tv";
 import type { Session } from "../types";
 import { lineupRow, useTvLineup } from "./useTvLineup";
@@ -13,6 +14,61 @@ const page = (offset: number, ids: string[]): TvOnNowPage => ({
   items: ids.map(id => ({ channel: { id, name: id } })),
   total: 100,
   serverTime: 0
+});
+
+it.each(["missing", "empty"])("accepts offset zero after an %s anchor outside the fallback page", async result => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const session = {} as Session;
+  const read = vi.mocked(readTvOnNow);
+  read.mockReset();
+  if (result === "missing") read.mockRejectedValueOnce(new ApiError({ path: "/tv/on-now", status: 404 }));
+  else read.mockResolvedValueOnce({ ...page(40, []), total: 20 });
+  read.mockResolvedValueOnce(page(0, ["first"]));
+  let lineup!: ReturnType<typeof useTvLineup>;
+  function LineupProbe() {
+    lineup = useTvLineup(session, true, "", () => ({ around: "gone" }));
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(LineupProbe)));
+    expect(read.mock.calls).toEqual([[session, true, { around: "gone" }], [session, true, { offset: 0 }]]);
+    expect(lineupRow(lineup.lineup, "first")).toBe(0);
+    expect(lineup.failure).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("follows a new selection while a missing anchor falls back", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const session = {} as Session;
+  const read = vi.mocked(readTvOnNow);
+  let anchor = "gone";
+  let finishFallback!: (value: TvOnNowPage) => void;
+  read.mockReset()
+    .mockRejectedValueOnce(new ApiError({ path: "/tv/on-now", status: 404 }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishFallback = resolve; }))
+    .mockResolvedValueOnce(page(50, ["new"]));
+  let lineup!: ReturnType<typeof useTvLineup>;
+  function LineupProbe() {
+    lineup = useTvLineup(session, true, "", () => ({ around: anchor }));
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(LineupProbe)));
+    anchor = "new";
+    await act(async () => finishFallback(page(0, ["first"])));
+    expect(read.mock.calls).toEqual([
+      [session, true, { around: "gone" }], [session, true, { offset: 0 }], [session, true, { around: "new" }]
+    ]);
+    expect(lineupRow(lineup.lineup, "new")).toBe(50);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });
 
 it("keeps the lineup while a refresh catches up to a newer selection", async () => {

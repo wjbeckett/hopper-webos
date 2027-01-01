@@ -76,7 +76,9 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
     const first = async () => {
       let place = anchorRef.current();
       let recovered = false;
+      let attemptedAnchor: string | undefined;
       while (token === generation.current) {
+        if ("around" in place) attemptedAnchor = place.around;
         let page: TvOnNowPage;
         try { page = await readTvOnNow(session, art, place); }
         catch (cause) {
@@ -88,7 +90,7 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
         if (token !== generation.current) return null;
         if (!page.items.length && page.total > 0 && !("offset" in place && place.offset === 0)) {
           const latest = anchorRef.current();
-          if ("around" in latest && !("around" in place && latest.around === place.around)) {
+          if ("around" in latest && latest.around !== attemptedAnchor) {
             place = latest;
             recovered = false;
           } else {
@@ -103,7 +105,7 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
         const latest = anchorRef.current();
         // A viewer can move while the read is in flight. Keep the loaded pages
         // until the replacement includes that channel or confirms it is gone.
-        if (!("around" in latest) || ("around" in place && latest.around === place.around)
+        if (!("around" in latest) || latest.around === attemptedAnchor
           || page.items.some(item => item.channel.id === latest.around)) return page;
         place = latest;
         recovered = false;
