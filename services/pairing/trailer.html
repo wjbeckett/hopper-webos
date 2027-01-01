@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="origin">
+<link rel="icon" href="data:,">
+<title>Trailer</title>
+<style>
+  html, body, #player { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+(function () {
+  "use strict";
+  var parentWin = window.parent;
+  var hasParent = Boolean(parentWin && parentWin !== window);
+  var id = location.hash ? location.hash.slice(1) : "";
+  var player = null;
+  var ready = false;
+  var validId = id.length === 11 && /^[A-Za-z0-9_-]+$/.test(id);
+
+  function report(type, code) {
+    if (!hasParent) return;
+    var payload = { type: type };
+    if (typeof code === "number") payload.code = code;
+    // Packaged webOS apps run from file:// with an opaque ("null") origin, so replies use "*".
+    // Replies carry only non-sensitive player state and error codes.
+    parentWin.postMessage(payload, "*");
+  }
+
+  if (!hasParent) return;
+  if (!validId) {
+    report("error", 2);
+    return;
+  }
+
+  window.onYouTubeIframeAPIReady = function () {
+    try {
+      player = new window.YT.Player("player", {
+        videoId: id,
+        playerVars: {
+          origin: location.origin,
+          playsinline: 1
+        },
+        events: {
+          onReady: function () {
+            ready = true;
+            report("ready");
+          },
+          onAutoplayBlocked: function () {
+            report("blocked");
+          },
+          onStateChange: function (event) {
+            if (event && typeof event.data === "number") report("state", event.data);
+          },
+          onError: function (event) {
+            if (event && typeof event.data === "number") report("error", event.data);
+          }
+        }
+      });
+    } catch (e) {
+      report("error", 5);
+    }
+  };
+
+  window.addEventListener("message", function (event) {
+    if (!hasParent || event.source !== parentWin || !ready || !player) return;
+    var data = event.data;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return;
+    if (data.command === "play") player.playVideo();
+    else if (data.command === "pause") player.pauseVideo();
+  });
+
+  var api = document.createElement("script");
+  api.src = "https://www.youtube.com/iframe_api";
+  api.onerror = function () { report("error", 5); };
+  document.head.appendChild(api);
+})();
+</script>
+</body>
+</html>

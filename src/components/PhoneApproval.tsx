@@ -1,10 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { answerPhoneRequest, phoneRequests, subscribePhoneRequests } from "../control/hub";
 import { pinRequest, subscribePinRequest } from "../core/pinPrompt";
+import { isBackKey, takeBackRepeats } from "../navigation/heldBack";
 import { attemptFirstContentFocus } from "../navigation/spatial";
 
-const isBack = (event: KeyboardEvent) =>
-  ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"].includes(event.key) || event.keyCode === 461 || event.keyCode === 10009;
 const isEnter = (event: KeyboardEvent) => event.key === "Enter" || event.keyCode === 13;
 
 /**
@@ -68,8 +67,10 @@ export function PhoneApproval() {
       // phone before, answers nothing (#637). Back only dismisses, so it works at once.
       if (value !== "dismiss" && performance.now() - appearedAt < ANSWER_GRACE_MS) return;
       answered = true;
-      // The key-up of the press that answered must not reach the screen underneath.
+      // The key-up (and any held Back repeats) of the press that answered must not reach the
+      // screen or trailer modal underneath.
       if (byKey) {
+        if (value === "dismiss") takeBackRepeats();
         const swallow = (event: KeyboardEvent) => { event.preventDefault(); event.stopImmediatePropagation(); };
         window.addEventListener("keyup", swallow, { capture: true, once: true });
       }
@@ -81,7 +82,7 @@ export function PhoneApproval() {
       if (event.repeat) return;
       const list = buttons();
       const at = list.indexOf(document.activeElement as HTMLButtonElement);
-      if (isBack(event)) answer("dismiss", true);
+      if (isBackKey(event)) answer("dismiss", true);
       else if (isEnter(event)) {
         // OK answers only from a button; anywhere else it just puts focus back on Allow.
         const target = list[at];

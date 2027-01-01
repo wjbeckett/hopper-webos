@@ -724,7 +724,8 @@ export default function App() {
       if (!minutes) return;
       timer = window.setTimeout(() => {
         // Not while Audio Guidance is on (#459): a listener may sit on a screen for as long as it reads.
-        if (document.visibilityState === "visible" && !document.querySelector(".player-shell") && !audioGuidanceOn()) {
+        // Not while an embedded YouTube trailer modal is open (#772), without adding .player-shell.
+        if (document.visibilityState === "visible" && !document.querySelector(".player-shell, .youtube-trailer-player") && !audioGuidanceOn()) {
           withdrawPinRequest();
           setScreensaverOn(true);
         } else arm();

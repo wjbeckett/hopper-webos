@@ -68,9 +68,14 @@ server is up to its operator. For the Silo server software, see
 
 - **Request posters:** when your server lists titles you can request, their posters are loaded
   from The Movie Database's image service (`image.tmdb.org`).
-- **Trailers:** trailer thumbnails are loaded from YouTube (`i.ytimg.com`). Opening a trailer
-  hands it to the TV's YouTube app, where YouTube's and Google's own terms and privacy policy
-  apply.
+- **Trailers:** trailer thumbnails are loaded from YouTube (`i.ytimg.com`). In release builds,
+  opening a trailer hands it to the TV's YouTube app, where YouTube's and Google's own terms and
+  privacy policy apply. In development builds, selecting a trailer opens YouTube's official
+  embedded player inside Hopper through a temporary page served only on this TV (`127.0.0.1`,
+  ephemeral port and random per-session path). Only the video ID goes to that page, in the URL
+  fragment; no Silo server address, token, profile or viewing-history data is shared, and no video
+  ID is sent over Luna or in HTTP requests. When the modal opens, YouTube receives the request and
+  a browser-generated loopback origin referrer directly from the TV.
 - **Phone setup:** to sign in with your phone, Hopper announces itself on your home network
   (mDNS) so the Silo app on your phone can find it. That exchange stays on your local network,
   between your phone, your TV and your server. The TV contacts a server the phone names only after

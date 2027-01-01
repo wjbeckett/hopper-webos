@@ -38,6 +38,11 @@ export function setScreensaverMinutes(minutes: number) {
   listeners.forEach(listener => listener());
 }
 
+/** Restarts the idle countdown, for example after an embedded trailer modal closes. */
+export function resetScreensaverIdle() {
+  listeners.forEach(listener => listener());
+}
+
 export function subscribeScreensaver(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

@@ -53,6 +53,7 @@ import { ACCENT_PRESETS, cachedAccent, profileAccentChoice, setProfileAccentChoi
 import { reduceMotionStored, setReduceMotion } from "../core/reduceMotion";
 import { browserLanguageName } from "../core/languageNames";
 import { applyTextAppearance } from "../core/textAppearance";
+import { inAppTrailersEnabled } from "../platform/youtubeTrailer";
 
 /** Hopper's own policy (docs/privacy.md, published with GitHub Pages). It links to Silo's for the server. */
 const PRIVACY_POLICY_URL = "https://wjbeckett.github.io/hopper-webos/privacy/";
@@ -70,7 +71,9 @@ const SERVICE_CREDITS: Array<{ name: string; description: string; notice?: strin
   { name: "Rotten Tomatoes", description: "Critic and audience scores shown on titles, when your server provides them." },
   { name: "Common Sense Media & MDBList", description: "Suggested minimum viewer ages, when your server provides them." },
   { name: "OpenSubtitles, SubDL & Subsource", description: "Subtitle search results, found through your server." },
-  { name: "YouTube", description: "Trailer thumbnails. Trailers open in the YouTube app." }
+  { name: "YouTube", description: inAppTrailersEnabled()
+    ? "Trailer thumbnails and playback. This development build plays YouTube trailers inside Hopper through a local TV helper when you select one."
+    : "Trailer thumbnails. Trailers open in the YouTube app." }
 ];
 
 /** Android TV's six categories (#334, Theatre Glass). */

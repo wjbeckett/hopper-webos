@@ -178,8 +178,10 @@ function readCapability() {
     .finally(() => { capabilityRead = null; apply(); });
 }
 
+let interruptions = 0;
+
 function apply() {
-  if (!enabled || !page) { stopPlayer(false); return; }
+  if (interruptions || !enabled || !page) { stopPlayer(false); return; }
   if (Date.now() - availableAt >= CAPABILITY_TTL_MS) readCapability();
   if (available !== true || !selection || !selection.themes.length) { stopPlayer(false); return; }
   select(selection);
@@ -229,4 +231,14 @@ export function interruptThemeMusic() {
   window.clearTimeout(releaseTimer);
   releaseTimer = undefined;
   stopPlayer(true);
+}
+
+/** Stop theme playback while a separate player owns the screen. */
+export function suspendThemeMusic() {
+  interruptions += 1;
+  interruptThemeMusic();
+  return () => {
+    interruptions = Math.max(0, interruptions - 1);
+    apply();
+  };
 }

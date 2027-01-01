@@ -391,7 +391,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
       </div>
       <div className="details-related">
         {detail.Type !== "AudioBook" && extras ? <CastSection cast={extras.cast} restoreIndex={restoreCastIndex} onOpen={onOpenPerson} /> : null}
-        {extras ? <TrailersSection trailers={extras.trailers} child={child} restoreKey={restoreExtraKey} onPlayLocal={onPlayExtra} /> : null}
+        {extras ? <TrailersSection key={JSON.stringify([item.Id, session.serverUrl, session.userId, session.profileId])} trailers={extras.trailers} child={child} restoreKey={restoreExtraKey} onPlayLocal={onPlayExtra} /> : null}
         {/* Android TV's order: Cast & Crew, Trailers, the box set, More Like This. Explore all opens the box set's page. */}
         {boxSet && boxSet.items.length > 1 ? (
           <MediaRail
