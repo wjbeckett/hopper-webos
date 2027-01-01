@@ -51,7 +51,7 @@ export function joinLineup(page: TvOnNowPage, current?: Lineup, edge?: Edge): Li
 /** Bounded cursor paging. A request from a previous channel, refresh or profile can't append. */
 export function useTvLineup(session: Session, art: boolean, key: string, anchor: () => Place, initial: Lineup | null = null) {
   const [read, setRead] = useState<{ key: string; lineup: Lineup } | null>(initial ? { key, lineup: initial } : null);
-  const [failure, setFailure] = useState<unknown>();
+  const [failure, setFailure] = useState<{ cause: unknown; at: number }>();
   const current = useRef(read);
   const pending = useRef<Promise<Lineup | null>>(undefined);
   const generation = useRef(0);
@@ -75,13 +75,30 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
 
     const first = async () => {
       let place = anchorRef.current();
+      let recovered = false;
       while (token === generation.current) {
         let page: TvOnNowPage;
         try { page = await readTvOnNow(session, art, place); }
         catch (cause) {
           if (!("around" in place && answeredWith(cause, 404))) throw cause;
           if (token !== generation.current) return null;
-          page = await readTvOnNow(session, art, { offset: 0 });
+          place = { offset: 0 };
+          page = await readTvOnNow(session, art, place);
+        }
+        if (token !== generation.current) return null;
+        if (!page.items.length && page.total > 0 && !("offset" in place && place.offset === 0)) {
+          const latest = anchorRef.current();
+          if ("around" in latest && !("around" in place && latest.around === place.around)) {
+            place = latest;
+            recovered = false;
+          } else {
+            // A remembered offset can fall past the end of a shorter lineup.
+            // Retry near the new end once, then from 0 if it is still empty.
+            const nextOffset = !("offset" in place) || recovered ? 0 : Math.max(0, page.total - 12);
+            place = { offset: nextOffset >= ("offset" in place ? place.offset : Infinity) ? 0 : nextOffset };
+            recovered = true;
+          }
+          continue;
         }
         const latest = anchorRef.current();
         // A viewer can move while the read is in flight. Keep the loaded pages
@@ -89,6 +106,7 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
         if (!("around" in latest) || ("around" in place && latest.around === place.around)
           || page.items.some(item => item.channel.id === latest.around)) return page;
         place = latest;
+        recovered = false;
       }
       return null;
     };
@@ -120,7 +138,7 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
           && lineupRow(joined, latest.around) == null) return previous;
         return accept(joined);
       } catch (cause) {
-        if (token === generation.current) setFailure(cause);
+        if (token === generation.current) setFailure({ cause, at: Date.now() });
         return null;
       } finally {
         if (token === generation.current) pending.current = undefined;
@@ -138,7 +156,8 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
 
   return {
     lineup: read?.key === key ? read.lineup : null,
-    failure,
+    failure: failure?.cause,
+    failureAt: failure?.at,
     refresh: () => ask(),
     load: (edge: Edge) => ask(edge)
   };

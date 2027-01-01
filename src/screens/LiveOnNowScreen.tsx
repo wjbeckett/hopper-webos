@@ -6,7 +6,7 @@ import { LoadError } from "../components/LoadError";
 import { LoadingState } from "../components/LoadingState";
 import { childsApp } from "../core/childProfile";
 import { guideSpot, rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
-import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
+import { cardSlots, ON_NOW_STALE_MS, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
 import { lineupItem, lineupRow, useTvLineup, type Lineup } from "../core/useTvLineup";
 import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime, topRowFor } from "../core/tvGuide";
@@ -45,7 +45,7 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
 }) {
   const [index, setIndex] = useState(() => guideSpot(session).row);
   const focusedId = useRef<string>(undefined);
-  const { lineup, failure, refresh, load } = useTvLineup(session, true, "", () => focusedId.current
+  const { lineup, failure, failureAt, refresh, load } = useTvLineup(session, true, "", () => focusedId.current
     ? { around: focusedId.current }
     : { offset: Math.max(0, guideSpot(session).row - 12) }, kept?.session === session && lineupItem(kept.lineup, index) ? kept.lineup : null);
   const currentRefresh = useRef(refresh);
@@ -57,10 +57,12 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
     if (lineup) kept = { session, lineup };
   }, [session, lineup]);
   useEffect(() => {
+    const now = Date.now();
     const near = lineup?.pages.filter(page => at >= page.offset - 8 && at < page.offset + page.items.length + 8);
-    const due = near && lineup ? onNowRefreshAt(near.flatMap(page => page.items), Date.now() + clockOffset) - clockOffset : Date.now() + RETRY_MS;
-    const delay = failure ? RETRY_MS : Math.max(1000, due - Date.now());
-    const deadline = Date.now() + delay;
+    const staleAt = lineup ? lineup.readAt + ON_NOW_STALE_MS : now + RETRY_MS;
+    const programDue = near && lineup ? onNowRefreshAt(near.flatMap(page => page.items), now + clockOffset) - clockOffset : staleAt;
+    const due = failure ? (failureAt ?? now) + RETRY_MS : Math.min(staleAt, programDue);
+    const delay = Math.max(1000, due - now);
     const refreshNow = () => {
       if (document.hidden) return;
       window.clearTimeout(timer);
@@ -68,7 +70,7 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
     };
     const timer = window.setTimeout(refreshNow, delay);
     const visible = () => {
-      if (!lineup || Date.now() >= deadline || Date.now() - lineup.readAt > 60_000) refreshNow();
+      if (!lineup || Date.now() >= due || Date.now() - lineup.readAt > 60_000) refreshNow();
     };
     document.addEventListener("visibilitychange", visible);
     const unsubscribe = subscribeTvChanges(refreshNow);
@@ -77,7 +79,7 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
       document.removeEventListener("visibilitychange", visible);
       unsubscribe();
     };
-  }, [at, lineup, clockOffset, failure]);
+  }, [at, lineup, clockOffset, failure, failureAt]);
   const [dockedCard, setDockedCard] = useState<TvOnNow>();
   const readAt = lineup?.readAt;
   useEffect(() => {

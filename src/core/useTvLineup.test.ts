@@ -96,3 +96,105 @@ it("retains the selected page when an edge response would trim it", async () => 
     vi.unstubAllGlobals();
   }
 });
+
+it("retries at a valid offset when a remembered offset is past the end of a shorter lineup", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const session = {} as Session;
+  const read = vi.mocked(readTvOnNow);
+  read.mockReset()
+    .mockResolvedValueOnce({ offset: 108, items: [], total: 20, previous: "prev-cursor", serverTime: 0 })
+    .mockResolvedValueOnce({
+      offset: 8,
+      items: Array.from({ length: 12 }, (_, index) => ({ channel: { id: `ch-${8 + index}`, name: `Channel ${8 + index}` } })),
+      total: 20,
+      serverTime: 0
+    });
+
+  let lineup!: ReturnType<typeof useTvLineup>;
+  function LineupProbe() {
+    lineup = useTvLineup(session, true, "", () => ({ offset: 108 }));
+    return null;
+  }
+
+  try {
+    await act(async () => root.render(createElement(LineupProbe)));
+    expect(read.mock.calls).toEqual([
+      [session, true, { offset: 108 }],
+      [session, true, { offset: 8 }]
+    ]);
+    expect(lineup.lineup?.start).toBe(8);
+    expect(lineup.lineup?.end).toBe(20);
+    expect(lineup.lineup?.total).toBe(20);
+    expect(lineup.lineup?.pages[0].items).toHaveLength(12);
+    expect(lineup.failure).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("falls back to offset 0 when the lineup shrinks again during out-of-range recovery", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const session = {} as Session;
+  const read = vi.mocked(readTvOnNow);
+  read.mockReset()
+    .mockResolvedValueOnce({ offset: 108, items: [], total: 20, previous: "prev-1", serverTime: 0 })
+    .mockResolvedValueOnce({ offset: 8, items: [], total: 5, previous: "prev-2", serverTime: 0 })
+    .mockResolvedValueOnce({
+      offset: 0,
+      items: Array.from({ length: 5 }, (_, index) => ({ channel: { id: `ch-${index}`, name: `Channel ${index}` } })),
+      total: 5,
+      serverTime: 0
+    });
+
+  let lineup!: ReturnType<typeof useTvLineup>;
+  function LineupProbe() {
+    lineup = useTvLineup(session, true, "", () => ({ offset: 108 }));
+    return null;
+  }
+
+  try {
+    await act(async () => root.render(createElement(LineupProbe)));
+    expect(read.mock.calls).toEqual([
+      [session, true, { offset: 108 }],
+      [session, true, { offset: 8 }],
+      [session, true, { offset: 0 }]
+    ]);
+    expect(lineup.lineup?.start).toBe(0);
+    expect(lineup.lineup?.end).toBe(5);
+    expect(lineup.lineup?.total).toBe(5);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("stops without looping if offset 0 also returns empty while total > 0", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const session = {} as Session;
+  const read = vi.mocked(readTvOnNow);
+  read.mockReset()
+    .mockResolvedValueOnce({ offset: 108, items: [], total: 20, previous: "prev", serverTime: 0 })
+    .mockResolvedValueOnce({ offset: 8, items: [], total: 20, previous: "prev", serverTime: 0 })
+    .mockResolvedValueOnce({ offset: 0, items: [], total: 20, serverTime: 0 });
+
+  let lineup!: ReturnType<typeof useTvLineup>;
+  function LineupProbe() {
+    lineup = useTvLineup(session, true, "", () => ({ offset: 108 }));
+    return null;
+  }
+
+  try {
+    await act(async () => root.render(createElement(LineupProbe)));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(read.mock.calls[2]).toEqual([session, true, { offset: 0 }]);
+    expect(lineup.lineup?.start).toBe(0);
+    expect(lineup.lineup?.end).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
