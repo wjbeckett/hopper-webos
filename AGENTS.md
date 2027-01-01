@@ -40,7 +40,7 @@ Leave the Waiting milestone alone until what it waits for has happened. Its issu
 
 ```bash
 gh api repos/wjbeckett/hopper-webos/milestones --jq '.[] | "\(.number) \(.title): \(.open_issues) open"'
-gh api 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_page=100' \
+gh api --paginate 'repos/wjbeckett/hopper-webos/issues?state=open&milestone=<number>&per_page=100' \
   --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title) [\([.labels[].name] | join(", "))]"'
 ```
 

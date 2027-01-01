@@ -6,7 +6,7 @@ argument-hint: "[issue number]"
 
 # Fix an issue: triage → investigate → fix → open PR
 
-This skill takes a GitHub issue on `wjbeckett/hopper-webos` from report to an open pull request that the maintainer tests and merges. An automated reviewer (`.github/workflows/claude-review.yml`) checks the PR afterwards, so the aim here is a focused, honest PR, not a perfect one.
+This skill takes a GitHub issue on `wjbeckett/hopper-webos` from report to an open pull request. Follow the development procedure in `AGENTS.md` for review, TV checks and merge. An automated reviewer (`.github/workflows/claude-review.yml`) checks the PR afterwards, so the aim here is a focused, honest PR, not a perfect one.
 
 The branch flow is:
 
@@ -32,10 +32,10 @@ There are two points where the maintainer decides: which issue to work on (end o
 Use the GitHub REST form for issue reports and comments:
 
 ```bash
-gh api 'repos/wjbeckett/hopper-webos/issues?state=open&per_page=100' \
+gh api --paginate 'repos/wjbeckett/hopper-webos/issues?state=open&per_page=100' \
   --jq '.[] | select(.pull_request | not) | {number, title, labels: [.labels[].name], user: .user.login, created_at, comments}'
 gh api repos/wjbeckett/hopper-webos/issues/<n>
-gh api repos/wjbeckett/hopper-webos/issues/<n>/comments
+gh api --paginate 'repos/wjbeckett/hopper-webos/issues/<n>/comments?per_page=100'
 ```
 
 The `select(.pull_request | not)` matters: the REST issues list includes pull requests.
@@ -166,7 +166,7 @@ Fixes #<number>
 <Which docs changed, or "None needed".>
 ```
 
-Tick only the boxes that are true. The TV steps matter most: the maintainer tests on hardware before merging, and good steps save them working it out again.
+Tick only the boxes that are true. Give exact hardware test steps for the maintainer. Follow the TV check timing in `AGENTS.md` under Development procedure.
 
 Before posting, run the title and body through the `unslop` skill (`.claude/skills/unslop/SKILL.md`) as a final pass. Do the same for any issue or PR comment you write. Keep the facts, the checkboxes and the TV steps exact.
 
@@ -178,4 +178,4 @@ gh pr create --base main --head fix/<number>-<short-slug> --title "<title>" --bo
 
 The automated reviewer runs on it straight away. It may push small fix commits to the branch, so pull before adding more commits.
 
-Finish by giving the maintainer the PR link and telling them what is done, what was verified and how, and what is left for them: test on the TV and merge.
+Finish by giving the maintainer the PR link and telling them what is done, what was verified and how, and which review, hardware or merge steps still apply.

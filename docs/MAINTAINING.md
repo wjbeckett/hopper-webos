@@ -21,13 +21,15 @@ There is one long-lived branch, `main`. Every change arrives through a pull requ
 | Small fixes pushed to the branch | Automatic (`review: ` commits). **You** approve the held Build and Claude review runs on each one, or push again (see step 6) | Not possible. The contributor applies suggestions, or **you** push to their branch |
 | Re-review after each push | **You** add the `re-review` label when a push needs another review (removed after the run) | Automatic once the first review has run |
 | Read the review and decide | **You** | **You** |
-| Test on a TV | **You**, when the change affects the app | **You** |
-| Merge | **You** | **You** |
+| Test on a TV | **You**, on the release candidate. Test parental control and sign-in changes before merge. See step 7. | **You** |
+| Merge | **You**, or Claude under the rule in step 7 | **You** |
 | Delete the branch after merging | Automatic if enabled (see Settings) | Not needed |
 
 ## Your own change, step by step
 
 Claude Code imports `AGENTS.md` through `CLAUDE.md`. Codex reads `AGENTS.md` directly and discovers the same procedures through the skills in `.agents/skills/`. Use `$fix-issue`, `$silo-watch` or `$unslop` to select one explicitly in Codex.
+
+If you already have an untracked `AGENTS.md` or local copies of these skills in `.agents/skills/`, move those files to a backup outside the checkout before updating to the commit that tracks them. Git can refuse the update if it would overwrite an untracked file. Compare any local additions with the tracked instructions after updating.
 
 1. **You:** branch off `main`: `git fetch origin main && git checkout -b <type>/<slug> origin/main`. For a GitHub issue, run `/fix-issue <number>` in Claude Code and it does steps 1 to 3, including opening the PR. In Codex, use the `fix-issue` skill. Both use the development procedure in `AGENTS.md`.
 2. **You:** make the change and run `npm run build` and `npm test`.

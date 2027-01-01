@@ -61,7 +61,7 @@ The Waiting milestone holds issues blocked on Silo, LG or a TV nobody has. Check
 
 ```bash
 n=$(gh api repos/wjbeckett/hopper-webos/milestones --jq '.[] | select(.title == "Waiting") | .number')
-gh api "repos/wjbeckett/hopper-webos/issues?state=open&milestone=$n&per_page=100" \
+gh api --paginate "repos/wjbeckett/hopper-webos/issues?state=open&milestone=$n&per_page=100" \
   --jq '.[] | select(.pull_request | not) | "#\(.number) \(.title)"'
 ```
 
