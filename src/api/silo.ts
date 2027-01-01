@@ -8,6 +8,7 @@ import type { DisplayRating, HomeRail, ItemsResponse, Session, TemporaryLane, Si
 import { serverRegistry } from "../core/serverRegistry";
 import { pickerCategories, rememberAvatarLink, savedProfileAvatar, type AvatarCategory } from "../core/profileAvatars";
 import { FILMOGRAPHY_SORTS, type FilmographyCounts, type FilmographyType, type FilmographyView } from "../core/personPage";
+import { SCREENSAVER_WINDOW, screensaverSeek } from "../core/screensaver";
 import { getDeviceId } from "../platform/device";
 import { publishSessionExpired, serverFetch } from "./connection";
 import { answeredWith, apiError, authExpired, PlainError, refusalText, responseError } from "./errors";
@@ -346,6 +347,7 @@ type NativeList = NativeItem[] | { items?: NativeItem[]; total?: number; total_c
 
 type NativeCatalogPage = {
   items?: NativeItem[];
+  total?: number;
   page?: {
     has_more?: boolean;
     next_cursor?: string;
@@ -1053,24 +1055,27 @@ export async function artworkWidthParams(session: Session, widths: Array<[slot: 
 }
 
 /**
- * Random movies and series with backdrops, for the screensaver (#209): `GET /catalog`, sorted
- * `random`. A server that doesn't sort this listing at random (422 `invalid_sort_field`, seen on a
- * live server in November 2026) gives its 200 most recently added titles instead, shuffled here.
- * The server applies the profile's library access and rating limits either way.
+ * Random movies and series with backdrops for the screensaver (#209). The `/catalog` contract lists
+ * `random` as a sort, but the server's sort allowlist refuses it with 422 (#760). Each fill uses
+ * the exact count to pick a random `seek`, reads a 200-title window and shuffles it. The server
+ * applies the profile's library access and rating limits.
  */
 export async function getScreensaverTitles(session: Session, limit = 40): Promise<SiloItem[]> {
   const wide = (await acceptedWidthSlots(session)).has("backdrop");
-  const read = async (sort: string, count: number) => {
-    const params = new URLSearchParams({ source: "query", type: "video", sort, limit: String(count), skip_total: "true" });
+  const read = async (count: number, { seek = 0, includeTotal = false } = {}) => {
+    const params = new URLSearchParams({ source: "query", type: "video", sort: "-added_at", limit: String(count) });
+    if (!includeTotal) params.set("skip_total", "true");
+    if (seek > 0) params.set("seek", String(seek));
     if (wide) params.set("backdrop_width", "1920");
     const page = await requestV2<NativeCatalogPage>(session, `/catalog?${params}`);
-    return (page.items ?? []).map(toItem).filter(item => item.Id && item.BackdropUrl);
+    const items = (page.items ?? []).map(toItem).filter(item => item.Id && item.BackdropUrl);
+    return { items, total: page.total };
   };
-  try {
-    return await read("random", limit);
-  } catch {
-    return shuffled(await read("-added_at", 200)).slice(0, limit);
-  }
+  const { total } = await read(1, { includeTotal: true });
+  const seek = screensaverSeek(total);
+  let { items } = await read(SCREENSAVER_WINDOW, { seek });
+  if (items.length === 0 && seek > 0) ({ items } = await read(SCREENSAVER_WINDOW));
+  return shuffled(items).slice(0, limit);
 }
 
 /** A shuffled copy (Fisher-Yates). */

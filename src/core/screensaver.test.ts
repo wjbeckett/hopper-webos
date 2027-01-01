@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SCREENSAVER_MINUTES, revealCorner, screensaverLabel, screensaverMinutes, setScreensaverMinutes, subscribeScreensaver } from "./screensaver";
+import { DEFAULT_SCREENSAVER_MINUTES, revealCorner, screensaverLabel, screensaverMinutes, screensaverSeek, setScreensaverMinutes, subscribeScreensaver } from "./screensaver";
 
 describe("the screensaver setting (#209)", () => {
   beforeEach(() => localStorage.clear());
@@ -33,7 +33,23 @@ describe("the screensaver setting (#209)", () => {
   });
 });
 
-describe("the screensaver's fallback order (#209)", () => {
+describe("where a fill reads (#760)", () => {
+  it.each([undefined, 0, 150, 200, Number.NaN, Infinity])("starts at zero for a total of %s", total => {
+    expect(screensaverSeek(total)).toBe(0);
+  });
+
+  it("picks a random start that leaves room for a full window", () => {
+    expect(screensaverSeek(1000, () => 0)).toBe(0);
+    expect(screensaverSeek(1000, () => 0.5)).toBe(400);
+    expect(screensaverSeek(1000, () => 0.9999999)).toBe(800);
+  });
+
+  it("caps the start at the server's seek limit", () => {
+    expect(screensaverSeek(20_000_000, () => 0.9999999)).toBe(10_000_000);
+  });
+});
+
+describe("the screensaver's shuffled order (#209)", () => {
   it("shuffles every title exactly once", async () => {
     const { shuffled } = await import("../api/silo");
     const items = [1, 2, 3, 4, 5, 6];
