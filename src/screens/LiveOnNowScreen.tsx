@@ -9,7 +9,7 @@ import { guideSpot, rememberWatchedRow, useGuideZone } from "../core/guidePlaces
 import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
 import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime, topRowFor } from "../core/tvGuide";
-import { contentMayTakeFocus, focusTopNavigation, PAGE_REENTERED } from "../navigation/spatial";
+import { contentMayTakeFocus, focusSidebar, focusTopNavigation, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
 
 const RETRY_MS = 30_000;
@@ -187,6 +187,7 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
       if (next === "menu") { if (!event.repeat) focusTopNavigation(); }
       else if (corner) { if (!event.repeat) corner.focus({ preventScroll: true }); }
       else if (next != null) goTo(next);
+      else if (event.key === "ArrowLeft" && !event.repeat && at % columns === 0) focusSidebar();
     } else if (isOk(event.key)) {
       // OK acts when it is let go, unless it was held, which opens the details.
       if (!event.repeat) pressed.current = true;

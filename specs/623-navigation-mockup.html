@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hopper · Navigation layout</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { --edge: 5vw; --step: 6vh; --gutter: 5.5vw; --expanded: 17vw; color-scheme: dark; }
+  body { margin: 0; overflow: hidden; background: radial-gradient(ellipse at 70% 0%, #25233a, #111217 64%); color: #f4f4f6; font: 500 1.35vw Arial, sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; background: transparent; border: 1px solid transparent; border-radius: 12px; }
+  button[aria-current="page"], button[aria-pressed="true"] { background: #35353f; border-color: #51515b; }
+  button:focus { outline: none; background: #f5f5f7; color: #101116; }
+  [hidden] { display: none !important; }
+  #brand, #clock { position: absolute; top: 3.9vh; }
+  #brand { left: var(--edge); font-weight: bold; }
+  #clock { right: calc(var(--edge) + 4vw); font-variant-numeric: tabular-nums; pointer-events: none; z-index: 4; }
+  .side #clock { right: var(--edge); }
+  nav { position: absolute; z-index: 3; }
+  body:not(.side) nav { top: 2vh; right: var(--edge); left: var(--edge); display: flex; justify-content: center; align-items: center; min-height: 6vh; }
+  body:not(.side) nav button { padding: .68em .66em; white-space: nowrap; border-radius: 99px; }
+  body:not(.side) nav .icon { display: none; }
+  body:not(.side) nav button[data-id="profile"] { position: absolute; right: 0; }
+  body:not(.side) nav button[data-id="profile"] .icon { display: inline-flex; }
+  body:not(.side) nav button[data-id="profile"] .label { display: none; }
+  .side nav { left: 0; top: 0; bottom: 0; width: var(--gutter); padding: 2vh .6vw; background: #14151b; border-right: 1px solid #35353e; overflow: auto; }
+  .side.open nav { width: var(--expanded); background: #191a22; box-shadow: 1vw 0 3vw #0008; }
+  .side nav button { display: flex; align-items: center; width: 100%; height: var(--step); margin-bottom: .55vh; text-align: left; padding: 0; }
+  .side nav .label { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .side.open nav .label { display: block; }
+  .icon { flex: none; width: calc(var(--gutter) - 1.2vw); display: inline-flex; justify-content: center; }
+  .avatar { display: inline-grid; place-items: center; position: relative; width: 2.3vw; height: 2.3vw; border-radius: 50%; overflow: hidden; color: white; background: #555166; }
+  .avatar img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  body:not(.side) nav button[data-id="profile"] .icon { width: 2.3vw; }
+  .icon svg { width: 1.55vw; height: 1.55vw; }
+  body:not(.side) nav .icon { width: 1.6vw; }
+  #flyout { position: absolute; z-index: 5; width: 18vw; padding: .75vw; border: 1px solid #454650; border-radius: 16px; background: #22232c; box-shadow: 0 12px 36px #0008; max-height: 90vh; overflow: auto; }
+  #flyout p { margin: .5em; color: #bcbcc8; }
+  #flyout button { display: block; width: 100%; text-align: left; padding: .65em; }
+  main { position: absolute; top: 11vh; right: var(--edge); bottom: 7vh; left: var(--edge); overflow: auto; }
+  .side main { left: calc(var(--gutter) + 2.6vw); }
+  h1 { font-size: 2.55vw; margin: .45em 0 .7em; }
+  h2 { font-size: 1.65vw; margin: 1em 0 .6em; }
+  .row { display: flex; padding: 4px; margin: 0 -4px; }
+  .card { width: 24%; flex: none; padding: 0; border: 0; text-align: left; margin-right: 1%; }
+  .art { display: block; height: 15vh; border-radius: 12px; background: radial-gradient(ellipse at 66% 35%, var(--light), transparent 62%), linear-gradient(150deg, var(--dark), #14131d); }
+  .card:focus { background: transparent; color: white; }
+  .card:focus .art { box-shadow: 0 0 0 3px white; }
+  .card span:last-child { display: block; margin: .55em .2em .2em; }
+  #appearance { padding: 1vw; max-width: 48vw; border-radius: 16px; background: #22232c; }
+  #appearance button { padding: .55em 1em; margin-right: .35em; }
+  footer { position: absolute; bottom: 2vh; right: var(--edge); color: #bcbcc8; font-size: 1vw; }
+</style>
+<body>
+<div id="brand">Hopper</div>
+<time id="clock" aria-label="Local time"></time>
+<nav aria-label="Main navigation"></nav>
+<div id="flyout" hidden></div>
+<main>
+  <h1 id="heading">Home</h1>
+  <div id="content"></div>
+  <section id="appearance" hidden>
+    <h2>Navigation layout</h2>
+    <div class="row">
+      <button type="button" data-layout="top">Top bar</button>
+      <button type="button" data-layout="side">Side bar</button>
+    </div>
+  </section>
+</main>
+<footer>Arrows to move · Enter to select · Esc for Back · Profile → Settings → Appearance</footer>
+<script>
+'use strict';
+
+const nav = document.querySelector('nav');
+const main = document.querySelector('main');
+const flyout = document.querySelector('#flyout');
+const appearance = document.querySelector('#appearance');
+const clock = document.querySelector('#clock');
+const storageKey = 'hopper-623-mockup-layout';
+// A fixture portrait. Hopper uses the active profile's own image and its usual fallback.
+const samPortrait = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#665c78" d="M0 0h48v48H0z"/><path fill="#28364a" d="M3 48c1-12 9-17 21-17s20 5 21 17z"/><path fill="#ae7454" d="M20 25h8v13h-8z"/><ellipse cx="24" cy="20" rx="10" ry="12" fill="#cf9270"/><path fill="#382522" d="M14 22c-4-9 1-17 10-17 8 0 13 6 10 15l-3-5c-7 2-9-2-14 0z"/><path fill="#382522" d="M19 19h2v2h-2zm8 0h2v2h-2z"/><path fill="none" stroke="#8d493c" stroke-linecap="round" d="M21 26q3 2 6 0"/></svg>');
+const profileRows = ['History', 'Requests', 'Watch Party', 'Settings', 'Switch Profile', 'Change Account', 'Sign Out'];
+const views = ['Recommended', 'Browse', 'Collections', 'Genres'];
+const entries = [
+  { id: 'search', label: 'Search', icon: 'M15 15l5 5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z' },
+  { id: 'home', label: 'Home', icon: 'M3 10l9-7 9 7v10h-6v-6H9v6H3Z' },
+  { id: 'movies', label: 'Movies', icon: 'M3 5h18v14H3ZM7 5v14M17 5v14M3 10h4m10 4h4', rows: ['Feature Films', 'Short Films'] },
+  { id: 'series', label: 'Series', icon: 'M3 7h18v13H3Zm5-5 4 5 4-5', rows: views },
+  { id: 'music', label: 'Music', icon: 'M9 17V5l11-2v12M9 7l11-2M9 17c0 3-6 4-6 1s6-4 6-1Zm11-2c0 3-6 4-6 1s6-4 6-1Z', rows: views },
+  { id: 'cinema', label: 'World Cinema', icon: 'M5 4h14v16l-7-4-7 4Z', rows: views, landing: 'Browse' },
+  { id: 'family', label: 'Family', icon: 'M12 3l3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z', rows: views, landing: 'Recommended' },
+  { id: 'for-you', label: 'For You', icon: 'M12 21S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 12-9 12Z', rows: ['Recommendations', 'Watchlist', 'Favorites'] },
+  { id: 'calendar', label: 'Calendar', icon: 'M3 5h18v16H3Zm0 5h18M8 3v5m8-5v5' },
+  { id: 'profile', label: 'Sam', rows: profileRows }
+];
+const catalog = [
+  ['The Quiet Coast', '#b47852', '#284750'],
+  ['Signal Ridge', '#677a92', '#20334b'],
+  ['After the Rain', '#bf8659', '#463559'],
+  ['Northern Passage', '#708983', '#243444'],
+  ['Blue Hour', '#586d95', '#32274c'],
+  ['Along the River', '#878a4d', '#233e36'],
+  ['The Last Orchard', '#b08a58', '#45302b'],
+  ['Winter Harbour', '#8c95a3', '#35435f']
+];
+
+let layout = 'top';
+try { if (localStorage.getItem(storageKey) === 'side') layout = 'side'; } catch (error) {}
+let active = 'home';
+let returnTarget = null;
+let opener = null;
+let parentLibrary = null;
+
+function buttons(scope) {
+  return Array.from(scope.querySelectorAll('button')).filter(button => !button.closest('[hidden]'));
+}
+
+function focused(button) {
+  if (button) button.focus({ preventScroll: true });
+}
+
+function drawNav() {
+  document.body.classList.toggle('side', layout === 'side');
+  document.querySelector('#brand').hidden = layout === 'side';
+  const order = layout === 'side' ? [entries[entries.length - 1]].concat(entries.slice(0, -1)) : entries;
+  nav.innerHTML = order.map(entry => {
+    const current = entry.id === active ? ' aria-current="page"' : '';
+    const menu = entry.rows ? ' aria-controls="flyout" aria-expanded="false"' : '';
+    const accessibleName = entry.id === 'profile' ? entry.label + ' profile menu' : entry.label;
+    const icon = entry.id === 'profile'
+      ? '<span class="avatar">S<img alt="" src="' + samPortrait + '"></span>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + entry.icon + '"/></svg>';
+    return '<button type="button" data-id="' + entry.id + '" aria-label="' + accessibleName + '"' + current + menu +
+      '><span class="icon" aria-hidden="true">' + icon + '</span><span class="label">' + entry.label + '</span></button>';
+  }).join('');
+  const portrait = nav.querySelector('.avatar img');
+  portrait.addEventListener('error', () => portrait.remove(), { once: true });
+  appearance.querySelectorAll('[data-layout]').forEach(choice => {
+    choice.setAttribute('aria-pressed', String(choice.dataset.layout === layout));
+  });
+}
+
+function drawCatalog() {
+  const rows = ['Continue Watching', 'Recently Added'];
+  document.querySelector('#content').innerHTML = rows.map((title, row) =>
+    '<section><h2>' + title + '</h2><div class="row">' + catalog.slice(row * 4, row * 4 + 4).map(item =>
+      '<button type="button" class="card"><span class="art" style="--light:' + item[1] + ';--dark:' + item[2] +
+      '"></span><span>' + item[0] + '</span></button>').join('') + '</div></section>'
+  ).join('');
+}
+
+function hideMenu() {
+  if (opener) opener.setAttribute('aria-expanded', 'false');
+  flyout.hidden = true;
+  opener = null;
+  parentLibrary = null;
+}
+
+function leaveChrome(target) {
+  const next = target || (main.contains(returnTarget) && returnTarget.offsetWidth && returnTarget) || buttons(main)[0];
+  hideMenu();
+  document.body.classList.remove('open');
+  returnTarget = null;
+  focused(next);
+}
+
+function openMenu(button, library, restoreRow, takeFocus = true) {
+  const entry = entries.find(item => item.id === button.dataset.id);
+  if (opener && opener !== button) opener.setAttribute('aria-expanded', 'false');
+  opener = button;
+  parentLibrary = library || null;
+  opener.setAttribute('aria-expanded', 'true');
+  flyout.innerHTML = '';
+  const title = document.createElement('p');
+  title.textContent = library || (entry.id === 'profile' ? 'Sam · Profile' : entry.label);
+  flyout.appendChild(title);
+  (library ? views : entry.rows).forEach(label => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.textContent = label;
+    item.addEventListener('click', () => {
+      if (entry.id === 'movies' && !library) openMenu(button, label);
+      else selectPage(entry.id, (library || entry.label) + ' · ' + label, label);
+    });
+    flyout.appendChild(item);
+  });
+  flyout.hidden = false;
+  const anchor = button.getBoundingClientRect();
+  const side = layout === 'side';
+  const left = side ? nav.getBoundingClientRect().right : Math.min(anchor.left, innerWidth * .95 - flyout.offsetWidth);
+  const top = side ? anchor.top : anchor.bottom;
+  flyout.style.left = left + 'px';
+  flyout.style.top = Math.max(8, Math.min(top, innerHeight - flyout.offsetHeight - 12)) + 'px';
+  if (takeFocus) focused(buttons(flyout).find(item => item.textContent === restoreRow) || buttons(flyout)[0]);
+}
+
+function selectPage(id, label, view) {
+  if (view === 'Sign Out' || view === 'Change Account' || view === 'Switch Profile') return;
+  const settings = view === 'Settings';
+  active = id;
+  appearance.hidden = !settings;
+  document.querySelector('#content').hidden = settings;
+  document.querySelector('#heading').textContent = settings ? 'Settings / Appearance' : label;
+  leaveChrome(buttons(main)[0]);
+  drawNav();
+}
+
+function activate(button, browseMenu) {
+  const entry = entries.find(item => item.id === button.dataset.id);
+  if (entry.rows && (browseMenu || !entry.landing)) {
+    openMenu(button);
+  } else {
+    selectPage(entry.id, entry.landing ? entry.label + ' · ' + entry.landing : entry.label);
+  }
+}
+
+nav.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (button) activate(button, layout !== 'side');
+});
+
+appearance.addEventListener('click', event => {
+  const choice = event.target.closest('[data-layout]');
+  if (!choice) return;
+  layout = choice.dataset.layout;
+  try { localStorage.setItem(storageKey, layout); } catch (error) {}
+  drawNav();
+  focused(choice);
+});
+
+document.addEventListener('focusin', event => {
+  if (!nav.contains(event.target)) return;
+  if (layout === 'side') document.body.classList.add('open');
+  if (main.contains(event.relatedTarget)) returnTarget = event.relatedTarget;
+});
+
+document.addEventListener('pointerover', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const pin = layout === 'side' && entries.find(item => item.id === button.dataset.id && item.landing);
+  if (button === document.activeElement && !pin) return;
+  if (button === opener || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
+  if (main.contains(button)) {
+    leaveChrome(button);
+  } else if (nav.contains(button)) {
+    hideMenu();
+    focused(button);
+    if (pin) openMenu(button, null, null, false);
+  } else if (flyout.contains(button)) {
+    focused(button);
+  }
+});
+
+function closeLayer() {
+  if (parentLibrary) {
+    openMenu(opener, null, parentLibrary);
+  } else if (opener) {
+    const anchor = opener;
+    hideMenu();
+    focused(anchor);
+  } else {
+    leaveChrome();
+  }
+}
+
+function move(items, current, step) {
+  focused(items[items.indexOf(current) + step]);
+}
+
+function enterChrome() {
+  focused(nav.querySelector('[aria-current="page"]') || buttons(nav)[0]);
+}
+
+document.addEventListener('keydown', event => {
+  const key = event.key;
+  const current = document.activeElement;
+  const side = layout === 'side';
+  if (key === 'Escape' || key === 'Backspace') {
+    event.preventDefault();
+    if (!event.repeat && (nav.contains(current) || flyout.contains(current))) closeLayer();
+    return;
+  }
+  if (key === 'Enter' && (event.repeat || current.dataset.id)) {
+    event.preventDefault();
+    if (!event.repeat) activate(current, false);
+    return;
+  }
+  if (key.indexOf('Arrow') !== 0) return;
+  event.preventDefault();
+
+  if (flyout.contains(current)) {
+    if (key === 'ArrowLeft' || (!side && key === 'ArrowUp' && current === buttons(flyout)[0])) closeLayer();
+    if (key === 'ArrowDown' || key === 'ArrowUp') move(buttons(flyout), current, key === 'ArrowDown' ? 1 : -1);
+    if (key === 'ArrowRight' && opener && opener.dataset.id === 'movies' && !parentLibrary) current.click();
+    return;
+  }
+
+  if (nav.contains(current)) {
+    const entry = entries.find(item => item.id === current.dataset.id);
+    if (side && key === 'ArrowRight') {
+      if (!event.repeat) {
+        if (entry.rows) openMenu(current);
+        else leaveChrome();
+      }
+    } else if (!side && key === 'ArrowDown') {
+      if (entry.rows) openMenu(current);
+      else leaveChrome();
+    } else if (side && key === 'ArrowLeft') {
+      return;
+    } else if ((side && (key === 'ArrowUp' || key === 'ArrowDown')) ||
+               (!side && (key === 'ArrowLeft' || key === 'ArrowRight'))) {
+      move(buttons(nav), current, key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1);
+    }
+    return;
+  }
+
+  const row = current.closest('.row');
+  if (!row) return;
+  const items = buttons(row);
+  const column = items.indexOf(current);
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    if (key === 'ArrowLeft' && side && column === 0 && !event.repeat) enterChrome();
+    else move(items, current, key === 'ArrowLeft' ? -1 : 1);
+  } else {
+    const rows = Array.from(main.querySelectorAll('.row')).filter(item => !item.closest('[hidden]'));
+    const adjacent = rows[rows.indexOf(row) + (key === 'ArrowUp' ? -1 : 1)];
+    if (adjacent) focused(buttons(adjacent)[column] || buttons(adjacent)[0]);
+    else if (!side && key === 'ArrowUp') enterChrome();
+  }
+});
+
+function updateClock() {
+  const now = new Date();
+  clock.dateTime = now.toISOString();
+  clock.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+drawCatalog();
+drawNav();
+updateClock();
+setInterval(updateClock, 10000);
+focused(buttons(main)[0]);
+</script>
+</body>
+</html>

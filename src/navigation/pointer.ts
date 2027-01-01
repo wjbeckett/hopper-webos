@@ -119,6 +119,11 @@ export function installPointerNavigation() {
     }
     const control = target.closest<HTMLElement>(FOCUSABLE);
     if (!control || control === document.activeElement || control.matches(":disabled") || control.matches(TEXT_ENTRY)) return;
+    // Crossing the opener on the way into its sidebar flyout must keep focus in the flyout.
+    const active = document.activeElement;
+    if (control.closest(".tv-nav-side") && control.getAttribute("aria-expanded") === "true"
+      && active?.closest(".nav-callout, .profile-menu")
+      && control.parentElement?.contains(active)) return;
     // With a dialog or panel open, only its own controls can be pointed at, as with the D-pad.
     const overlays = document.querySelectorAll<HTMLElement>("[data-modal='true'], [role='dialog']");
     let overlay: HTMLElement | undefined = overlays[overlays.length - 1];

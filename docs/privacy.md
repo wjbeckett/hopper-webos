@@ -28,7 +28,7 @@ Kept in the app's storage on the TV, and nowhere else:
   sign-in tokens, with the number of wrong tries and whether a child's profile was the last one open;
 - the names and identifiers of the phones you allow to control the TV (see "Phone remote"
   below);
-- app preferences, such as browsing, sort and Calendar filter choices, the Live TV view you chose (On Now or Full Guide), the last screen you were on, whether
+- app preferences, such as the navigation layout, browsing, sort and Calendar filter choices, the Live TV view you chose (On Now or Full Guide), the last screen you were on, whether
   motion is reduced, and a measurement of your network speed used to choose playback quality;
 - each profile's last few searches, shown when that profile opens Search. You can remove them one
   at a time or all at once;

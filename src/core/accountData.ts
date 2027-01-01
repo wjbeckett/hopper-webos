@@ -1,3 +1,4 @@
+import { navigationLayoutPrefix } from "./navigationLayout";
 import { forgetProfileAccents } from "./accent";
 import { browsePrefsPrefix, legacyBrowsePrefsPrefix } from "./browsePrefs";
 import { homeLayoutKey, legacyHomeLayoutKey } from "./homeSections";
@@ -12,7 +13,7 @@ export const NAVIGATION_KEY = "silo-webos-navigation-v1";
 /**
  * Clears what this TV keeps for an account's profiles once the account is signed out (#181,
  * as Android removes an account's local data): browse sort and filters, the Home layout,
- * the accent pick, the libraries' places in the top menu (#621), following the TV's captions, recent searches, the saved route and the cached
+ * the accent pick, the navigation layout (#623), the libraries' places in the menu (#621), following the TV's captions, recent searches, the saved route and the cached
  * Home rows. Recent searches and the menu
  * choices go for every profile of the account, listed in `profileIds` or not.
  * What belongs to the TV stays: allowed phones, the device ID, the launch setting, the
@@ -23,14 +24,15 @@ export function forgetAccountData(serverUrl: string, userId: string, profileIds:
   forgetRecentSearches(serverUrl, userId);
   forgetLibraryChoices(serverUrl, userId);
   const ids = profileIds.filter(Boolean);
-  if (!ids.length) return;
   forgetProfileAccents(serverUrl, userId, ids);
   // Each under its key with the account (#558), and under the one from before, if it is still there.
   const exact = new Set(ids.flatMap(id => [
     homeLayoutKey(serverUrl, userId, id), legacyHomeLayoutKey(serverUrl, id),
     subtitleMatchesDeviceKey(serverUrl, userId, id), legacySubtitleMatchesDeviceKey(id)
   ]));
-  const prefixes = ids.flatMap(id => [browsePrefsPrefix(serverUrl, userId, id), legacyBrowsePrefsPrefix(serverUrl, id)]);
+  const prefixes = [navigationLayoutPrefix(serverUrl, userId), ...ids.flatMap(id => [
+    browsePrefsPrefix(serverUrl, userId, id), legacyBrowsePrefsPrefix(serverUrl, id)
+  ])];
   try {
     const keys: string[] = [];
     for (let index = 0; index < localStorage.length; index++) keys.push(localStorage.key(index) ?? "");
