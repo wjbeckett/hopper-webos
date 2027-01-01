@@ -1,12 +1,12 @@
 ---
 name: fix-issue
-description: Triage Hopper's GitHub issues, investigate one, code the fix on a branch off main, and open a pull request into main for the maintainer to test and merge. Use this whenever the user mentions GitHub issues, a bug report, an issue number (e.g. "#12", "issue 12"), triage, "what should I work on", "fix this issue", or asks for a PR for a reported problem, even if they don't name the skill. Run with no argument to triage all open issues, or with an issue number to go straight to investigating it.
+description: Triage Hopper's GitHub issues, investigate one, code the fix on a branch off main, and open a pull request into main. Follow AGENTS.md for verification and merge rules. Use this whenever the user mentions GitHub issues, a bug report, an issue number (e.g. "#12", "issue 12"), triage, "what should I work on", "fix this issue", or asks for a PR for a reported problem, even if they don't name the skill. Run with no argument to triage all open issues, or with an issue number to go straight to investigating it.
 argument-hint: "[issue number]"
 ---
 
 # Fix an issue: triage → investigate → fix → open PR
 
-This skill takes a GitHub issue on `wjbeckett/hopper-webos` from report to an open pull request that the maintainer tests and merges. An automated reviewer (`.github/workflows/claude-review.yml`) checks the PR afterwards, so the aim here is a focused, honest PR, not a perfect one.
+This skill takes a GitHub issue on `wjbeckett/hopper-webos` from report to an open pull request. Follow the development procedure in `AGENTS.md` for review, TV checks and merge. An automated reviewer (`.github/workflows/claude-review.yml`) checks the PR afterwards, so the aim here is a focused, honest PR, not a perfect one.
 
 The branch flow is:
 
@@ -16,7 +16,7 @@ fix/<number>-<slug>  ──pull request──►  main
 
 `main` is the only long-lived branch. Every fix goes on its own branch and reaches `main` through a pull request; never commit to `main` directly.
 
-Before anything else, read `docs/DECISIONS.md` so you know what Hopper does differently on purpose and what is not planned. Issues are grouped by milestone (`CLAUDE.md`, "What to work on"): the earliest open one first (v1.6 at present), then After store release. Skip the Waiting milestone: its issues are blocked.
+Before anything else, read `docs/DECISIONS.md` so you know what Hopper does differently on purpose and what is not planned. Follow the milestone order and exceptions in `AGENTS.md`, under "What to work on".
 
 Issues are not only bugs. Features and `verification` checks go through the same stages; for a feature, "root cause" below means the design and what it touches.
 
@@ -29,13 +29,13 @@ There are two points where the maintainer decides: which issue to work on (end o
 
 ## Reading issues with `gh`
 
-In Claude Code cloud sessions GitHub's GraphQL API is blocked, and `gh issue list` / `gh issue view` depend on it. Use the REST form, which works everywhere:
+Use the GitHub REST form for issue reports and comments:
 
 ```bash
-gh api 'repos/wjbeckett/hopper-webos/issues?state=open&per_page=100' \
+gh api --paginate 'repos/wjbeckett/hopper-webos/issues?state=open&per_page=100' \
   --jq '.[] | select(.pull_request | not) | {number, title, labels: [.labels[].name], user: .user.login, created_at, comments}'
 gh api repos/wjbeckett/hopper-webos/issues/<n>
-gh api repos/wjbeckett/hopper-webos/issues/<n>/comments
+gh api --paginate 'repos/wjbeckett/hopper-webos/issues/<n>/comments?per_page=100'
 ```
 
 The `select(.pull_request | not)` matters: the REST issues list includes pull requests.
@@ -68,8 +68,8 @@ If there are no open issues, say so and stop.
 Understand the problem before proposing anything.
 
 1. **Read the report** and all comments. Note the TV model or webOS version, the server version and the exact steps.
-2. **Find the code.** The layers in `CLAUDE.md` tell you where to look: API in `src/api`, webOS behaviour in `src/platform`, focus and remote in `src/navigation`, screens in `src/screens`, playback UI in `PlayerScreen.tsx`.
-3. **Check the official clients** when the issue is about behaviour, layout, focus flow, a feature or the player (rule 2 in `CLAUDE.md`). Android TV, in `silo-android/androidTvApp/` (git-ignored, may not be present), is the reference for focus, Back and layout. tvOS, in `.cache/silo-watch/silo-apple.git` (read with `git -C .cache/silo-watch/silo-apple.git show main:<path>`), is the reference for features and the player's buttons and information. If a checkout is missing, say so; don't guess what the client does.
+2. **Find the code.** Read the relevant guide in `docs/architecture/` before making changes. Use the layers in `AGENTS.md` to find the code: API in `src/api`, webOS behaviour in `src/platform`, focus and remote in `src/navigation`, screens in `src/screens`, playback UI in `PlayerScreen.tsx`.
+3. **Check the official clients** when the issue is about behaviour, layout, focus flow, a feature or the player (rule 2 in `AGENTS.md`). Android TV, in `silo-android/androidTvApp/` (git-ignored, may not be present), is the reference for focus, Back and layout. tvOS, in `.cache/silo-watch/silo-apple.git` (read with `git -C .cache/silo-watch/silo-apple.git show main:<path>`), is the reference for features and the player's buttons and information. If a checkout is missing, say so; don't guess what the client does.
 4. **Reproduce it if you can.** `npm run dev` works in a browser with arrow keys, Enter and Escape, but most screens need `SILO_DEV_SERVER` pointing at a real server. If you can't reproduce it (no server, TV-only behaviour, hardware video layer), say that plainly and reason from the code instead.
 5. **Find the root cause,** not just the line where the symptom shows up. Point to it as `file:line`.
 
@@ -94,13 +94,13 @@ git checkout -b fix/<number>-<short-slug> origin/main
 
 If the working tree has uncommitted changes, stop and ask rather than stashing or discarding them.
 
-Write the fix following `CLAUDE.md`. The rules that most often catch a fix out:
+Write the fix following `AGENTS.md`. The rules that most often catch a fix out:
 
 - **Targeted edits only.** No bulk overwrites of `src/`.
 - **One issue per PR.** Leave unrelated cleanup alone, and mention it instead.
 - **Layering.** No raw API URLs in UI components. Native Silo API only.
 - **Remote first.** Every control reachable by D-pad, and one OK press triggers one action.
-- **Chrome 68 (webOS 5) is the oldest.** No CSS `:has()`. SVG transforms need `transform-box: fill-box`. A built-in newer than Chrome 68 needs a guard or a stand-in in `src/platform/legacyPolyfills.ts` (CLAUDE.md, "webOS runtime gotchas").
+- **Chrome 68 (webOS 5) is the oldest.** No CSS `:has()`. SVG transforms need `transform-box: fill-box`. A built-in newer than Chrome 68 needs a guard or a stand-in in `src/platform/legacyPolyfills.ts` (see "webOS runtime gotchas" in `docs/architecture/platform-and-pairing.md`).
 - **`services/pairing` is Node 12.** ES5-style: no optional chaining, no `??`.
 - **Nothing personal.** No server URLs, tokens or private library screenshots.
 
@@ -114,12 +114,11 @@ npm test           # unit tests
 
 The build must pass. Beyond that, check the change in a browser if a dev server is available. Keep track of which level you actually reached (build, browser, live server, physical TV), because the PR has to say so truthfully. "Builds" is not "works on a TV".
 
-Update every doc the fix makes out of date, in the same branch. `CLAUDE.md` lists them under "Docs to keep current". At the least:
+Update every doc the fix makes out of date, in the same branch. `AGENTS.md` lists them under "Docs to keep current". At the least:
 
 - `docs/DECISIONS.md` if the maintainer decided a new difference from the official clients
 - The issue itself: if the fix leaves part of it open (for example a TV check), comment with exactly what is left and use `Part of #<number>` in the PR so it stays open
 - `README.md` if a user-visible feature or limitation changed
-- `README.md` only if a user-visible feature or known limitation changed
 
 Commit to the fix branch, with the issue number in the message, and push it. Do not add `Co-Authored-By` or "Generated with" lines to commit messages:
 
@@ -167,7 +166,7 @@ Fixes #<number>
 <Which docs changed, or "None needed".>
 ```
 
-Tick only the boxes that are true. The TV steps matter most: the maintainer tests on hardware before merging, and good steps save them working it out again.
+Tick only the boxes that are true. Give exact hardware test steps for the maintainer. Follow the TV check timing in `AGENTS.md` under Development procedure.
 
 Before posting, run the title and body through the `unslop` skill (`.claude/skills/unslop/SKILL.md`) as a final pass. Do the same for any issue or PR comment you write. Keep the facts, the checkboxes and the TV steps exact.
 
@@ -179,4 +178,4 @@ gh pr create --base main --head fix/<number>-<short-slug> --title "<title>" --bo
 
 The automated reviewer runs on it straight away. It may push small fix commits to the branch, so pull before adding more commits.
 
-Finish by giving the maintainer the PR link and telling them what is done, what was verified and how, and what is left for them: test on the TV and merge.
+Finish by giving the maintainer the PR link and telling them what is done, what was verified and how, and which review, hardware or merge steps still apply.

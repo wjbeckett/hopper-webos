@@ -15,7 +15,7 @@
  *   Promise.allSettled              Chrome 76
  *
  * The list comes from the built bundle, not a guess: anything newer that new code uses needs an
- * entry here (CLAUDE.md, "webOS runtime gotchas").
+ * entry here. See docs/architecture/platform-and-pairing.md#webos-runtime-gotchas.
  */
 
 type AnyRecord = Record<string, unknown>;
