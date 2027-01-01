@@ -6,6 +6,20 @@ const STORAGE_KEY = "hopper-screensaver-v1";
 export const SCREENSAVER_DELAYS = [0, 2, 5, 10, 15, 30] as const;
 export const DEFAULT_SCREENSAVER_MINUTES = 5;
 
+/** Titles read per fill of the screensaver's queue: the catalog's largest page. */
+export const SCREENSAVER_WINDOW = 200;
+
+/**
+ * Where in the catalog a fill starts (#760): a random place that leaves a full window after it,
+ * or 0 when the catalog fits in one window or its size is unknown.
+ */
+export function screensaverSeek(total: number | undefined, random = Math.random): number {
+  if (total === undefined || !Number.isFinite(total) || total <= SCREENSAVER_WINDOW) return 0;
+  const lastStart = total - SCREENSAVER_WINDOW;
+  const seek = Math.floor(random() * (lastStart + 1));
+  return Math.max(0, Math.min(seek, lastStart, 10_000_000));
+}
+
 const listeners = new Set<() => void>();
 
 export function screensaverMinutes(): number {
