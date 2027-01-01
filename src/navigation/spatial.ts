@@ -451,19 +451,19 @@ export function focusFirstContentCard() {
 export const PAGE_REENTERED = "silo:page-reentered";
 
 /**
- * The top menu chose the page already open (#667): nothing new mounts to take focus, and the menu
- * item that had it is gone. Focus goes into the page, to its own place if it keeps one, else to its
- * first card or control, as arriving there does.
+ * The top menu chose the page already open (#667): nothing new mounts to take focus. The menu
+ * item may disappear or the activating tab may remain focused (#664). Return to the page's saved
+ * place, or its first card or control.
  */
-export function returnToOpenPage() {
-  const lost = () => {
+export function returnToOpenPage(tab?: HTMLElement) {
+  const canReturn = () => {
     const active = document.activeElement;
-    return !(active instanceof HTMLElement) || active === document.body || !active.isConnected;
+    return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active === tab;
   };
   requestAnimationFrame(() => {
-    if (!lost()) return;
+    if (!canReturn()) return;
     window.dispatchEvent(new Event(PAGE_REENTERED));
-    if (lost()) focusFirstContentCard();
+    if (canReturn()) focusFirstContentCard();
   });
 }
 

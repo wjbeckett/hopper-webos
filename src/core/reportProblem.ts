@@ -1,46 +1,56 @@
 /**
- * The link behind Settings → Support & About → Report a Problem (#234): Hopper's GitHub bug form with
+ * The link behind Settings → Support & About → Report a Problem (#234): Hopper's phone helper with
  * the facts that are hard to look up on a TV already filled in: the app version with its build
  * number and commit (#339), the TV's model and webOS version, and this launch's playback summary
  * (#269, `core/playbackSummary`).
  * Never the server address, account or logs. Hopper sends nothing: the viewer opens the link on
- * their phone, reads what it filled in and submits the form themselves.
+ * their phone, reads the summary and chooses where to share it.
  *
  * Also the document for Send Full Log to Phone (#733), below: the whole log, which a phone on the
  * same network downloads from the TV (`platform/logShare`) and the viewer sends on themselves.
  */
+import { zlibSync } from "fflate";
 import { versionLabel } from "./appVersion";
 
-export const BUG_FORM_URL = "https://github.com/wjbeckett/hopper-webos/issues/new";
+export const REPORT_HELPER_URL = "https://wjbeckett.github.io/hopper-webos/report/";
 
 /**
  * The longest link the QR code is asked to hold. A code at error correction M holds 2,331 bytes;
  * this leaves room, and a phone reads a smaller code more easily.
  */
 export const MAX_REPORT_URL = 2000;
+const MAX_REPORT_BYTES = 8192;
+const MAX_FORM_QUERY = 7000;
 
 type App = { version: string; dev?: boolean; build?: string; commit?: string };
 
-function build(app: App, tv: string, details: string[]) {
-  const params = new URLSearchParams({ template: "bug_report.yml", hopper: versionLabel(app) });
-  if (tv) params.set("tv", tv);
-  if (details.length) params.set("playback", details.join("\n"));
-  return `${BUG_FORM_URL}?${params.toString()}`;
+function encodeReport(hopper: string, tv: string, playback: string): string {
+  // Bound both the decoded report and the query used when the viewer opens the GitHub form.
+  const form = new URLSearchParams({ template: "bug_report.yml", hopper, tv, playback });
+  if (form.toString().length > MAX_FORM_QUERY) return "";
+  const bytes = new TextEncoder().encode(JSON.stringify({ hopper, tv, playback }));
+  if (bytes.length > MAX_REPORT_BYTES) return "";
+  const compressed = Array.from(zlibSync(bytes), byte => String.fromCharCode(byte)).join("");
+  const fragment = btoa(compressed).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${REPORT_HELPER_URL}#v1.${fragment}`;
 }
 
 /**
- * The bug form's link. Summary lines that don't fit go first: the oldest plan or event, then the
- * rest, so the TV's HDR answer and what was sent to Silo stay longest.
+ * Keep the most useful playback lines when the report exceeds its budget. Drop the oldest plan or
+ * event first, then drop other lines from the end to keep the TV's HDR answer and what Hopper sent.
  */
-export function reportProblemUrl(app: App, tv: string, details: string[] = []): string {
-  let kept = [...details];
-  let url = build(app, tv, kept);
-  while (url.length > MAX_REPORT_URL && kept.length) {
+export function reportProblemLink(app: App, model: string, details: string[] = []) {
+  const hopper = Array.from(versionLabel(app)).slice(0, 96).join("");
+  const tv = Array.from(model).slice(0, 96).join("");
+  const kept = [...details];
+  while (true) {
+    const playback = kept.join("\n");
+    const url = encodeReport(hopper, tv, playback);
+    if (url && url.length <= MAX_REPORT_URL) return { url, tv, playback };
+    if (!kept.length) throw new Error("Report metadata exceeds QR budget");
     const oldest = kept.findIndex(line => line.startsWith("Plan ") || line.startsWith("Event "));
-    kept = oldest >= 0 ? kept.filter((_, index) => index !== oldest) : kept.slice(0, -1);
-    url = build(app, tv, kept);
+    kept.splice(oldest >= 0 ? oldest : kept.length - 1, 1);
   }
-  return url;
 }
 
 /*

@@ -2172,6 +2172,7 @@ export default function App() {
         activeLibraryId={selectedLibraryId}
         requestsAvailable={childsApp(session) ? false : requestsAvailable}
         liveTvAvailable={liveTvAvailable === true}
+        liveGuideDocked={section === "liveTv" && liveTvView === "full_guide" && channelLayer != null}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {
