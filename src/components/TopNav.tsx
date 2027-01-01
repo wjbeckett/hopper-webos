@@ -2,16 +2,20 @@ export type AppSection = "home" | "liveTv" | "forYou" | "calendar" | "requests" 
 export type LibraryLanding = "recommended" | "browse" | "collections" | "authors" | "series" | "alphabet" | "genres";
 
 import { HopperLockup } from "./HopperMark";
+import { flushSync } from "react-dom";
+import { attemptFirstContentFocus, returnToOpenPage } from "../navigation/spatial";
+import { focusFromPointer } from "../navigation/pointer";
 import { Clock } from "./Clock";
 import { SignOutDialog } from "./ConfirmDialog";
 
 type PrimaryNavId = "home" | "movies" | "series" | "music" | "audiobooks" | "liveTv" | "forYou" | "calendar" | "search";
 /** A pinned library's own item, and the menu of those that don't fit (#621). */
 type NavId = PrimaryNavId | `library-${number}` | "more";
-type CalloutIconName = "sparkles" | "grid" | "guide" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron";
+type CalloutIconName = "sparkles" | "grid" | "guide" | "collections" | "heart" | "bookmark" | "series" | "film" | "music" | "book" | "chevron" | "home" | "search" | "calendar" | "more";
 
 /** Libraries to a page of More: with its page row and a view menu, inside 1080px at the largest text. */
-const MORE_PAGE_SIZE = 8;
+const LIBRARY_PAGE_SIZE = 8;
+const SIDE_PINS_SHOWN = 3;
 
 /** The width a library's views take beside its row: the gap and the menu's own width. */
 const VIEWS_ROOM = 9 + 280;
@@ -22,6 +26,8 @@ function isLibraryMenu(id: NavId): id is LibraryGroup {
 
 export function TopNav({
   active,
+  side = false,
+  page,
   activeLibraryId,
   libraries,
   libraryChoices = {},
@@ -41,6 +47,8 @@ export function TopNav({
   onChangeAccount
 }: {
   active: AppSection;
+  side?: boolean;
+  page?: object;
   /** The library open, which says which pinned item is the active one. */
   activeLibraryId?: number | null;
   libraries: SiloLibrary[];
@@ -69,8 +77,8 @@ export function TopNav({
   const [signingOut, setSigningOut] = useState(false);
   const [openMenu, setOpenMenu] = useState<NavId | null>(null);
   const [openLibrary, setOpenLibrary] = useState<number | null>(null);
-  // More shows a page of its libraries at a time, so a long list stays on the screen.
-  const [morePage, setMorePage] = useState(0);
+  // Long sidebar lists and More page their libraries so their menus fit on-screen.
+  const [libraryPage, setLibraryPage] = useState(0);
   const serverName = serverRegistry.active()?.name ?? (() => {
     try { return new URL(session.serverUrl).hostname; } catch { return "Silo"; }
   })();
@@ -97,7 +105,9 @@ export function TopNav({
   const [resized, setResized] = useState(0);
   const headerRef = useRef<HTMLElement>(null);
   const focusedEntry = useRef<string | undefined>(undefined);
-  const overflow = pins.slice(Math.min(fit.shown, pins.length));
+  const origin = useRef<{ control: HTMLElement; row: Element | null; mediaId?: string } | null>(null);
+  const exitArmed = useRef(false);
+  const overflow = pins.slice(side ? SIDE_PINS_SHOWN : Math.min(fit.shown, pins.length));
   const navItems: { id: NavId; label: string; library?: SiloLibrary }[] = [
     { id: "search", label: "Search" },
     { id: "home", label: "Home" },
@@ -120,7 +130,7 @@ export function TopNav({
   useLayoutEffect(() => {
     const header = headerRef.current;
     const nav = header?.querySelector("nav");
-    if (!header || !nav || !pins.length) return;
+    if (side || !header || !nav || !pins.length) return;
     const box = nav.getBoundingClientRect();
     if (!box.width) return;
     const fixed = Array.from(nav.querySelectorAll(":scope > .nav-entry:not(.nav-entry-pinned):not(.nav-entry-more)"), entry => entry.getBoundingClientRect());
@@ -137,7 +147,7 @@ export function TopNav({
     // A focused item may be about to move under More, or back out of it.
     focusedEntry.current = document.activeElement?.closest<HTMLElement>("[data-nav-entry]")?.dataset.navEntry;
     setFit(current => current.shown === shown && current.crowded === crowded ? current : { shown, crowded });
-  }, [rowKey, resized]);
+  }, [rowKey, resized, side]);
 
   // Its button has gone: focus goes to More, or from More to the last library back on the row.
   useLayoutEffect(() => {
@@ -153,11 +163,11 @@ export function TopNav({
   // Fonts arriving, the profile's text size, the clock and the window change those widths without a render here.
   const hasPins = pins.length > 0;
   useEffect(() => {
-    if (!hasPins || typeof ResizeObserver === "undefined") return;
+    if (side || !hasPins || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setResized(count => count + 1));
     for (const element of headerRef.current?.querySelectorAll("nav, .nav-measure, .tv-nav-clock") ?? []) observer.observe(element);
     return () => observer.disconnect();
-  }, [hasPins]);
+  }, [hasPins, side]);
   // Android TV #881: Switch Profile with several profiles, Add Profile with one and room for
   // another, neither when the account allows one. Switch Profile until the count is known.
   const [profileRow, setProfileRow] = useState<"switch" | "add" | "none">("switch");
@@ -191,21 +201,112 @@ export function TopNav({
     return () => window.removeEventListener("silo:close-nav-callout", closeMenu);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!profileOpen) return;
     const menu = document.querySelector<HTMLElement>(".profile-menu");
     // Android TV: the menu opens on its first row.
     menu?.querySelector<HTMLElement>(".profile-menu-item")?.focus();
     const closeProfile = () => {
       setProfileOpen(false);
-      document.querySelector<HTMLElement>(".profile-pill")?.focus();
+      headerRef.current?.querySelector<HTMLElement>(".profile-pill")?.focus({ preventScroll: side });
     };
     window.addEventListener("silo:close-profile-menu", closeProfile);
     return () => window.removeEventListener("silo:close-profile-menu", closeProfile);
-  }, [profileOpen]);
+  }, [profileOpen, side]);
+
+  useLayoutEffect(() => {
+    origin.current = null;
+    exitArmed.current = false;
+  }, [active, page, session.profileId, session.userId, session.serverUrl]);
+
+  useLayoutEffect(() => {
+    if (!side) return;
+    const header = headerRef.current;
+    const leave = () => {
+      const saved = origin.current;
+      origin.current = null;
+      const original = saved?.control;
+      const replacement = saved?.mediaId && saved.row?.isConnected
+        ? Array.from(saved.row.querySelectorAll<HTMLElement>("[data-media-id]"))
+          .find(card => card.dataset.mediaId === saved.mediaId)
+        : undefined;
+      const target = original?.isConnected && original.dataset.mediaId === saved?.mediaId ? original : replacement;
+      if (target && target.offsetParent && getComputedStyle(target).visibility !== "hidden" && !target.matches(":disabled")) {
+        target.focus({ preventScroll: true });
+      } else {
+        header?.querySelector<HTMLElement>(":focus")?.blur();
+        attemptFirstContentFocus(20);
+      }
+    };
+    const back = (event: Event) => {
+      const control = document.activeElement;
+      if (!header?.contains(control)) return;
+      if (exitArmed.current && (event as CustomEvent<boolean>).detail && control?.matches("[data-nav-primary='home']")) return;
+      event.preventDefault();
+      if (profileOpen) {
+        window.dispatchEvent(new Event("silo:close-profile-menu"));
+      } else if (openLibrary != null && control?.closest(".nav-library-subcallout")) {
+        control.closest(".nav-library-entry")?.querySelector<HTMLElement>("[data-nav-library]")?.focus({ preventScroll: true });
+        setOpenLibrary(null);
+      } else if (openMenu) {
+        header.querySelector<HTMLElement>(`[data-nav-primary="${openMenu}"]`)?.focus({ preventScroll: true });
+        setOpenMenu(null);
+        setOpenLibrary(null);
+      } else {
+        leave();
+      }
+    };
+    const open = (event: Event) => {
+      const control = (event as CustomEvent<HTMLElement>).detail;
+      if (control.matches("[data-nav-library]")) {
+        const id = Number(control.dataset.navLibrary);
+        flushSync(() => setOpenLibrary(id));
+        control.parentElement?.querySelector<HTMLElement>(".nav-library-subcallout [data-nav-callout-item]")?.focus({ preventScroll: true });
+        return;
+      }
+      const id = control.dataset.navPrimary as NavId | undefined;
+      if (!id || !hasMenu(id)) return;
+      flushSync(() => showMenu(id));
+      control.parentElement?.querySelector<HTMLElement>("[data-nav-callout-item]")?.focus({ preventScroll: true });
+    };
+    const armExit = () => { exitArmed.current = true; };
+    window.addEventListener("silo:sidebar-return", leave);
+    window.addEventListener("silo:sidebar-back", back);
+    window.addEventListener("silo:sidebar-open", open);
+    window.addEventListener("silo:sidebar-arm-exit", armExit);
+    return () => {
+      window.removeEventListener("silo:sidebar-return", leave);
+      window.removeEventListener("silo:sidebar-back", back);
+      window.removeEventListener("silo:sidebar-open", open);
+      window.removeEventListener("silo:sidebar-arm-exit", armExit);
+    };
+  });
+
+  useLayoutEffect(() => {
+    if (!side) return;
+    const place = () => {
+      for (const menu of headerRef.current?.querySelectorAll<HTMLElement>(".nav-callout, .profile-menu") ?? []) {
+        menu.style.marginTop = "";
+        const rect = menu.getBoundingClientRect();
+        const top = Math.max(12, Math.min(rect.top, window.innerHeight - rect.height - 12));
+        menu.style.marginTop = `${top - rect.top}px`;
+      }
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  });
+
+  function leaveSideForPage() {
+    if (side) {
+      headerRef.current?.querySelector<HTMLElement>(":focus")?.blur();
+      returnToOpenPage();
+    }
+  }
 
   function handleProfileAction(action: () => void) {
     setProfileOpen(false);
+    leaveSideForPage();
     action();
   }
 
@@ -219,6 +320,7 @@ export function TopNav({
   useEffect(() => { if (openMenu === "forYou") void checkPicksOffered(session); }, [openMenu, session]);
 
   function showMenu(id: NavId) {
+    if (side && id !== "more" && id !== openMenu) setLibraryPage(0);
     setOpenMenu(hasMenu(id) ? id : null);
     setOpenLibrary(null);
   }
@@ -234,6 +336,7 @@ export function TopNav({
   function selectSection(section: AppSection, libraryId?: number, landing: LibraryLanding = "recommended") {
     setOpenMenu(null);
     setOpenLibrary(null);
+    leaveSideForPage();
     onSelect(section, libraryId, landing);
   }
 
@@ -251,7 +354,7 @@ export function TopNav({
 
   /** A list of libraries moves left as far as the views beside it need to stay on the screen. */
   function keepViewsOnScreen(menu: HTMLDivElement | null) {
-    if (!menu) return;
+    if (!menu || side) return;
     menu.style.transform = "";
     const over = menu.getBoundingClientRect().right + VIEWS_ROOM - (window.innerWidth - 16);
     if (over > 0) menu.style.transform = `translateX(calc(-50% - ${over}px))`;
@@ -272,8 +375,11 @@ export function TopNav({
                 data-nav-library={library.id}
                 aria-haspopup="menu"
                 aria-expanded={openLibrary === library.id}
-                onFocus={() => setOpenLibrary(library.id)}
-                onMouseEnter={() => setOpenLibrary(library.id)}
+                onFocus={() => {
+                  if (!side || focusFromPointer()) setOpenLibrary(library.id);
+                  else if (openLibrary !== library.id) setOpenLibrary(null);
+                }}
+                onMouseEnter={() => { if (!side) setOpenLibrary(library.id); }}
                 onClick={() => selectSection(section, library.id, section === "pinned" ? opening(library) : "recommended")}
               >
                 {/* A mixed library under Series takes the Series icon. */}
@@ -294,134 +400,31 @@ export function TopNav({
     );
   }
 
-  function moreMenu() {
-    const pages = Math.ceil(overflow.length / MORE_PAGE_SIZE);
-    const page = morePage % pages;
+  function pagedCascade(section: AppSection, entries: SiloLibrary[], header: string) {
+    const pages = Math.ceil(entries.length / LIBRARY_PAGE_SIZE);
+    const page = libraryPage % pages;
     const next = (page + 1) % pages;
-    return cascade("pinned", overflow.slice(page * MORE_PAGE_SIZE, (page + 1) * MORE_PAGE_SIZE), "More Libraries", pages > 1 ? (
-      <button type="button" role="menuitem" data-tv-focusable="true" data-nav-callout-item="true" data-nav-more-page onFocus={() => setOpenLibrary(null)} onMouseEnter={() => setOpenLibrary(null)} onClick={() => setMorePage(next)}>
+    return cascade(section, entries.slice(page * LIBRARY_PAGE_SIZE, (page + 1) * LIBRARY_PAGE_SIZE), header, pages > 1 ? (
+      <button type="button" role="menuitem" data-tv-focusable="true" data-nav-callout-item="true" data-nav-more-page onFocus={() => setOpenLibrary(null)} onMouseEnter={() => setOpenLibrary(null)} onClick={() => setLibraryPage(next)}>
         <CalloutIcon name="chevron" />
         <span>{next ? "Next" : "First"} page ({page + 1} of {pages})</span>
       </button>
     ) : null);
   }
 
-  return (
-    <header
-      ref={headerRef}
-      className="tv-nav"
-      onBlurCapture={(event) => {
-        if (signingOut) return;
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+  const profile = (
+      <div className="profile-menu-anchor">
+        {!side && <Clock className="tv-nav-clock" />}
+        <button data-tv-focusable="true" className="profile-pill" onClick={() => {
           setOpenMenu(null);
           setOpenLibrary(null);
-          setProfileOpen(false);
-        }
-      }}
-    >
-      <div className="brand-mark" role="img" aria-label="Hopper">
-        <HopperLockup />
-      </div>
-      {pins.length ? (
-        <div className="nav-measure-clip" aria-hidden="true">
-          <div className="nav-measure">
-            {pins.map(library => <span key={library.id} data-measure-pin><span className="nav-item-name">{library.name}</span></span>)}
-            <span data-measure-more>More</span>
-          </div>
-        </div>
-      ) : null}
-      <nav aria-label="Primary navigation" className={pins.length && fit.crowded ? "is-crowded" : undefined}>
-        {navItems.map((item) => {
-          const library = item.library;
-          const isActive = active === item.id
-            || (item.id === "forYou" && (active === "favorites" || active === "watchlist"))
-            || (active === "pinned" && (library ? library.id === activeLibraryId : item.id === "more" && overflow.some(entry => entry.id === activeLibraryId)));
-          return (
-            <div
-              key={item.id}
-              className={`nav-entry nav-entry-${item.id}${library ? " nav-entry-pinned" : ""}`}
-              data-nav-entry={item.id}
-              onMouseEnter={() => showMenu(item.id)}
-            >
-              <button
-                type="button"
-                data-tv-focusable="true"
-                data-nav-primary={item.id}
-                className={`nav-item ${isActive ? "active" : ""}`}
-                aria-current={isActive ? "page" : undefined}
-                aria-label={item.id === "search" ? "Search" : undefined}
-                aria-haspopup={hasMenu(item.id) ? "menu" : undefined}
-                aria-expanded={openMenu === item.id}
-                onFocus={() => {
-                  // More opens on the page that holds the library in use.
-                  if (item.id === "more" && openMenu !== "more") {
-                    const at = active === "pinned" ? overflow.findIndex(entry => entry.id === activeLibraryId) : -1;
-                    setMorePage(Math.max(0, Math.floor(at / MORE_PAGE_SIZE)));
-                  }
-                  showMenu(item.id);
-                }}
-                onClick={(event) => {
-                  if (library) { selectSection("pinned", library.id, opening(library)); return; }
-                  // More isn't a page: OK goes into its menu.
-                  if (item.id === "more") {
-                    showMenu(item.id);
-                    event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-nav-library]")?.focus();
-                    return;
-                  }
-                  selectSection(item.id as AppSection);
-                }}
-              >
-                {item.id === "search" ? (
-                  <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-                    <circle cx="10.8" cy="10.8" r="6.3" />
-                    <path d="m15.4 15.4 4.2 4.2" />
-                  </svg>
-                ) : library ? <span className="nav-item-name">{item.label}</span> : item.label}
-              </button>
-              {openMenu === item.id && library ? (
-                <div className="nav-callout" role="menu" aria-label={library.name}>{views("pinned", library)}</div>
-              ) : null}
-              {openMenu === item.id && item.id === "more" ? moreMenu() : null}
-              {openMenu === item.id && isLibraryMenu(item.id) ? (() => {
-                const menu = libraryMenus[item.id];
-                // One library: its sections are the whole menu, as on Android TV.
-                if (menu.libraries.length === 1) {
-                  const [only] = menu.libraries;
-                  return <div className="nav-callout" role="menu" aria-label={only.name}>{views(item.id, only)}</div>;
-                }
-                // Several: pick a library first (#249). Focus or Right shows its sections; OK opens it.
-                return cascade(item.id, menu.libraries, menu.header);
-              })() : null}
-              {openMenu === item.id && item.id === "liveTv" ? (
-                // Android TV's Live TV menu (#660): the two views, the one the tab opens marked.
-                <div className="nav-callout" role="menu" aria-label="Live TV">
-                  <div data-nav-callout-group>
-                    <CalloutButton icon="grid" selected={liveView === "on_now"} onClick={() => chooseLiveView("on_now")}>On Now</CalloutButton>
-                    <CalloutButton icon="guide" selected={liveView === "full_guide"} onClick={() => chooseLiveView("full_guide")}>Full Guide</CalloutButton>
-                  </div>
-                </div>
-              ) : null}
-              {openMenu === item.id && item.id === "forYou" ? (
-                <div className="nav-callout" role="menu" aria-label="For You">
-                  <div data-nav-callout-group>
-                    <CalloutButton icon="sparkles" onClick={() => { const open = active === "forYou"; selectSection("forYou"); if (open) returnToOpenPage(); }}>Recommendations</CalloutButton>
-                    <CalloutButton icon="heart" onClick={() => selectSection("favorites")}>Favorites</CalloutButton>
-                    <CalloutButton icon="bookmark" onClick={() => selectSection("watchlist")}>Watchlist</CalloutButton>
-                    {picksOffered ? <CalloutButton icon="film" onClick={() => { setOpenMenu(null); onPickForUs(); }}>Pick Something for Us</CalloutButton> : null}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </nav>
-      <div className="profile-menu-anchor">
-        <Clock className="tv-nav-clock" />
-        <button data-tv-focusable="true" className="profile-pill" onClick={() => setProfileOpen((open) => !open)} aria-label={`${username} profile menu`}>
+          setProfileOpen(open => !open);
+        }} aria-haspopup="menu" aria-expanded={profileOpen} aria-label={`${username} profile menu`}>
           <ProfileAvatar session={session} />
+          {side && <span className="side-nav-label">{username}</span>}
         </button>
         {profileOpen ? (
-          <div className="profile-menu" data-modal={signingOut ? undefined : "true"} role="menu" aria-label={`${username} profile menu`}>
+          <div className="profile-menu" data-modal={signingOut || side ? undefined : "true"} role="menu" aria-label={`${username} profile menu`}>
             <div className="profile-menu-header">
               <div className="profile-menu-avatar">
                 <ProfileAvatar session={session} />
@@ -446,11 +449,157 @@ export function TopNav({
           </div>
         ) : null}
       </div>
+  );
+
+  return (
+    <header
+      ref={headerRef}
+      className={side ? "tv-nav tv-nav-side" : "tv-nav"}
+      onFocusCapture={event => {
+        if (!side) return;
+        const previous = event.relatedTarget;
+        exitArmed.current = false;
+        if (previous instanceof HTMLElement && previous.closest(".content-screen") && !event.currentTarget.contains(previous)) {
+          origin.current = { control: previous, mediaId: previous.dataset.mediaId, row: previous.closest(".rail-track, .library-grid, .collection-grid") };
+        }
+      }}
+      onBlurCapture={(event) => {
+        if (signingOut) return;
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+          setOpenMenu(null);
+          setOpenLibrary(null);
+          setProfileOpen(false);
+          origin.current = null;
+          exitArmed.current = false;
+        }
+      }}
+    >
+      {side ? <Clock className="tv-nav-clock" /> : <div className="brand-mark" role="img" aria-label="Hopper">
+        <HopperLockup />
+      </div>}
+      {!side && pins.length ? (
+        <div className="nav-measure-clip" aria-hidden="true">
+          <div className="nav-measure">
+            {pins.map(library => <span key={library.id} data-measure-pin><span className="nav-item-name">{library.name}</span></span>)}
+            <span data-measure-more>More</span>
+          </div>
+        </div>
+      ) : null}
+      <nav aria-label="Primary navigation" className={pins.length && fit.crowded ? "is-crowded" : undefined}>
+        {side && profile}
+        {navItems.map((item) => {
+          const library = item.library;
+          const isActive = active === item.id
+            || (item.id === "forYou" && (active === "favorites" || active === "watchlist"))
+            || (active === "pinned" && (library ? library.id === activeLibraryId : item.id === "more" && overflow.some(entry => entry.id === activeLibraryId)));
+          return (
+            <div
+              key={item.id}
+              className={`nav-entry nav-entry-${item.id}${library ? " nav-entry-pinned" : ""}`}
+              data-nav-entry={item.id}
+              onMouseEnter={() => {
+                if (!side || (library && !profileOpen && !signingOut && headerRef.current?.contains(document.activeElement)
+                  && !document.querySelector("[data-modal='true'], [role='dialog']"))) showMenu(item.id);
+              }}
+            >
+              <button
+                type="button"
+                data-tv-focusable="true"
+                data-nav-primary={item.id}
+                className={`nav-item ${isActive ? "active" : ""}`}
+                aria-current={isActive ? "page" : undefined}
+                aria-label={side || item.id === "search" ? item.label : undefined}
+                aria-haspopup={hasMenu(item.id) ? "menu" : undefined}
+                aria-expanded={hasMenu(item.id) ? openMenu === item.id : undefined}
+                onFocus={() => {
+                  // More opens on the page that holds the library in use.
+                  if (item.id === "more" && openMenu !== "more") {
+                    const at = active === "pinned" ? overflow.findIndex(entry => entry.id === activeLibraryId) : -1;
+                    setLibraryPage(Math.max(0, Math.floor(at / LIBRARY_PAGE_SIZE)));
+                  }
+                  if (side) {
+                    setProfileOpen(false);
+                    if (library && focusFromPointer()) showMenu(item.id);
+                    else {
+                      setOpenMenu(null);
+                      setOpenLibrary(null);
+                    }
+                  } else showMenu(item.id);
+                }}
+                onClick={(event) => {
+                  if (library) { selectSection("pinned", library.id, opening(library)); return; }
+                  // More isn't a page: OK goes into its menu.
+                  if (side && hasMenu(item.id)) {
+                    window.dispatchEvent(new CustomEvent("silo:sidebar-open", { detail: event.currentTarget }));
+                    return;
+                  }
+                  if (item.id === "more") {
+                    showMenu(item.id);
+                    event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-nav-library]")?.focus();
+                    return;
+                  }
+                  selectSection(item.id as AppSection);
+                }}
+              >
+                {side ? (
+                  <>
+                    <span className="side-nav-icon"><CalloutIcon name={library ? KIND_ICONS[libraryKind(library)!] : SIDE_ICONS[item.id as PrimaryNavId | "more"]} /></span>
+                    <span className="side-nav-label">{item.label}</span>
+                  </>
+                ) : item.id === "search" ? (
+                  <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+                    <circle cx="10.8" cy="10.8" r="6.3" />
+                    <path d="m15.4 15.4 4.2 4.2" />
+                  </svg>
+                ) : library ? <span className="nav-item-name">{item.label}</span> : item.label}
+              </button>
+              {openMenu === item.id && library ? (
+                <div className="nav-callout" role="menu" aria-label={library.name}>{views("pinned", library)}</div>
+              ) : null}
+              {openMenu === item.id && item.id === "more" ? pagedCascade("pinned", overflow, "More Libraries") : null}
+              {openMenu === item.id && isLibraryMenu(item.id) ? (() => {
+                const menu = libraryMenus[item.id];
+                // One library: its sections are the whole menu, as on Android TV.
+                if (menu.libraries.length === 1) {
+                  const [only] = menu.libraries;
+                  return <div className="nav-callout" role="menu" aria-label={only.name}>{views(item.id, only)}</div>;
+                }
+                // Several: pick a library first (#249). Focus or Right shows its sections; OK opens it.
+                return side ? pagedCascade(item.id, menu.libraries, menu.header) : cascade(item.id, menu.libraries, menu.header);
+              })() : null}
+              {openMenu === item.id && item.id === "liveTv" ? (
+                // Android TV's Live TV menu (#660): the two views, the one the tab opens marked.
+                <div className="nav-callout" role="menu" aria-label="Live TV">
+                  <div data-nav-callout-group>
+                    <CalloutButton icon="grid" selected={liveView === "on_now"} onClick={() => chooseLiveView("on_now")}>On Now</CalloutButton>
+                    <CalloutButton icon="guide" selected={liveView === "full_guide"} onClick={() => chooseLiveView("full_guide")}>Full Guide</CalloutButton>
+                  </div>
+                </div>
+              ) : null}
+              {openMenu === item.id && item.id === "forYou" ? (
+                <div className="nav-callout" role="menu" aria-label="For You">
+                  <div data-nav-callout-group>
+                    <CalloutButton icon="sparkles" onClick={() => { const open = active === "forYou"; selectSection("forYou"); if (open) returnToOpenPage(); }}>Recommendations</CalloutButton>
+                    <CalloutButton icon="heart" onClick={() => selectSection("favorites")}>Favorites</CalloutButton>
+                    <CalloutButton icon="bookmark" onClick={() => selectSection("watchlist")}>Watchlist</CalloutButton>
+                    {picksOffered ? <CalloutButton icon="film" onClick={() => { setOpenMenu(null); leaveSideForPage(); onPickForUs(); }}>Pick Something for Us</CalloutButton> : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </nav>
+      {!side && profile}
       {signingOut ? <SignOutDialog onConfirm={() => { setSigningOut(false); handleProfileAction(onSignOut); }} onCancel={keepSignedIn} /> : null}
     </header>
   );
 }
 
+const SIDE_ICONS: Record<PrimaryNavId | "more", CalloutIconName> = {
+  home: "home", search: "search", movies: "film", series: "series", music: "music",
+  audiobooks: "book", more: "more", liveTv: "guide", forYou: "heart", calendar: "calendar"
+};
 const KIND_ICONS: Record<LibraryKind, CalloutIconName> = { movies: "film", series: "series", mixed: "film", music: "music", audiobooks: "book" };
 const VIEW_ICONS: Record<LibraryLanding, CalloutIconName> = { recommended: "sparkles", browse: "grid", collections: "collections", authors: "series", series: "collections", alphabet: "grid", genres: "sparkles" };
 
@@ -512,6 +661,10 @@ function CalloutButton({
 
 function CalloutIcon({ name }: { name: CalloutIconName }) {
   const paths: Record<typeof name, React.ReactNode> = {
+    home: <path d="m3 10 9-7 9 7v10h-6v-6H9v6H3Z" />,
+    search: <><circle cx="10.8" cy="10.8" r="6.3" /><path d="m15.4 15.4 4.2 4.2" /></>,
+    calendar: <path d="M3 5h18v16H3Zm0 5h18M8 3v5m8-5v5" />,
+    more: <path d="M5 12h1m5.5 0h1m5.5 0h1" />,
     sparkles: <><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3Z" /><path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z" /></>,
     grid: <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>,
     guide: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9.5h18M3 14.5h18M8 4v16" /></>,
@@ -617,5 +770,4 @@ import { fitPins, groupedLibraries, libraryKind, libraryViews, openingView, pinn
 import { checkPicksOffered, usePicksOffered } from "../core/picksOffered";
 import { chooseLiveTvView, useLiveTvView, type LiveTvView } from "../core/liveTvView";
 import { serverRegistry } from "../core/serverRegistry";
-import { returnToOpenPage } from "../navigation/spatial";
 import type { Session, SiloLibrary } from "../types";

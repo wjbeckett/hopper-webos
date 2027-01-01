@@ -28,6 +28,9 @@
   .side nav .label { display: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .side.open nav .label { display: block; }
   .icon { flex: none; width: calc(var(--gutter) - 1.2vw); display: inline-flex; justify-content: center; }
+  .avatar { display: inline-grid; place-items: center; position: relative; width: 2.3vw; height: 2.3vw; border-radius: 50%; overflow: hidden; color: white; background: #555166; }
+  .avatar img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  body:not(.side) nav button[data-id="profile"] .icon { width: 2.3vw; }
   .icon svg { width: 1.55vw; height: 1.55vw; }
   body:not(.side) nav .icon { width: 1.6vw; }
   #flyout { position: absolute; z-index: 5; width: 18vw; padding: .75vw; border: 1px solid #454650; border-radius: 16px; background: #22232c; box-shadow: 0 12px 36px #0008; max-height: 90vh; overflow: auto; }
@@ -73,6 +76,8 @@ const flyout = document.querySelector('#flyout');
 const appearance = document.querySelector('#appearance');
 const clock = document.querySelector('#clock');
 const storageKey = 'hopper-623-mockup-layout';
+// A fixture portrait. Hopper uses the active profile's own image and its usual fallback.
+const samPortrait = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#665c78" d="M0 0h48v48H0z"/><path fill="#28364a" d="M3 48c1-12 9-17 21-17s20 5 21 17z"/><path fill="#ae7454" d="M20 25h8v13h-8z"/><ellipse cx="24" cy="20" rx="10" ry="12" fill="#cf9270"/><path fill="#382522" d="M14 22c-4-9 1-17 10-17 8 0 13 6 10 15l-3-5c-7 2-9-2-14 0z"/><path fill="#382522" d="M19 19h2v2h-2zm8 0h2v2h-2z"/><path fill="none" stroke="#8d493c" stroke-linecap="round" d="M21 26q3 2 6 0"/></svg>');
 const profileRows = ['History', 'Requests', 'Watch Party', 'Settings', 'Switch Profile', 'Change Account', 'Sign Out'];
 const views = ['Recommended', 'Browse', 'Collections', 'Genres'];
 const entries = [
@@ -85,7 +90,7 @@ const entries = [
   { id: 'family', label: 'Family', icon: 'M12 3l3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z', rows: views, landing: 'Recommended' },
   { id: 'for-you', label: 'For You', icon: 'M12 21S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 12-9 12Z', rows: ['Recommendations', 'Watchlist', 'Favorites'] },
   { id: 'calendar', label: 'Calendar', icon: 'M3 5h18v16H3Zm0 5h18M8 3v5m8-5v5' },
-  { id: 'profile', label: 'Sam', icon: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0Z', rows: profileRows }
+  { id: 'profile', label: 'Sam', rows: profileRows }
 ];
 const catalog = [
   ['The Quiet Coast', '#b47852', '#284750'],
@@ -121,10 +126,14 @@ function drawNav() {
     const current = entry.id === active ? ' aria-current="page"' : '';
     const menu = entry.rows ? ' aria-controls="flyout" aria-expanded="false"' : '';
     const accessibleName = entry.id === 'profile' ? entry.label + ' profile menu' : entry.label;
+    const icon = entry.id === 'profile'
+      ? '<span class="avatar">S<img alt="" src="' + samPortrait + '"></span>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + entry.icon + '"/></svg>';
     return '<button type="button" data-id="' + entry.id + '" aria-label="' + accessibleName + '"' + current + menu +
-      '><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' +
-      entry.icon + '"/></svg></span><span class="label">' + entry.label + '</span></button>';
+      '><span class="icon" aria-hidden="true">' + icon + '</span><span class="label">' + entry.label + '</span></button>';
   }).join('');
+  const portrait = nav.querySelector('.avatar img');
+  portrait.addEventListener('error', () => portrait.remove(), { once: true });
   appearance.querySelectorAll('[data-layout]').forEach(choice => {
     choice.setAttribute('aria-pressed', String(choice.dataset.layout === layout));
   });
@@ -154,8 +163,9 @@ function leaveChrome(target) {
   focused(next);
 }
 
-function openMenu(button, library, restoreRow) {
+function openMenu(button, library, restoreRow, takeFocus = true) {
   const entry = entries.find(item => item.id === button.dataset.id);
+  if (opener && opener !== button) opener.setAttribute('aria-expanded', 'false');
   opener = button;
   parentLibrary = library || null;
   opener.setAttribute('aria-expanded', 'true');
@@ -180,7 +190,7 @@ function openMenu(button, library, restoreRow) {
   const top = side ? anchor.top : anchor.bottom;
   flyout.style.left = left + 'px';
   flyout.style.top = Math.max(8, Math.min(top, innerHeight - flyout.offsetHeight - 12)) + 'px';
-  focused(buttons(flyout).find(item => item.textContent === restoreRow) || buttons(flyout)[0]);
+  if (takeFocus) focused(buttons(flyout).find(item => item.textContent === restoreRow) || buttons(flyout)[0]);
 }
 
 function selectPage(id, label, view) {
@@ -205,7 +215,7 @@ function activate(button, browseMenu) {
 
 nav.addEventListener('click', event => {
   const button = event.target.closest('button');
-  if (button) activate(button, true);
+  if (button) activate(button, layout !== 'side');
 });
 
 appearance.addEventListener('click', event => {
@@ -226,11 +236,14 @@ document.addEventListener('focusin', event => {
 document.addEventListener('pointerover', event => {
   const button = event.target.closest('button');
   if (!button || button === document.activeElement) return;
+  if (button === opener || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
   if (main.contains(button)) {
     leaveChrome(button);
   } else if (nav.contains(button)) {
     hideMenu();
     focused(button);
+    const entry = entries.find(item => item.id === button.dataset.id);
+    if (layout === 'side' && entry.landing) openMenu(button, null, null, false);
   } else if (flyout.contains(button)) {
     focused(button);
   }

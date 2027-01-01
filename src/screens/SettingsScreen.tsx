@@ -1,3 +1,4 @@
+import { readNavigationLayout, saveNavigationLayout } from "../core/navigationLayout";
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatchesDevice } from "../platform/captions";
 import { setTitleArtEnabled } from "../core/titleArt";
 import { ADVISORY_AGE_KEY, setAdvisoryAgeShown } from "../core/advisoryAge";
@@ -428,6 +429,7 @@ export function SettingsScreen({
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
   const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
+  const [navigationLayoutChoice, setNavigationLayoutChoice] = useState(() => readNavigationLayout(session));
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.userId, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
@@ -1803,6 +1805,7 @@ export function SettingsScreen({
       case "ui.high_contrast": return isDeviceOverridden(key) ? "Saved for this TV only." : "Your profile's setting. A change here applies to this TV only.";
       case "use-profile-text": return "Goes back to your profile's text size, bold text and high contrast.";
       case "reduce-motion": return "Rows, menus and pictures change at once instead of sliding or fading. Kept on this TV.";
+      case "navigation-layout": return "Choose where the main menu appears. Kept on this TV for this profile.";
       case "accent-colour": return "Colours progress bars, ticks and the glow behind the screens. Kept on this TV; Server Colour is your admin's choice.";
       case "poster-size":
       case "poster-device-only": return "Poster size syncs with other TVs on this profile unless Only This Device is on.";
@@ -1873,7 +1876,12 @@ export function SettingsScreen({
   } else if (category === "general") {
     pane = librariesPage ? renderLibrariesPage() : <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderMenuSettings()}{renderScreensaver()}</>;
   } else if (category === "appearance") {
-    pane = <>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
+    pane = <><section className="settings-group"><h3>Navigation</h3>
+      {segmentedRow("navigation-layout", "Navigation layout", [{ label: "Top bar", value: "top" }, { label: "Side bar", value: "side" }], navigationLayoutChoice, value => {
+        saveNavigationLayout(session, value);
+        setNavigationLayoutChoice(value);
+      })}
+    </section>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
     pane = renderPlaybackPane();
   }

@@ -1,3 +1,5 @@
+import { readNavigationLayout } from "./core/navigationLayout";
+import { takeBackRepeats } from "./navigation/heldBack";
 import { profileScope } from "./core/profileScope";
 import { getEffectiveSettings } from "./api/settings";
 import { errorText, mayPass, PlainError } from "./api/errors";
@@ -944,6 +946,17 @@ export default function App() {
         exitApp();
         return;
       }
+      const sidebar = document.querySelector(".tv-nav-side");
+      if (sidebar?.contains(document.activeElement) && !document.querySelector("[data-modal='true'], [role='dialog'], .browse-panel-scrim")) {
+        const handled = !window.dispatchEvent(new CustomEvent("silo:sidebar-back", {
+          cancelable: true, detail: section === "home" && route.name === "main" && !sectionBrowse
+        }));
+        if (handled) {
+          takeBackRepeats();
+          event.preventDefault();
+          return;
+        }
+      }
       if (document.querySelector(".profile-menu")) {
         window.dispatchEvent(new Event("silo:close-profile-menu"));
         event.preventDefault();
@@ -1031,6 +1044,10 @@ export default function App() {
           return;
         }
         if (activeNav) focusTopNavigation(activeNav);
+        if (sidebar) {
+          window.dispatchEvent(new Event("silo:sidebar-arm-exit"));
+          takeBackRepeats();
+        }
         event.preventDefault();
         return;
       }
@@ -2160,12 +2177,16 @@ export default function App() {
   // Read on every render: leaving Settings renders the app, so a change there shows at once.
   const inMenu = menuLibraries(libraries, audiobooksShown());
   const libraryChoices = readLibraryChoices(session);
+  const showNavigation = section !== "settings" && section !== "profiles";
+  const side = showNavigation && readNavigationLayout(session) === "side";
 
   return (
     <>
     {channelLayer}
-    <div key="shell" className={`app-shell ${section === "library" || ((section === "favorites" || section === "watchlist") && route.name === "main" && !sectionBrowse) || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
-      {section !== "settings" && section !== "profiles" && <TopNav
+    <div key="shell" className={`app-shell ${side ? "app-shell-sidebar" : ""} ${section === "library" || ((section === "favorites" || section === "watchlist") && route.name === "main" && !sectionBrowse) || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
+      {showNavigation && <TopNav
+        side={side}
+        page={route}
         active={section}
         libraries={inMenu}
         libraryChoices={libraryChoices}
