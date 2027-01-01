@@ -14,7 +14,7 @@ import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap, setSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, loadPreferredResolution, setSavedBitrateCap } from "../api/playback";
 import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
@@ -951,11 +951,22 @@ export function SettingsScreen({
     }
   }
 
-  async function resetPlaybackOverrides() {
+  function resetPlaybackOverrides() {
+    setResetNotice("");
+    bitrateWrites.current = bitrateWrites.current.then(clearPlaybackOverrides);
+    return bitrateWrites.current;
+  }
+
+  async function clearPlaybackOverrides() {
     const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && PLAYBACK_RESET_KEYS.includes(definition.key)) : [];
     try {
       for (const definition of scoped) {
         bumpWrite(definition.key);
+        // The captured sources can predate a queued PUT. Clearing an absent override is safe.
+        if (definition.key === MAX_BITRATE_KEY) {
+          await clearDeviceSettingOverride(session, definition.key);
+          continue;
+        }
         // A newer key is read on its own, and that read may have failed: confirm its source
         // before deciding there is nothing to clear, or the reset would report success over it.
         const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
@@ -981,7 +992,7 @@ export function SettingsScreen({
       for (const key of Object.keys(DEVICE_DEFAULTS)) if (!allKeys.includes(key) && definitions.has(key) && !isClientLocal(definitions.get(key)!)) await refreshPlaybackValue(key);
       // Playback reads these two outside Settings (#199, #330).
       void loadPreferredResolution(session);
-      void loadSavedBitrateCap(session);
+      setSavedBitrateCap(effective.get(MAX_BITRATE_KEY)?.value);
       setResetNotice("Now using your profile's settings.");
     } catch {
       setResetNotice("Couldn't confirm the change with the server. Try again later.");

@@ -189,6 +189,27 @@ describe("Maximum Bitrate (#759)", () => {
     expect(host.textContent).toContain("Now using your profile's settings.");
   });
 
+  it("runs playback Reset after a saved bitrate whose PUT response is still pending", async () => {
+    await pickSetting(BITRATE, "Use profile setting");
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    beforeBitratePut = async value => {
+      bitrateOverride = value;
+      await pending;
+      return json({});
+    };
+    await pickSetting(BITRATE, "20 Mbps");
+    expect(bitrateOverride).toBe(20000);
+    await act(async () => host.querySelector<HTMLElement>('[data-setting-key="reset-playback"]')!.click());
+    await act(async () => host.querySelector<HTMLElement>('[role="alertdialog"] button.destructive')!.click());
+    expect(host.textContent).not.toContain("Now using your profile's settings.");
+    await act(async () => release());
+    expect(bitrateOverride).toBeUndefined();
+    expect(resolutionOverridden).toBe(false);
+    expect(playback.setSavedBitrateCap).toHaveBeenLastCalledWith(40000);
+    expect(host.textContent).toContain("Now using your profile's settings.");
+  });
+
   it("refreshes a successful choice before a queued choice is refused", async () => {
     let finishFirstWrite!: () => void;
     const firstWrite = new Promise<void>(resolve => { finishFirstWrite = resolve; });
