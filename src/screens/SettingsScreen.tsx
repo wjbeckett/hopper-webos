@@ -27,7 +27,7 @@ import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
 import { clientIdentity } from "../platform/device";
 import { describeTv, getTvInfo } from "../platform/tvInfo";
-import { logShareBuild, logShareClosedText, logShareDocument, reportProblemUrl } from "../core/reportProblem";
+import { logShareBuild, logShareClosedText, logShareDocument, reportProblemLink } from "../core/reportProblem";
 import { logShareAvailable, logShareUrls, openLogShare } from "../platform/logShare";
 import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
@@ -456,10 +456,9 @@ export function SettingsScreen({
   const [showAcknowledgements, setShowAcknowledgements] = useState(false);
   const [showLicenses, setShowLicenses] = useState(false);
   const [showReport, setShowReport] = useState(false);
-  // Whether the code carries the playback summary. GitHub receives what the link carries as soon as
-  // the phone opens it, so the viewer chooses here, before scanning (#269).
+  // Whether the code carries the playback summary when the viewer scans it (#269).
   const [reportPlayback, setReportPlayback] = useState(true);
-  const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string } | null>(null);
+  const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string; includesPlayback: boolean } | null>(null);
   // Report a Problem's full log, shared with a phone on the same network while this is open (#733).
   const [showLogShare, setShowLogShare] = useState(false);
   const [logShare, setLogShare] = useState<{ qr: string; url: string; others: string[] } | { closed: string } | null>(null);
@@ -522,22 +521,21 @@ export function SettingsScreen({
     return () => { alive = false; };
   }, [qrLink]);
 
-  // Report a Problem (#234): a QR code for the GitHub bug form, with the version and TV filled in.
+  // Report a Problem (#740): a QR code for the phone helper, with the summary in the fragment.
   useEffect(() => {
-    // Closing resets the dialog. Switching the summary keeps the old code (and focus) until the new one is drawn.
+    // Closing resets the dialog. Keep the toggle mounted while its replacement code is drawn.
     if (!showReport) { setReport(null); setReportPlayback(true); return; }
     let alive = true;
     getTvInfo()
       .then(async info => {
-        const tv = describeTv(info);
         const details = reportPlayback ? playbackSummaryLines() : [];
-        const url = reportProblemUrl(clientIdentity, tv, details);
+        const { url, tv, playback } = reportProblemLink(clientIdentity, describeTv(info), details);
         // A long link makes a denser code: draw it larger so a phone can read it from the sofa.
         const large = url.length > 600;
         const qr = await QRCode.toDataURL(url, { width: large ? 560 : 320, margin: 2, errorCorrectionLevel: "M" });
-        if (alive) setReport({ qr, tv, large, details: new URLSearchParams(url.split("?")[1]).get("playback") ?? "" });
+        if (alive) setReport({ qr, tv, large, details: playback, includesPlayback: reportPlayback });
       })
-      .catch(() => { if (alive) setReport({ qr: "", tv: "" }); });
+      .catch(() => { if (alive) setReport({ qr: "", tv: "", includesPlayback: reportPlayback }); });
     return () => { alive = false; };
   }, [showReport, reportPlayback]);
 
@@ -1837,7 +1835,7 @@ export function SettingsScreen({
       case "playback-advanced-back": return "Back to Playback. The Back button does the same.";
       case "acknowledgements": return "The services whose data Hopper shows, and Hopper's license.";
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
-      case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
+      case "report-problem": return "Shows a report on your phone that you can copy for Discord or use to open a GitHub issue. Nothing is sent from the TV.";
       case "diag-debug-logging": return "Records app logs and errors on this TV, with URLs redacted, and keeps the latest 400. Send Full Log to Phone under Report a Problem shares them. Nothing is sent to Silo.";
       case "diag-clear-logs": return "Deletes the log Hopper keeps on this TV. Debug Logging stays as it is.";
       default: return undefined;
@@ -1897,6 +1895,8 @@ export function SettingsScreen({
     setPicker(null);
     if (key) refocus(key);
   }
+
+  const currentReport = report?.includesPlayback === reportPlayback ? report : null;
 
   return (
     <main className="content-screen settings-screen settings-split">
@@ -2014,9 +2014,10 @@ export function SettingsScreen({
         }}>
           <div className={`details-more settings-privacy-dialog${report?.large ? " is-wide" : ""}`} role="dialog" aria-label="Report a Problem" onClick={event => event.stopPropagation()}>
             <h2>Report a Problem</h2>
-            <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
-            {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
-            {report ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
+            <p>Scan with your phone to review the report, copy it for Discord, or open a GitHub issue. The TV sends nothing.</p>
+            {currentReport?.qr ? <img className={`settings-privacy-qr${currentReport.large ? " is-large" : ""}`} src={currentReport.qr} alt="QR code for Hopper’s report helper" /> : currentReport ? null : <LoadingState />}
+            {currentReport?.qr ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{currentReport.tv ? `, ${currentReport.tv}` : ""}{currentReport.details ? ", and a short playback summary" : ""}.</p> : null}
+            <p>If the code or page doesn’t open, visit github.com/wjbeckett/hopper-webos/issues on your phone.</p>
             {logShareAvailable() ? null : <p>Sending the full log to a phone works only in the app on the TV.</p>}
             {/* The question dialogs' buttons (ConfirmDialog): only the focused one is filled. */}
             <div className="settings-confirm-actions">

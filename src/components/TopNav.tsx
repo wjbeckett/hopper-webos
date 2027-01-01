@@ -33,6 +33,7 @@ export function TopNav({
   libraryChoices = {},
   requestsAvailable,
   liveTvAvailable,
+  liveGuideDocked = false,
   username,
   session,
   onSelect,
@@ -57,6 +58,7 @@ export function TopNav({
   requestsAvailable?: boolean;
   /** The server has Live TV for this profile (#583). */
   liveTvAvailable?: boolean;
+  liveGuideDocked?: boolean;
   username: string;
   session: Session;
   onSelect: (section: AppSection, libraryId?: number, landing?: LibraryLanding) => void;
@@ -539,6 +541,7 @@ export function TopNav({
                     return;
                   }
                   selectSection(item.id as AppSection);
+                  if (item.id === "liveTv" && liveGuideDocked) returnToOpenPage(event.currentTarget);
                 }}
               >
                 {side ? (
