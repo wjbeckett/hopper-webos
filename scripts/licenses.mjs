@@ -7,7 +7,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** Every npm package with code in the built app. SystemJS and Vite's loader are put in by the build. */
-export const BUNDLED_PACKAGES = ["react", "react-dom", "scheduler", "hls.js", "qrcode", "dijkstrajs", "systemjs", "vite"];
+export const BUNDLED_PACKAGES = ["react", "react-dom", "scheduler", "hls.js", "fflate", "qrcode", "dijkstrajs", "systemjs", "vite"];
 
 /** The npm package a bundled module came from, or null for Hopper's own code and the build's empty shims. */
 export function packageOfModule(id) {

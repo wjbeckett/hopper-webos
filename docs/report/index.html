@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action https://github.com">
+  <title>Hopper problem report</title>
+  <style>
+    :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+    body { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; font-weight: bold; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 14rem; padding: .75rem; font-size: 1rem; }
+    button { display: inline-block; font: inherit; padding: .65rem .9rem; margin: .5rem 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Hopper problem report</h1>
+    <p id="status" role="status">Reading the report…</p>
+    <noscript>Enable JavaScript and scan the TV code again to read the report.</noscript>
+    <section id="report" hidden>
+      <label for="summary">Report from your TV</label>
+      <textarea id="summary" readonly rows="10"></textarea>
+      <p>Add what happened and the steps to reproduce it when you share the report. Opening the GitHub form sends these details to GitHub.</p>
+      <button id="copy" type="button">Copy for Discord</button>
+      <form action="https://github.com/wjbeckett/hopper-webos/issues/new" method="get">
+        <input type="hidden" name="template" value="bug_report.yml">
+        <input type="hidden" name="hopper">
+        <input type="hidden" name="tv">
+        <input type="hidden" name="playback">
+        <button type="submit">Open a GitHub issue</button>
+      </form>
+    </section>
+    <p id="fallback" hidden><a href="https://github.com/wjbeckett/hopper-webos/issues/new?template=bug_report.yml">Open a blank GitHub bug report</a></p>
+  </main>
+  <script>
+    // Keep the v1 envelope and limits in sync with src/core/reportProblem.ts.
+    const maxFragment = 2000 - "https://wjbeckett.github.io/hopper-webos/report/".length;
+    const maxBytes = 8192;
+    const status = document.getElementById("status");
+    const report = document.getElementById("report");
+    const summary = document.getElementById("summary");
+    const form = report.querySelector("form");
+    const fallback = document.getElementById("fallback");
+
+    async function decodeReport(fragment) {
+      if (fragment.length > maxFragment || !/^#v1\.[A-Za-z0-9_-]+$/.test(fragment)) {
+        throw new Error("Invalid report fragment");
+      }
+      const base64 = fragment.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+      const compressed = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+      const reader = new Blob([compressed]).stream()
+        .pipeThrough(new DecompressionStream("deflate")).getReader();
+      const bytes = new Uint8Array(maxBytes);
+      let length = 0;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (length + value.length > maxBytes) throw new Error("Report is too large");
+          bytes.set(value, length);
+          length += value.length;
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
+      if (!data || typeof data.hopper !== "string" || !data.hopper ||
+          typeof data.tv !== "string" || typeof data.playback !== "string" ||
+          Object.keys(data).length !== 3) {
+        throw new Error("Invalid report fields");
+      }
+      const { hopper, tv, playback } = data;
+      if (new URLSearchParams({ template: "bug_report.yml", hopper, tv, playback }).toString().length > 7000) {
+        throw new Error("Report is too large for the GitHub form");
+      }
+      return data;
+    }
+
+    let currentReport = 0;
+    async function showReport() {
+      const request = ++currentReport;
+      report.hidden = true;
+      fallback.hidden = true;
+      status.textContent = "Reading the report…";
+      try {
+        const data = await decodeReport(location.hash);
+        if (request !== currentReport) return;
+        summary.value = [
+          "Hopper: " + data.hopper,
+          data.tv && "TV: " + data.tv,
+          data.playback && "Playback details:\n" + data.playback
+        ].filter(Boolean).join("\n");
+        for (const name of ["hopper", "tv", "playback"]) {
+          const field = form.elements.namedItem(name);
+          field.value = data[name];
+          field.disabled = !data[name];
+        }
+        status.textContent = "";
+        report.hidden = false;
+      } catch {
+        if (request !== currentReport) return;
+        status.textContent = typeof DecompressionStream === "function"
+          ? "Couldn’t read the report. Scan the QR code again."
+          : "This browser can’t read the report. Try scanning with a newer browser.";
+        fallback.hidden = false;
+      }
+    }
+
+    document.getElementById("copy").addEventListener("click", async () => {
+      const request = currentReport;
+      try {
+        await navigator.clipboard.writeText(summary.value);
+        if (request === currentReport) status.textContent = "Copied. Paste the report into Discord.";
+      } catch {
+        if (request !== currentReport) return;
+        summary.focus();
+        summary.select();
+        status.textContent = "Automatic copy didn’t work. Use your phone’s Copy command on the selected text.";
+      }
+    });
+
+    window.addEventListener("hashchange", showReport);
+    showReport();
+  </script>
+</body>
+</html>

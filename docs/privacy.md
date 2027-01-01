@@ -99,18 +99,19 @@ server is up to its operator. For the Silo server software, see
 Hopper keeps a short log on the TV to help when something goes wrong. It is never uploaded,
 and Hopper does not send crash reports or usage data anywhere.
 
-Settings → Support & About → Report a Problem shows a QR code for Hopper's bug report form on GitHub.
+Settings → Support & About → Report a Problem shows a QR code for Hopper's report helper on GitHub Pages.
 The link in it carries the app's version, the TV's model and webOS version, and a short summary of
 how playback went since Hopper started: whether the TV said it can show HDR and play DTS audio, where
 the TV sends its sound and which audio formats that output takes, what Hopper told your
 server about the screen and sound, and how the last few videos were delivered (for example played directly or
 converted, and the server's reason). The summary has no titles, server address, account or profile
 names, and is kept in the TV's memory only, until Hopper closes. Playback started from a phone signed in as
-another profile is left out. The form opens with these filled
-in. Nothing is sent from the TV. Because the details are part of the link, GitHub receives them when
-your phone opens it, even if you then delete them or never send the report; the dialog has a button
-to leave the playback summary out of the code before you scan it. On your phone you can edit or delete
-any of it, and only what you send becomes a public report.
+another profile is left out. Use Leave Out Playback Details before scanning to omit the summary.
+Nothing is sent from the TV. When your phone loads the helper, the part of the address carrying the
+report stays in the browser. The helper reads it on your phone and has no analytics. Copy for Discord
+puts the report on your phone's clipboard. If you choose Open a GitHub issue, GitHub receives the
+details to fill in the form, even if you then delete them or never submit it. Only what you submit
+becomes a public issue.
 
 Report a Problem can also send the full log to your phone (Send Full Log to Phone). The TV then
 serves one text file on your home network: Hopper's version, the TV's model and webOS version, the

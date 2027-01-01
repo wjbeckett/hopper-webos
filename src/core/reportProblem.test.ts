@@ -1,41 +1,48 @@
+import QRCode from "qrcode";
+import { unzlibSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { MAX_REPORT_URL, logShareBuild, logShareDocument, redactSecrets, reportProblemUrl } from "./reportProblem";
+import { MAX_REPORT_URL, logShareBuild, logShareDocument, redactSecrets, reportProblemLink, REPORT_HELPER_URL } from "./reportProblem";
 import { describeTv, webosName } from "../platform/tvInfo";
 
-describe("reportProblemUrl", () => {
-  it("fills in the version, build number, commit and TV", () => {
-    const url = new URL(reportProblemUrl({ version: "1.3.0", build: "712", commit: "abc1234" }, "LG OLED55C24LA, webOS 22 (7.3.0)"));
-    expect(url.origin + url.pathname).toBe("https://github.com/wjbeckett/hopper-webos/issues/new");
-    expect(url.searchParams.get("template")).toBe("bug_report.yml");
-    expect(url.searchParams.get("hopper")).toBe("1.3.0 (build 712, abc1234)");
-    expect(url.searchParams.get("tv")).toBe("LG OLED55C24LA, webOS 22 (7.3.0)");
-    expect(Array.from(url.searchParams.keys())).toEqual(["template", "hopper", "tv"]);
+function readReport(url: URL) {
+  return JSON.parse(new TextDecoder().decode(unzlibSync(Buffer.from(url.hash.slice(4), "base64url"))));
+}
+
+describe("reportProblemLink", () => {
+  it("round-trips the version, build, commit, TV and Unicode playback in a fragment", () => {
+    const tv = "LG OLED55C24LA, webOS 22 (7.3.0) · 日本語";
+    const details = ["TV HDR: answered true", "Sound: haut-parleur 🎧"];
+    const result = reportProblemLink({ version: "1.3.0", build: "712", commit: "abc1234" }, tv, details);
+    const url = new URL(result.url);
+    expect(url.origin + url.pathname).toBe(REPORT_HELPER_URL);
+    expect(url.search).toBe("");
+    expect(url.hash).toMatch(/^#v1\.[A-Za-z0-9_-]+$/);
+    expect(readReport(url)).toEqual({ hopper: "1.3.0 (build 712, abc1234)", tv, playback: details.join("\n") });
+    expect(result.playback).toBe(details.join("\n"));
   });
 
-  it("leaves out what isn't known", () => {
-    const url = new URL(reportProblemUrl({ version: "1.0.412" }, ""));
-    expect(url.searchParams.get("hopper")).toBe("1.0.412");
-    expect(url.searchParams.has("tv")).toBe(false);
+  it("carries empty TV and playback fields when omitted", () => {
+    const { url } = reportProblemLink({ version: "1.0.412" }, "");
+    expect(url.length).toBeLessThan(200);
+    expect(readReport(new URL(url))).toEqual({ hopper: "1.0.412", tv: "", playback: "" });
   });
 
-  it("stays short enough for a QR code a phone reads across a room", () => {
-    expect(reportProblemUrl({ version: "1.0.412", commit: "abc1234" }, "LG OLED65G4WLA, webOS 24 (9.2.0)").length).toBeLessThan(200);
-  });
-});
-
-describe("reportProblemUrl with a playback summary (#269)", () => {
-  it("puts the summary in the playback field", () => {
-    const url = new URL(reportProblemUrl({ version: "1.0.570" }, "LG", ["TV HDR: answered true", "Plan 21:30 original_http/mkv"]));
-    expect(url.searchParams.get("playback")).toBe("TV HDR: answered true\nPlan 21:30 original_http/mkv");
-  });
-
-  it("drops the oldest plans first to stay within the QR code's size", () => {
-    const plans = Array.from({ length: 30 }, (_, i) => `Plan 21:${String(i).padStart(2, "0")} server_transcode_hls/hls; src mkv hevc 2160p DV8.1 40M; why dynamic_range_unsupported`);
-    const url = reportProblemUrl({ version: "1.0.570" }, "LG", ["TV HDR: no reply", "Sent: unknown, hdr10 false", ...plans]);
+  it("drops the oldest plans and events first and fits an error correction M QR code", () => {
+    let seed = 740;
+    const random = () => Array.from({ length: 250 }, () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed >>> 24).toString(16).padStart(2, "0");
+    }).join("");
+    const hdr = ["TV HDR: no reply", "Sent: unknown, hdr10 false"];
+    const events = Array.from({ length: 30 }, (_, i) => `${i % 2 ? "Plan" : "Event"} ${i}: ${random()}`);
+    const { url, playback } = reportProblemLink({ version: "1.0.570" }, "LG", [...hdr, ...events]);
     expect(url.length).toBeLessThanOrEqual(MAX_REPORT_URL);
-    const kept = new URL(url).searchParams.get("playback")!.split("\n");
-    expect(kept.slice(0, 2)).toEqual(["TV HDR: no reply", "Sent: unknown, hdr10 false"]);
-    expect(kept[kept.length - 1]).toBe(plans[29]);
+    expect(() => QRCode.create(url, { errorCorrectionLevel: "M" })).not.toThrow();
+    const kept = playback.split("\n");
+    expect(kept.length).toBeGreaterThan(hdr.length);
+    expect(kept.length).toBeLessThan(hdr.length + events.length);
+    expect(kept).toEqual([...hdr, ...events.slice(-(kept.length - hdr.length))]);
+    expect(readReport(new URL(url)).playback).toBe(playback);
   });
 });
 

@@ -190,6 +190,8 @@ The privacy policy the store listing and **Settings → Privacy Policy** link to
 2. Under **Build and deployment**, choose **Deploy from a branch**, branch **`main`**, folder **`/docs`**, and save.
 3. After a minute, check the addresses above open.
 
+The Report a Problem helper is published from `docs/report/index.html` at `https://wjbeckett.github.io/hopper-webos/report/`. Check that URL after the Pages build and before shipping a release with the new QR destination. Opening the helper without a fragment should show the blank GitHub form link.
+
 Everything else in `docs/` is published alongside it as plain pages. That's harmless in a public repository.
 
 ### Branch protection for `main`
