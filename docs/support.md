@@ -38,9 +38,15 @@ For questions, help from other Hopper users and news about releases, join the
 they are tracked and don't get lost in chat.
 
 To report a problem from the TV, open Settings → Support & About → Report a Problem and scan the QR code
-with your phone. It opens the bug report form with Hopper's version, your TV model and webOS
-version, and a short summary of recent playback already filled in. For a playback problem, play the
-title first, then open Report a Problem without closing Hopper.
+with your phone. Review Hopper's version, your TV model and webOS version, and the short playback
+summary on the report page. Choose **Copy for Discord**, then paste it into your message, or choose
+**Open a GitHub issue** to open a form with the details filled in. If automatic copying fails, use
+your phone's Copy command on the selected text. You can still read and copy the report after the
+page loads if your phone goes offline.
+
+For a playback problem, play the title first, then open Report a Problem without closing Hopper.
+Choose **Leave Out Playback Details** on the TV before scanning if you want to omit the summary.
+If the page cannot open or read the QR code, open a new bug report from the GitHub issues page above.
 
 When reporting a problem, include:
 

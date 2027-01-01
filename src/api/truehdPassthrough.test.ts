@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
 import type { SoundbarCodec } from "../platform/soundOutput";
+import { setDebugLoggingEnabled } from "../core/clientLogs";
 
 type Delivery = { enabled: boolean; audio_decode_codecs: string[]; audio_passthrough_codecs: string[] };
 type Body = {
@@ -10,12 +11,12 @@ type Body = {
 };
 
 const requests: Array<{ path: string; raw: string; body: Body }> = [];
-const server = { features: [] as string[] };
+const server = { features: [] as string[], plan: undefined as Record<string, unknown> | undefined };
 vi.mock("./silo", () => ({
   requestV2: vi.fn(async (_session: unknown, path: string, init?: { body?: string }) => {
     if (path === "/playback/capabilities") return { installation_id: "installation", features: server.features };
     requests.push({ path, raw: init?.body ?? "", body: JSON.parse(init?.body ?? "{}") });
-    return { outcome: "playable", server_features: server.features, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", selected_tracks: {}, available_qualities: [] } };
+    return { outcome: "playable", server_features: server.features, playback_plan: { plan_id: "plan", session_id: "session", plan_attempt_key: "key", selected_tracks: {}, available_qualities: [], ...server.plan } };
   })
 }));
 vi.mock("../platform/displayHdr", async importOriginal => ({ ...(await importOriginal<object>()), displayHdrReady: async () => undefined }));
@@ -59,6 +60,7 @@ const stripId = (raw: string) => raw.replace(/webos:[0-9a-f-]+/g, "id");
 beforeEach(() => {
   requests.length = 0;
   server.features = [FEATURE];
+  server.plan = undefined;
   tv.dts = false;
   tv.truehd = false;
   tv.truehdChannels = 0;
@@ -69,7 +71,47 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setDebugLoggingEnabled(false);
   vi.restoreAllMocks();
+});
+
+describe("first video start diagnostics (#761)", () => {
+  it("pairs the estimate and cap actually sent with the source's DV and audio fields and omits identifiers", async () => {
+    tv.truehd = true;
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    setDebugLoggingEnabled(true);
+    const version = file([ac3, truehd]);
+    server.plan = {
+      delivery: "server_transcode_hls",
+      stream: { url: "https://media.invalid/private", headers: { Authorization: "Bearer secret" } },
+      effective_media_file_id: 7,
+      selected_tracks: { audio: { index: 1, id: "private-track-id" } },
+      source: { container: "mkv", video_codec: "hevc", bitrate_kbps: 41700, dolby_vision_profile: 8, dolby_vision_level: 6, dv_bl_compat_id: 1, audio_codec: "truehd", audio_channels: 8, audio_layout: "7.1" },
+      decision_reason: "quality_auto_source",
+      effective_recipe: { bitrate_kbps: 40000, dynamic_range: "sdr" },
+      degradation_warnings: [{ code: "hdr_tone_mapped", message: "private warning" }]
+    };
+    const detail = { content_id: "private-content", title: "private title", versions: [version] };
+    await startPlaybackV3(session, detail, version, "auto", 1, undefined, undefined, 70000.4, "server", 80000.4);
+    const diagnostic = log.mock.calls.find(([tag]) => tag === "[Hopper] video start decision")?.[1];
+    expect(diagnostic).toMatchObject({
+      sent: { quality: "auto", estimateKbps: 70000, capKbps: 80000, audioIndex: 1, subtitleIndex: null },
+      original: { enabled: true, containers: expect.arrayContaining(["mkv"]), passthrough: expect.arrayContaining(["truehd"]), truehdChannels: [2, 6, 8], truehdLayouts: ["stereo", "5.1", "7.1"] },
+      source: { container: "mkv", video: "hevc", bitrateKbps: 41700, dv: 8, dvLevel: 6, dvCompatibilityId: 1, audioIndex: 1, audio: "truehd", channels: 8, layout: "7.1" },
+      decision: { delivery: "server_transcode_hls", reason: "quality_auto_source", range: "sdr", bitrateKbps: 40000, alternateFile: false, warnings: ["hdr_tone_mapped"] }
+    });
+    expect(JSON.stringify(diagnostic)).not.toMatch(/private|secret|media\.invalid|session|profile/i);
+
+    log.mockClear();
+    const borrowed = { ...session, temporary: { accessToken: "temporary", refreshToken: "", ended: false, onRefused: () => undefined } };
+    await startPlaybackV3(borrowed, detail, version, "auto", 1);
+    expect(log).not.toHaveBeenCalledWith("[Hopper] video start decision", expect.anything());
+
+    log.mockClear();
+    setDebugLoggingEnabled(false);
+    await start(version);
+    expect(log).not.toHaveBeenCalledWith("[Hopper] video start decision", expect.anything());
+  });
 });
 
 describe("TrueHD pass-through test flag (#756)", () => {

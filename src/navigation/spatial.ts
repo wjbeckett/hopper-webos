@@ -401,6 +401,7 @@ function focusElement(element: HTMLElement) {
     keepInViewVertically(element, true);
     return;
   }
+  if (element.closest(".tv-nav-side")) return;
   if (element.closest(".tv-nav")) {
     window.scrollTo({ top: 0, behavior: scrollBehavior() });
     document.querySelector<HTMLElement>(".library-results")?.scrollTo({ top: 0, behavior: scrollBehavior() });
@@ -440,6 +441,7 @@ export function contentMayTakeFocus() {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) return true;
   if (!active.closest(".tv-nav")) return false;
+  if (active.closest(".tv-nav-side")) return active === waitingNavItem;
   return active === waitingNavItem || active === document.querySelector<HTMLElement>(".tv-nav [data-nav-primary][aria-current='page']");
 }
 
@@ -451,19 +453,19 @@ export function focusFirstContentCard() {
 export const PAGE_REENTERED = "silo:page-reentered";
 
 /**
- * The top menu chose the page already open (#667): nothing new mounts to take focus, and the menu
- * item that had it is gone. Focus goes into the page, to its own place if it keeps one, else to its
- * first card or control, as arriving there does.
+ * The top menu chose the page already open (#667): nothing new mounts to take focus. The menu
+ * item may disappear or the activating tab may remain focused (#664). Return to the page's saved
+ * place, or its first card or control.
  */
-export function returnToOpenPage() {
-  const lost = () => {
+export function returnToOpenPage(tab?: HTMLElement) {
+  const canReturn = () => {
     const active = document.activeElement;
-    return !(active instanceof HTMLElement) || active === document.body || !active.isConnected;
+    return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active === tab;
   };
   requestAnimationFrame(() => {
-    if (!lost()) return;
+    if (!canReturn()) return;
     window.dispatchEvent(new Event(PAGE_REENTERED));
-    if (lost()) focusFirstContentCard();
+    if (canReturn()) focusFirstContentCard();
   });
 }
 
@@ -604,6 +606,40 @@ function focusAdjacent(current: HTMLElement, candidates: HTMLElement[], directio
   return true;
 }
 
+export function focusSidebar() {
+  const side = document.querySelector(".tv-nav-side");
+  const target = side?.querySelector<HTMLElement>("[data-nav-primary][aria-current='page']")
+    ?? side?.querySelector<HTMLElement>("[data-nav-primary='home']");
+  if (target) focusElement(target);
+}
+
+function navigateSidebar(current: HTMLElement, direction: Direction, repeat: boolean) {
+  const sidebar = current.closest(".tv-nav-side");
+  if (!sidebar) return false;
+  if (repeat && (direction === "left" || direction === "right")) return true;
+
+  const profile = current.closest(".profile-menu");
+  const group = current.closest("[data-nav-callout-group]");
+  const list = profile ?? group ?? sidebar;
+  const selector = profile ? ".profile-menu-item" : group ? "[data-nav-callout-item]" : ".profile-pill, [data-nav-primary]";
+  const items = Array.from(list.querySelectorAll<HTMLElement>(selector))
+    .filter(item => !group || item.closest("[data-nav-callout-group]") === group);
+  if (direction === "up" || direction === "down") {
+    const next = items[items.indexOf(current) + (direction === "up" ? -1 : 1)];
+    if (next) focusElement(next);
+  } else if (direction === "left" && (group || profile)) {
+    window.dispatchEvent(new CustomEvent("silo:sidebar-back", { cancelable: true }));
+  } else if (direction === "right") {
+    if (current.matches(".profile-pill")) current.click();
+    else if (current.matches("[aria-haspopup='menu']")) {
+      window.dispatchEvent(new CustomEvent("silo:sidebar-open", { detail: current }));
+    } else if (!group && !profile) {
+      window.dispatchEvent(new Event("silo:sidebar-return"));
+    }
+  }
+  return true;
+}
+
 function navigateTopNav(current: HTMLElement, direction: Direction) {
   const primaryItems = focusables(".tv-nav [data-nav-primary]");
 
@@ -692,7 +728,7 @@ function navigateTopNav(current: HTMLElement, direction: Direction) {
   return true;
 }
 
-function navigateLibrary(current: HTMLElement, direction: Direction) {
+function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boolean) {
   const navItems = focusables(".tv-nav .nav-item");
   const filters = focusables(".library-filter-row [data-tv-focusable='true']");
   const toolbarItems = focusables(".browse-toolbar .browse-dropdown-trigger, .browse-toolbar .browse-shuffle");
@@ -854,6 +890,11 @@ function navigateLibrary(current: HTMLElement, direction: Direction) {
       return true;
     }
     if (direction === "left" || direction === "right") {
+      if (direction === "left" && document.querySelector(".tv-nav-side")) {
+        if (currentIndex > rowStart) focusElement(gridItems[currentIndex - 1]);
+        else if (!repeat) focusSidebar();
+        return true;
+      }
       if (focusAdjacent(current, sameRow, direction)) return true;
       if (direction === "right" && jumpItems[0]) {
         const selected = jumpItems.find(item => item.classList.contains("selected")) ?? jumpItems[0];
@@ -1126,12 +1167,32 @@ export function installSpatialNavigation() {
       return;
     }
 
+    if (navigateSidebar(current, direction, event.repeat)) {
+      event.preventDefault();
+      return;
+    }
+
     if (current.closest(".tv-nav") && navigateTopNav(current, direction)) {
       event.preventDefault();
       return;
     }
 
-    if ((current.closest(".library-screen") || current.matches(".browse-dropdown-trigger, .browse-dropdown-option")) && navigateLibrary(current, direction)) {
+    // These grids wrap each poster in an item, and a collection section has its own columns.
+    if (direction === "left" && current.matches(".media-card") && document.querySelector(".tv-nav-side")) {
+      const grid = current.closest<HTMLElement>(".calendar-releases .library-grid, .audiobook-group-grid, .collection-section-grid");
+      if (grid) {
+        const cards = Array.from(grid.querySelectorAll<HTMLElement>(".media-card"));
+        const index = cards.indexOf(current);
+        if (index % gridColumnCount(grid) > 0) focusElement(cards[index - 1]);
+        else if (!event.repeat) focusSidebar();
+        event.preventDefault();
+        return;
+      }
+    }
+
+    const sideGrid = direction === "left" && document.querySelector(".tv-nav-side")
+      && current.closest(".library-grid, .collection-grid");
+    if ((sideGrid || current.closest(".library-screen") || current.matches(".browse-dropdown-trigger, .browse-dropdown-option")) && navigateLibrary(current, direction, event.repeat)) {
       event.preventDefault();
       return;
     }
@@ -1145,11 +1206,12 @@ export function installSpatialNavigation() {
         const sibling = direction === "right" ? wrap.nextElementSibling : wrap.previousElementSibling;
         const next = sibling?.querySelector<HTMLElement>("[data-tv-focusable='true']:not([disabled])");
         if (next) focusElement(next);
+        else if (!sibling && direction === "left" && !event.repeat) focusSidebar();
         event.preventDefault();
         return;
       }
       const railCards = focusables(".media-card").filter(card => card.closest(".media-rail") === mediaRail);
-      focusAdjacent(current, railCards, direction);
+      if (!focusAdjacent(current, railCards, direction) && railCards[0] === current && direction === "left" && !event.repeat) focusSidebar();
       event.preventDefault();
       return;
     }
@@ -1177,6 +1239,7 @@ export function installSpatialNavigation() {
       const index = rowItems.indexOf(current);
       const forward = direction === "right";
       if (forward ? index === rowItems.length - 1 : index <= 0) {
+        if (!forward && index === 0 && !event.repeat) focusSidebar();
         event.preventDefault();
         return;
       }
@@ -1422,7 +1485,7 @@ export function installSpatialNavigation() {
 
     const from = current.getBoundingClientRect();
     const target = allFocusables
-      .filter(candidate => candidate !== current)
+      .filter(candidate => candidate !== current && !candidate.closest(".tv-nav-side"))
       .map(candidate => ({ candidate, score: candidateScore(from, candidate.getBoundingClientRect(), direction) }))
       .sort((a, b) => a.score - b.score)[0];
     if (target && Number.isFinite(target.score)) {

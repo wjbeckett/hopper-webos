@@ -1,3 +1,5 @@
+import { readNavigationLayout } from "./core/navigationLayout";
+import { takeBackRepeats } from "./navigation/heldBack";
 import { profileScope } from "./core/profileScope";
 import { getEffectiveSettings } from "./api/settings";
 import { errorText, mayPass, PlainError } from "./api/errors";
@@ -944,6 +946,17 @@ export default function App() {
         exitApp();
         return;
       }
+      const sidebar = document.querySelector(".tv-nav-side");
+      if (sidebar?.contains(document.activeElement) && !document.querySelector("[data-modal='true'], [role='dialog'], .browse-panel-scrim")) {
+        const handled = !window.dispatchEvent(new CustomEvent("silo:sidebar-back", {
+          cancelable: true, detail: section === "home" && route.name === "main" && !sectionBrowse
+        }));
+        if (handled) {
+          takeBackRepeats();
+          event.preventDefault();
+          return;
+        }
+      }
       if (document.querySelector(".profile-menu")) {
         window.dispatchEvent(new Event("silo:close-profile-menu"));
         event.preventDefault();
@@ -1031,6 +1044,10 @@ export default function App() {
           return;
         }
         if (activeNav) focusTopNavigation(activeNav);
+        if (sidebar) {
+          window.dispatchEvent(new Event("silo:sidebar-arm-exit"));
+          takeBackRepeats();
+        }
         event.preventDefault();
         return;
       }
@@ -1415,7 +1432,7 @@ export default function App() {
     // The app was left meanwhile: nothing may start playing behind it.
     if (document.hidden) return;
     const back: DetailRoute = from.name === "details" || from.name === "series" || from.name === "boxset" ? { ...from, rowPlace: place } : from;
-    if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, back });
+    if (target) setRoute({ name: "player", item: target.item, startPosition: target.startPosition, resumeSaved: target.item.Type !== "AudioBook", back });
     else showAppNotice(failed || `There's nothing to play for ${item.Name} yet.`);
   }
 
@@ -1975,7 +1992,7 @@ export default function App() {
         restoreExtraKey={route.extraKey}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...pageAsLeft(route), castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlayEpisode={(episode, startPosition, choices) => setRoute({ name: "player", item: episode, startPosition, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
+        onPlayEpisode={(episode, startPosition, choices, resumeSaved) => setRoute({ name: "player", item: episode, startPosition, resumeSaved, choices, returnTo: { series: route.item, selectedEpisode: episode, chainStart: route.chainStart, back: route.back } })}
         onShuffle={startShuffle}
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpenCollection={openItem}
@@ -2019,7 +2036,7 @@ export default function App() {
         restoreExtraKey={route.extraKey}
         onOpenPerson={(person, index) => setRoute({ name: "person", personId: person.personId, personName: person.name, back: { ...pageAsLeft(route), castIndex: index } })}
         onPlayExtra={playExtra}
-        onPlay={(startPosition, choices) => setRoute({ name: "player", item: route.item, startPosition, choices, back: pageAsLeft(route) })}
+        onPlay={(startPosition, choices, resumeSaved) => setRoute({ name: "player", item: route.item, startPosition, resumeSaved, choices, back: pageAsLeft(route) })}
         onOpenSimilar={(item, options) => openSimilar(route, item, options)}
         onOpen={openItem}
         onOpenBoxSet={(boxSetId, libraryId, title) => openBoxSet(boxSetId, libraryId, title)}
@@ -2160,18 +2177,23 @@ export default function App() {
   // Read on every render: leaving Settings renders the app, so a change there shows at once.
   const inMenu = menuLibraries(libraries, audiobooksShown());
   const libraryChoices = readLibraryChoices(session);
+  const showNavigation = section !== "settings" && section !== "profiles";
+  const side = showNavigation && readNavigationLayout(session) === "side";
 
   return (
     <>
     {channelLayer}
-    <div key="shell" className={`app-shell ${section === "library" || ((section === "favorites" || section === "watchlist") && route.name === "main" && !sectionBrowse) || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
-      {section !== "settings" && section !== "profiles" && <TopNav
+    <div key="shell" className={`app-shell ${side ? "app-shell-sidebar" : ""} ${section === "library" || ((section === "favorites" || section === "watchlist") && route.name === "main" && !sectionBrowse) || (["movies", "series", "music", "audiobooks", "pinned"].includes(section) && (libraryLanding === "browse" || libraryLanding === "alphabet" || libraryLanding === "genres" || browseDetail !== null)) ? "app-shell-library" : ""} ${section === "home" && route.name === "main" && !sectionBrowse ? "app-shell-home" : ""}`}>
+      {showNavigation && <TopNav
+        side={side}
+        page={route}
         active={section}
         libraries={inMenu}
         libraryChoices={libraryChoices}
         activeLibraryId={selectedLibraryId}
         requestsAvailable={childsApp(session) ? false : requestsAvailable}
         liveTvAvailable={liveTvAvailable === true}
+        liveGuideDocked={section === "liveTv" && liveTvView === "full_guide" && channelLayer != null}
         username={session.username}
         session={session}
         onSelect={(next, libraryId, landing = "recommended") => {

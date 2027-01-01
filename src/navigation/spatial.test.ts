@@ -141,3 +141,30 @@ describe("the end of the top bar (#675)", () => {
     expect(focused().id).toBe("first");
   });
 });
+
+it.each([
+  ["calendar-releases", "library-grid", "calendar-release"],
+  ["content-screen", "audiobook-group-grid collection-grid", "group-cell"],
+  ["library-collection-grid collection-grid", "collection-section-grid", "collection-cell"],
+])("enters the sidebar only at the logical row edge in %s", (outer, grid, cell) => {
+  const uninstall = installSpatialNavigation();
+  vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+  document.body.innerHTML = `<header class="tv-nav tv-nav-side"><button data-tv-focusable="true" data-nav-primary="home">Home</button></header>
+    <main class="${outer}"><div class="${grid}" style="grid-template-columns: 100px 100px">
+      ${[0, 1, 2, 3].map(index => `<div class="${cell}"><div class="media-card-wrap"><button class="media-card" data-tv-focusable="true">${index}</button></div></div>`).join("")}
+    </div></main>`;
+  const cards = document.querySelectorAll<HTMLElement>(".media-card");
+  const left = (repeat = false) => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", repeat, bubbles: true, cancelable: true }));
+  try {
+    cards[3].focus();
+    left();
+    expect(document.activeElement).toBe(cards[2]);
+    left(true);
+    expect(document.activeElement).toBe(cards[2]);
+    left();
+    expect(document.activeElement).toBe(document.querySelector("[data-nav-primary=home]"));
+  } finally {
+    uninstall();
+    document.body.innerHTML = "";
+  }
+});

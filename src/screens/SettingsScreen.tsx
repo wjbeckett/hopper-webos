@@ -1,3 +1,4 @@
+import { readNavigationLayout, saveNavigationLayout } from "../core/navigationLayout";
 import { deviceCaptioningAppearance, getSubtitleMatchesDevice, setSubtitleMatchesDevice } from "../platform/captions";
 import { setTitleArtEnabled } from "../core/titleArt";
 import { ADVISORY_AGE_KEY, setAdvisoryAgeShown } from "../core/advisoryAge";
@@ -9,12 +10,12 @@ import { playbackSummaryLines } from "../core/playbackSummary";
 import QRCode from "qrcode";
 import { serverRegistry } from "../core/serverRegistry";
 import { setCardOverlaysEnabled, useCardOverlays } from "../core/cardOverlayStore";
-import { clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
+import { clearDeviceSettingOverride, clearDeviceSubtitleAppearance, clearDeviceSubtitleBrightness, clearScopedSetting, clearSetting, getSubtitleBrightness, putSubtitleBrightness, DEFAULT_SUBTITLE_APPEARANCE, getAccountRole, getEffectiveSettings, getMetadataAiAvailable, getSettingsContract, supportsTextOpacity, putProfileSubtitleAppearance, isClientLocal, putDeviceSubtitleAppearance, putScopedSetting, putSetting } from "../api/settings";
 import { errorText } from "../api/errors";
 import { SUBTITLE_APPEARANCE_CHOICES, settingsAppearanceChoices, subtitleChoiceLabel } from "../core/subtitleStyle";
 import type { SettingDefinition, SettingOption, SettingsContract, SettingValue, SubtitleAppearance } from "../api/settings";
 import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BRIGHTNESS, SUBTITLE_BRIGHTNESS_KEY, SUBTITLE_RANGE_LABELS, SUBTITLE_RANGES, type SubtitleBrightness, type SubtitleRange } from "../core/subtitleBrightness";
-import { invalidateWatchDetail, loadPreferredResolution, loadSavedBitrateCap } from "../api/playback";
+import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap } from "../api/playback";
 import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
 import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
@@ -26,7 +27,7 @@ import type { ProfileLaunchBehavior } from "../core/profileLaunch";
 import { HomeSectionsEditor } from "../components/HomeSectionsEditor";
 import { clientIdentity } from "../platform/device";
 import { describeTv, getTvInfo } from "../platform/tvInfo";
-import { logShareBuild, logShareClosedText, logShareDocument, reportProblemUrl } from "../core/reportProblem";
+import { logShareBuild, logShareClosedText, logShareDocument, reportProblemLink } from "../core/reportProblem";
 import { logShareAvailable, logShareUrls, openLogShare } from "../platform/logShare";
 import { versionLabel } from "../core/appVersion";
 import { SettingsGlyph } from "../components/icons";
@@ -170,6 +171,8 @@ const ROW_KEYS: Record<string, string[]> = {
   "theme-music": ["ui.theme_music_enabled", "ui.theme_music_loop"]
 };
 const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
+const RESOLUTION_KEY = "playback.preferred_quality";
+const MAX_BITRATE_KEY = "playback.max_bitrate_kbps";
 const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
 const PASS_OUT_OPTIONS = [0, 2, 3, 4, 5];
@@ -422,6 +425,8 @@ export function SettingsScreen({
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
   const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
+  const [navigationLayoutError, setNavigationLayoutError] = useState(false);
+  const [navigationLayoutChoice, setNavigationLayoutChoice] = useState(() => readNavigationLayout(session));
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.userId, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   /** Settings → Account & Server: the account whose Sign Out is being confirmed (#181). */
@@ -448,10 +453,9 @@ export function SettingsScreen({
   const [showAcknowledgements, setShowAcknowledgements] = useState(false);
   const [showLicenses, setShowLicenses] = useState(false);
   const [showReport, setShowReport] = useState(false);
-  // Whether the code carries the playback summary. GitHub receives what the link carries as soon as
-  // the phone opens it, so the viewer chooses here, before scanning (#269).
+  // Whether the code carries the playback summary when the viewer scans it (#269).
   const [reportPlayback, setReportPlayback] = useState(true);
-  const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string } | null>(null);
+  const [report, setReport] = useState<{ qr: string; tv: string; large?: boolean; details?: string; includesPlayback: boolean } | null>(null);
   // Report a Problem's full log, shared with a phone on the same network while this is open (#733).
   const [showLogShare, setShowLogShare] = useState(false);
   const [logShare, setLogShare] = useState<{ qr: string; url: string; others: string[] } | { closed: string } | null>(null);
@@ -471,6 +475,7 @@ export function SettingsScreen({
   const [posterSize, setPosterSize] = useState("standard");
   const [reduceMotion, setReduceMotionState] = useState(reduceMotionStored);
   const [sources, setSources] = useState<Map<string, string>>(new Map());
+  const playbackQualityWrites = useRef(Promise.resolve());
   const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
@@ -515,22 +520,21 @@ export function SettingsScreen({
     return () => { alive = false; };
   }, [qrLink]);
 
-  // Report a Problem (#234): a QR code for the GitHub bug form, with the version and TV filled in.
+  // Report a Problem (#740): a QR code for the phone helper, with the summary in the fragment.
   useEffect(() => {
-    // Closing resets the dialog. Switching the summary keeps the old code (and focus) until the new one is drawn.
+    // Closing resets the dialog. Keep the toggle mounted while its replacement code is drawn.
     if (!showReport) { setReport(null); setReportPlayback(true); return; }
     let alive = true;
     getTvInfo()
       .then(async info => {
-        const tv = describeTv(info);
         const details = reportPlayback ? playbackSummaryLines() : [];
-        const url = reportProblemUrl(clientIdentity, tv, details);
+        const { url, tv, playback } = reportProblemLink(clientIdentity, describeTv(info), details);
         // A long link makes a denser code: draw it larger so a phone can read it from the sofa.
         const large = url.length > 600;
         const qr = await QRCode.toDataURL(url, { width: large ? 560 : 320, margin: 2, errorCorrectionLevel: "M" });
-        if (alive) setReport({ qr, tv, large, details: new URLSearchParams(url.split("?")[1]).get("playback") ?? "" });
+        if (alive) setReport({ qr, tv, large, details: playback, includesPlayback: reportPlayback });
       })
-      .catch(() => { if (alive) setReport({ qr: "", tv: "" }); });
+      .catch(() => { if (alive) setReport({ qr: "", tv: "", includesPlayback: reportPlayback }); });
     return () => { alive = false; };
   }, [showReport, reportPlayback]);
 
@@ -740,7 +744,7 @@ export function SettingsScreen({
       return true;
     }
     try {
-      if (value == null) await clearSetting(session, definition);
+      if (value == null && definition.key !== MAX_BITRATE_KEY) await clearSetting(session, definition);
       else await putSetting(session, definition, value);
       mirrorForPlayer([[definition.key, value ?? DEVICE_DEFAULTS[definition.key]]]);
       // Auto's subtitle pick reads these, some of them from /watch answers kept from before the change (#422).
@@ -789,8 +793,15 @@ export function SettingsScreen({
       returnKey: key,
       onPick: value => {
         setPicker(null);
-        if (layered && value === USE_PROFILE) void useProfileSetting(key);
-        else void savePlaybackSetting(definition, value);
+        const applyChoice = () => layered && value === USE_PROFILE
+          ? useProfileSetting(key)
+          : savePlaybackSetting(definition, value);
+        if (key === MAX_BITRATE_KEY || key === RESOLUTION_KEY) {
+          // Finish each save and its effective read before sending the next choice.
+          playbackQualityWrites.current = playbackQualityWrites.current.then(applyChoice).then(() => undefined);
+        } else {
+          void applyChoice();
+        }
         refocus(key);
       }
     });
@@ -828,41 +839,66 @@ export function SettingsScreen({
       const effective = await getEffectiveSettings(session, [key]);
       if ((writeGeneration.current.get(key) ?? 0) !== started) return;
       const entry = effective.get(key);
+      if (key === MAX_BITRATE_KEY) setSavedBitrateCap(entry?.value);
+      if (key === RESOLUTION_KEY) setPreferredResolution(entry?.value);
       setValues(current => new Map(current).set(key, entry?.value ?? DEVICE_DEFAULTS[key] ?? null));
       mirrorForPlayer([[key, entry?.value ?? DEVICE_DEFAULTS[key]]]);
       setSources(current => new Map(current).set(key, entry?.source ?? ""));
-    } catch { /* keep the optimistic value */ }
+    } catch (reason) {
+      if ((key === MAX_BITRATE_KEY || key === RESOLUTION_KEY) && (writeGeneration.current.get(key) ?? 0) === started) {
+        setError(errorText(reason, "Couldn't refresh " + pickerTitle(key) + "."));
+      }
+    }
   }
 
   /** Resolves true once the value is saved; a refused write has already put up its error. */
   async function savePlaybackSetting(definition: SettingDefinition, value: unknown): Promise<boolean> {
-    const saved = await savePlaybackSettingValue(definition, value);
+    const generation = bumpWrite(definition.key);
+    const saved = await savePlaybackSettingValue(definition, value, generation);
+    if (!saved || writeGeneration.current.get(definition.key) !== generation) return saved;
+    if (definition.key === MAX_BITRATE_KEY || definition.key === RESOLUTION_KEY) await refreshPlaybackValue(definition.key);
     playbackSettingChanged(definition.key);
     return saved;
   }
 
-  /** Playback keeps its own copy of some settings: a save and Use Profile Setting both refresh it (#698). */
   function playbackSettingChanged(key: string) {
-    // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
-    if (key === "playback.preferred_quality") void loadPreferredResolution(session);
-    // Every video start sends Maximum Bitrate as its cap (#330).
-    if (key === "playback.max_bitrate_kbps") void loadSavedBitrateCap(session);
     // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
     if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
   }
 
-  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown): Promise<boolean> {
+  async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown, generation: number): Promise<boolean> {
     const key = definition.key;
-    bumpWrite(key);
     if (layered(key)) {
+      if (key === MAX_BITRATE_KEY || key === RESOLUTION_KEY) {
+        setError("");
+        try {
+          // Null explicitly overrides a finite profile cap (#759).
+          await putScopedSetting(session, key, "profile_device", value);
+          // Reset needs the confirmed scope even if the effective read fails.
+          if (writeGeneration.current.get(key) === generation) {
+            if (key === RESOLUTION_KEY) {
+              setValues(current => new Map(current).set(key, value));
+              setPreferredResolution(value);
+            }
+            setSources(current => new Map(current).set(key, "profile_device"));
+          }
+          return true;
+        } catch (reason) {
+          setError(errorText(reason, "Couldn't save this setting."));
+          return false;
+        }
+      }
+      const clearsOverride = value == null;
       const previous = values.get(key);
       const previousSource = sources.get(key);
       setValues(current => new Map(current).set(key, value));
-      setSources(current => new Map(current).set(key, value == null ? "" : "profile_device"));
+      setSources(current => new Map(current).set(key, clearsOverride ? "" : "profile_device"));
+      setError("");
       try {
-        if (value == null) await clearScopedSetting(session, key, "profile_device");
+        if (clearsOverride) await clearScopedSetting(session, key, "profile_device");
         else await putScopedSetting(session, key, "profile_device", value);
       } catch (reason) {
+        if (writeGeneration.current.get(key) !== generation) return false;
         setValues(current => new Map(current).set(key, previous));
         setSources(current => new Map(current).set(key, previousSource ?? ""));
         setError(errorText(reason, "Couldn't save this setting."));
@@ -882,14 +918,16 @@ export function SettingsScreen({
   }
 
   async function useProfileSetting(key: string): Promise<boolean> {
-    bumpWrite(key);
+    const generation = bumpWrite(key);
+    setError("");
     try {
-      await clearScopedSetting(session, key, "profile_device");
+      await clearDeviceSettingOverride(session, key);
+      if (writeGeneration.current.get(key) !== generation) return true;
       playbackSettingChanged(key);
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
-      setError(errorText(reason, "Couldn't reset this setting."));
+      if (writeGeneration.current.get(key) === generation) setError(errorText(reason, "Couldn't reset this setting."));
       return false;
     }
   }
@@ -937,15 +975,28 @@ export function SettingsScreen({
     }
   }
 
-  async function resetPlaybackOverrides() {
+  function resetPlaybackOverrides() {
+    setResetNotice("");
+    playbackQualityWrites.current = playbackQualityWrites.current.then(clearPlaybackOverrides);
+    return playbackQualityWrites.current;
+  }
+
+  async function clearPlaybackOverrides() {
     const scoped = contract ? contract.definitions.filter(definition => definition.allowed_scopes?.includes("profile_device") && PLAYBACK_RESET_KEYS.includes(definition.key)) : [];
     try {
       for (const definition of scoped) {
         bumpWrite(definition.key);
+        // The captured sources can predate a queued PUT. Clearing an absent override is safe.
+        if (definition.key === MAX_BITRATE_KEY) {
+          await clearDeviceSettingOverride(session, definition.key);
+          continue;
+        }
         // A newer key is read on its own, and that read may have failed: confirm its source
         // before deciding there is nothing to clear, or the reset would report success over it.
-        const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
-        if (source === "profile_device" || source === "device") await clearScopedSetting(session, definition.key, "profile_device");
+        const source = definition.key !== RESOLUTION_KEY && sources.has(definition.key)
+          ? sources.get(definition.key)
+          : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
+        if (source === "profile_device" || source === "device") await clearDeviceSettingOverride(session, definition.key);
         if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
       const effective = await getEffectiveSettings(session, effectiveKeys(contract!));
@@ -966,8 +1017,8 @@ export function SettingsScreen({
       for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
       for (const key of Object.keys(DEVICE_DEFAULTS)) if (!allKeys.includes(key) && definitions.has(key) && !isClientLocal(definitions.get(key)!)) await refreshPlaybackValue(key);
       // Playback reads these two outside Settings (#199, #330).
-      void loadPreferredResolution(session);
-      void loadSavedBitrateCap(session);
+      setPreferredResolution(effective.get(RESOLUTION_KEY)?.value);
+      setSavedBitrateCap(effective.get(MAX_BITRATE_KEY)?.value);
       setResetNotice("Now using your profile's settings.");
     } catch {
       setResetNotice("Couldn't confirm the change with the server. Try again later.");
@@ -1831,6 +1882,8 @@ export function SettingsScreen({
       case "poster-device-only": return "Keep this TV's own poster size when on. Switch off to use the size saved for Hopper on this profile.";
       case "poster-profile-default": return "Clear Hopper's poster-size choice and use your profile's default.";
       case "ui.card_overlays_enabled": return "Show the poster badges your server makes available on this profile.";
+      case "navigation-layout": return "Choose where the main menu appears. Kept on this TV for this profile.";
+
       case "ui.title_art": return "Show logo artwork instead of plain text.";
       case "ui.title_art.all": return "On saves a profile preference that device overrides can take precedence over. Off clears that preference and keeps this TV's choice.";
       case ADVISORY_AGE_KEY: return "Suggested viewer ages. Doesn't restrict playback.";
@@ -1891,8 +1944,8 @@ export function SettingsScreen({
       case "privacy-policy": return "Open Hopper's privacy policy on your phone.";
       case "source-code": return "Hopper is open source. Shows a code to open its source on your phone.";
       case "settings-retry": return "Try loading the settings from your Silo server again.";
-      case "report-problem": return "Opens Hopper's bug report form on your phone, with the version and TV model filled in. Nothing is sent from the TV.";
-      case "diag-debug-logging": return "Keep up to 400 recent log entries on this TV, with URLs redacted. Send Full Log to Phone shares them on your network. Hopper does not upload logs to Silo.";
+      case "report-problem": return "Shows a report on your phone that you can copy for Discord or use to open a GitHub issue. Nothing is sent from the TV.";
+      case "diag-debug-logging": return "Records app logs and errors on this TV, with URLs redacted, and keeps the latest 400. Send Full Log to Phone under Report a Problem shares them. Nothing is sent to Silo.";
       case "diag-clear-logs": return "Deletes the log Hopper keeps on this TV. Debug Logging stays as it is.";
       default: return undefined;
     }
@@ -1930,7 +1983,14 @@ export function SettingsScreen({
   } else if (category === "general") {
     pane = librariesPage ? renderLibrariesPage() : <>{renderProfileLaunch()}{renderGroups(keysByCategory.general)}{renderMenuSettings()}{renderScreensaver()}</>;
   } else if (category === "appearance") {
-    pane = <>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
+    pane = <><section className="settings-group"><h3>Navigation</h3>
+      {segmentedRow("navigation-layout", "Navigation layout", [{ label: "Top bar", value: "top" }, { label: "Side bar", value: "side" }], navigationLayoutChoice, value => {
+        const saved = saveNavigationLayout(session, value);
+        setNavigationLayoutChoice(readNavigationLayout(session));
+        setNavigationLayoutError(!saved);
+      })}
+      {navigationLayoutError ? <p className="settings-error" role="alert">Couldn't save the navigation layout. Try again.</p> : null}
+    </section>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
     pane = renderPlaybackPane();
   }
@@ -1946,6 +2006,8 @@ export function SettingsScreen({
     setPicker(null);
     if (key) refocus(key);
   }
+
+  const currentReport = report?.includesPlayback === reportPlayback ? report : null;
 
   return (
     <main className="content-screen settings-screen settings-split">
@@ -2062,9 +2124,10 @@ export function SettingsScreen({
         }}>
           <div className={`details-more settings-privacy-dialog${report?.large ? " is-wide" : ""}`} role="dialog" aria-label="Report a Problem" onClick={event => event.stopPropagation()}>
             <h2>Report a Problem</h2>
-            <p>Scan this code with your phone to open Hopper's bug report form. Say what happened and the steps that lead to it, then send it from your phone. The TV sends nothing.</p>
-            {report?.qr ? <img className={`settings-privacy-qr${report.large ? " is-large" : ""}`} src={report.qr} alt="QR code for Hopper's bug report form" /> : report ? <p>Couldn't make the code. Open github.com/wjbeckett/hopper-webos/issues on your phone instead.</p> : <LoadingState />}
-            {report ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{report.tv ? `, ${report.tv}` : ""}{report.details ? ", and how playback went since Hopper started (no titles or server details). GitHub receives it when the form opens on your phone, where you can still edit or remove it before sending" : ""}.</p> : null}
+            <p>Scan with your phone to review the report, copy it for Discord, or open a GitHub issue. The TV sends nothing.</p>
+            {currentReport?.qr ? <img className={`settings-privacy-qr${currentReport.large ? " is-large" : ""}`} src={currentReport.qr} alt="QR code for Hopper’s report helper" /> : currentReport ? null : <LoadingState />}
+            {currentReport?.qr ? <p>Filled in for you: Hopper {versionLabel(clientIdentity)}{currentReport.tv ? `, ${currentReport.tv}` : ""}{currentReport.details ? ", and a short playback summary" : ""}.</p> : null}
+            <p>If the code or page doesn’t open, visit github.com/wjbeckett/hopper-webos/issues on your phone.</p>
             {logShareAvailable() ? null : <p>Sending the full log to a phone works only in the app on the TV.</p>}
             {/* The question dialogs' buttons (ConfirmDialog): only the focused one is filled. */}
             <div className="settings-confirm-actions">

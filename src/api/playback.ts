@@ -1,3 +1,4 @@
+import { isVideoPart, MULTIPART_VIDEO_FEATURE, multipartStartFields } from "../core/multipartVideo";
 import { profileScope } from "../core/profileScope";
 import { localDolbyVisionEnabled, localForceHdrPassthrough, localHdrEnabled } from "../core/playerSettings";
 import { displayHdrDetail, displayHdrEvidence, displayHdrReady, displaySupportsHdr } from "../platform/displayHdr";
@@ -8,7 +9,8 @@ import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
 import { answeredWith, ApiError, PlainError } from "./errors";
-import { noteDisplayOutput } from "../core/playbackSummary";
+import { noteDisplayOutput, summaryCode } from "../core/playbackSummary";
+import { isDebugLoggingEnabled } from "../core/clientLogs";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
@@ -31,7 +33,7 @@ export type WatchDetail = { readAt?: number; effective_subtitle_language?: strin
  * One edition of a title as the server orders them (#228): `playback_variants[0]` is the edition the
  * server recommends for this viewer, and each part's `versions` are in its preference order.
  */
-export type PlaybackVariant = { variant_id: string; edition_key?: string; edition_raw?: string; default_file_id?: string; parts: Array<{ part_index: number; default_file_id?: string; versions: Array<{ file_id: number | string }> }> };
+export type PlaybackVariant = { variant_id: string; edition_key?: string; edition_raw?: string; default_file_id?: string; parts: Array<{ part_index: number; total_duration_seconds?: number; default_file_id?: string; versions: Array<{ file_id: number | string }> }> };
 /**
  * Why a plan failed, for a `failure_recovery` replan (FailureV3). Classifications follow Android
  * TV's: decoder_failure, http_failure, source_unavailable, transport_stall, player_failure.
@@ -74,7 +76,7 @@ export type PlaybackPlan = {
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean; hdr10?: boolean; hdr10_plus?: boolean; hlg?: boolean }; audio?: { codec?: string; atmos_preserved?: boolean } };
   /** `frame_rate` is the file's, in frames per second (23.976… for film); only read for Stats and diagnostics (#252). */
-  source?: { duration_seconds?: number; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
+  source?: { duration_seconds?: number; container?: string; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; video_codec?: string; dolby_vision_profile?: number; dolby_vision_level?: number; dv_bl_compat_id?: number; dv_base_layer_proven?: boolean; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
   effective_recipe?: { bitrate_kbps?: number; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; dynamic_range?: string; frame_rate?: number };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
@@ -83,6 +85,7 @@ export type PlaybackPlan = {
   degradation_warnings?: (string | { code?: string; message?: string })[];
   /** The available_qualities label the plan delivers, from a server with plan_active_quality_v1. */
   active_quality?: string;
+  bandwidth_limit?: { kbps: number; source: string };
 };
 type Decision = { outcome: string; session_id?: string; playback_plan?: PlaybackPlan; terminal?: { message: string; reason: string }; server_features?: string[] };
 
@@ -796,6 +799,11 @@ function autoFile(candidates: FileVersion[], cap: number, serverOrdered = false)
   return known.find(version => resolutionHeight(version.resolution) === lowest);
 }
 
+/** Choose among the server-ordered copies of one part, using the profile's resolution cap. */
+export function autoVideoPart(versions: FileVersion[]) {
+  return autoFile(versions, autoCap(), true)!;
+}
+
 /** The file Auto picks in `edition` on this device, for this profile. */
 export function editionAutoVersion(edition: PlaybackEdition) {
   return autoFile(edition.versions, autoCap(), edition.serverOrdered);
@@ -951,8 +959,8 @@ export function getTrickplay(session: Session, itemId: string, fileId?: number):
   return optionalSiloJson(session, `/watch/${encodeURIComponent(itemId)}/trickplay${fileId ? `?file_id=${encodeURIComponent(String(fileId))}` : ""}`);
 }
 
-export function getMarkers(session: Session, itemId: string): Promise<FileMarkers | null> {
-  return optionalSiloJson(session, `/markers/items/${encodeURIComponent(itemId)}`);
+export function getMarkers(session: Session, itemId: string, fileId?: number): Promise<FileMarkers | null> {
+  return optionalSiloJson(session, fileId == null ? `/markers/items/${encodeURIComponent(itemId)}` : `/markers/files/${encodeURIComponent(String(fileId))}`);
 }
 
 /*
@@ -1058,7 +1066,7 @@ export function pickedAudioIndex(picked: boolean, version: Pick<FileVersion, "au
  * What a start for another device changes (#526): the server's own `playback_attempt_id`, and the
  * requested file or none. Passed with the call, so Watch Party's `pinMediaFile` is left alone.
  */
-export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean; origin?: "tv" };
+export type RemoteStartOverrides = { attemptId?: string; fixedFile?: boolean; origin?: "tv"; multipartVideo?: boolean };
 
 /**
  * `subtitleIndex` -1 is the app's "subtitles off". The server accepts only 0 and up and refuses the
@@ -1096,17 +1104,87 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   // Where the sound goes can change, so that is asked again each time (#464).
   await Promise.all([displayHdrReady(), dtsAudioReady(), soundOutputReady()]);
   if (start === startCount) startedVersions = detail.versions;
-  const capabilities = snapshot(isAudioOnlyFile(version), startAudioTrack(version, audioIndex));
+  const audioOnly = isAudioOnlyFile(version);
+  const capabilities = snapshot(audioOnly, startAudioTrack(version, audioIndex));
   logDisplayOutput(capabilities, session);
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
     ...(bandwidthEstimateKbps != null && bandwidthEstimateKbps > 0 ? { bandwidth_estimate_kbps: Math.round(bandwidthEstimateKbps), ...(bufferingFeatureOn() ? { bandwidth_estimate_source: "probe" } : {}) } : {}),
     ...(bufferingFeatureOn() && bufferingMode === "never" ? { learned_limit: LEARNED_LIMIT_IGNORE } : {})
   };
-  const body = { installation_id: installationId, protocol_version: 3, client_features: clientFeatures(capabilities.soundbar, capabilities.truehd), ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, start_position: startPosition ?? detail.user_data?.position_seconds ?? 0, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
+  const { features: multipartFeatures, ...position } = multipartStartFields(
+    remote?.multipartVideo === true && progress === "server" && isVideoPart(version)
+      && (capabilityFeatures.get(session.serverUrl) ?? []).includes(MULTIPART_VIDEO_FEATURE),
+    startPosition, detail.user_data?.position_seconds
+  );
+  const body = { installation_id: installationId, protocol_version: 3, client_features: [...clientFeatures(capabilities.soundbar, capabilities.truehd), ...multipartFeatures], ...buffering, file_id: version.file_id, profile_id: session.profileId, playback_attempt_id: playbackAttemptId, quality_preference: quality, subtitle_fidelity_preference: "compatible", progress_persistence: progress, ...position, ...(audioIndex == null ? {} : { audio_track_id: `file:${version.file_id}:audio:${audioIndex}`, audio_track_index: audioIndex }), ...subtitle, metered: false, ...bandwidthCapField(cap), ...(pinnedFile || remote?.fixedFile ? { allow_alternate_versions: false } : {}), ...(remote?.origin ? { origin: remote.origin } : {}), ...(partyPreparation ? { watch_party_preparation: partyPreparation } : {}), ...capabilities.request };
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);
+  if (!audioOnly && !session.temporary && isDebugLoggingEnabled()) {
+    const { output, deliveries: { original_http: original } } = body.client_playback_context;
+    const sink = "audio_passthrough" in output ? output.audio_passthrough : undefined;
+    const truehd = sink?.entries.find(entry => entry.codec === "truehd");
+    const plan = decision.playback_plan;
+    const source = plan?.source;
+    // Keep the first decision next to the inputs that produced it. Recovery may change both.
+    // Allowlist fields so the debug log never receives track IDs, media URLs, or terminal messages.
+    console.info("[Hopper] video start decision", {
+      sent: {
+        quality: summaryCode(body.quality_preference),
+        estimateKbps: body.bandwidth_estimate_kbps ?? null,
+        estimateSource: body.bandwidth_estimate_source ?? null,
+        capKbps: body.bandwidth_cap_kbps ?? null,
+        learnedLimit: body.learned_limit,
+        audioIndex: body.audio_track_index ?? null,
+        subtitleIndex: body.subtitle_track_index ?? null
+      },
+      original: {
+        enabled: original.enabled,
+        containers: original.containers,
+        video: original.video_codecs,
+        audio: original.audio_decode_codecs,
+        passthrough: original.audio_passthrough_codecs,
+        trackSelection: original.validated_claims.some(claim => claim === CLIENT_SELECTED_AUDIO_CLAIM),
+        sinkMaxChannels: sink?.max_channels,
+        truehdChannels: truehd?.channel_counts,
+        truehdLayouts: truehd?.layouts,
+        hdrEvidence: output.display.hdr_evidence,
+        hdr10: output.hdr_details.hdr10,
+        hlg: output.hdr_details.hlg,
+        dvClaims: output.hdr_details.dolby_vision_profile_levels?.map(dv => [dv.profile, dv.max_level, dv.bl_compatibility_ids.join("/")].join(":")) ?? []
+      },
+      source: source && {
+        container: summaryCode(source.container),
+        video: summaryCode(source.video_codec),
+        width: source.width,
+        height: source.height,
+        fps: source.frame_rate,
+        bitrateKbps: source.bitrate_kbps,
+        range: summaryCode(source.dynamic_range),
+        dv: source.dolby_vision_profile,
+        dvLevel: source.dolby_vision_level,
+        dvCompatibilityId: source.dv_bl_compat_id,
+        dvBaseLayerProven: source.dv_base_layer_proven,
+        audioIndex: plan?.selected_tracks?.audio?.index,
+        audio: summaryCode(source.audio_codec),
+        channels: source.audio_channels,
+        layout: summaryCode(source.audio_layout),
+        subtitleIndex: plan?.selected_tracks?.subtitle?.index
+      },
+      decision: {
+        outcome: summaryCode(decision.outcome),
+        reason: summaryCode(plan?.decision_reason ?? decision.terminal?.reason),
+        delivery: summaryCode(plan?.delivery),
+        alternateFile: plan?.effective_media_file_id == null ? undefined : String(plan.effective_media_file_id) !== String(body.file_id),
+        range: summaryCode(plan?.effective_recipe?.dynamic_range),
+        bitrateKbps: plan?.effective_recipe?.bitrate_kbps,
+        limitKbps: plan?.bandwidth_limit?.kbps,
+        limitSource: summaryCode(plan?.bandwidth_limit?.source),
+        warnings: degradationCodes(plan).map(summaryCode).filter(Boolean)
+      }
+    });
+  }
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 

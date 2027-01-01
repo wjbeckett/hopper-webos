@@ -17,7 +17,7 @@ import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
 import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch } from "../core/skipWatch";
-import { type Chapter, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, isHlsStream, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, type RemoteStartOverrides, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
+import { type Chapter, autoVideoPart, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, isHlsStream, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, type RemoteStartOverrides, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { errorStatus } from "../api/errors";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
@@ -38,6 +38,7 @@ import { audioChoiceLabel, audioTrackName } from "../components/PlaybackOptions"
 import { classifyPlaybackFailure, countStreamFailure, recoveryStep } from "./playbackFailure";
 import { playerErrorCode, playerErrorText } from "./playerError";
 import { currentAudioTrack, isAudioOnly, nowPlayingByline } from "./playerAudio";
+import { indexOfVideoPart, isVideoPart, MULTIPART_VIDEO_FEATURE, videoLength, videoPartEnd, videoParts, videoPosition, videoSeek, type VideoPart } from "../core/multipartVideo";
 import { bookLength, bookParts, partAt, type BookPart } from "../core/audiobookParts";
 import { checkConnectionAfterPlayback, notePlaybackHeadroom } from "../core/bandwidthProbe";
 import { thumbhashToDataURL } from "../core/artwork";
@@ -338,7 +339,16 @@ const LIVE_NOTICES: Record<LiveNotice, string> = {
 };
 const PASSING_AI_FAILURE_MS = 10_000;
 
-export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed, channel }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest; channel?: ChannelPlayback;
+function videoPartTarget(part: VideoPart, local: number, prefer: (file: FileVersion) => boolean) {
+  const duration = (file: FileVersion) => file.duration_seconds || file.duration || part.duration;
+  const reaching = part.versions.filter(file => duration(file) > local);
+  const copies = reaching.length ? reaching : part.versions;
+  const preferred = copies.filter(prefer);
+  const file = autoVideoPart(preferred.length ? preferred : copies);
+  return { file, position: Math.min(local, duration(file)) };
+}
+
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed, channel }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest; channel?: ChannelPlayback;
   /** This player is the move to the next episode or pick: told, once, when that one doesn't start (#587). */
   onNextFailed?: (reason: string) => void;
   /** The next one didn't start: this player plays nothing and shows its finished title's Up Next card again. */
@@ -393,6 +403,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const [secondaryFailed, setSecondaryFailed] = useState(false);
   const closedSessions = useRef(new Set<string>());
   const stateRef = useRef<PlaybackState | undefined>(undefined);
+  const pendingResume = useRef<PlaybackState | undefined>(undefined);
+  const sidecarLoad = useRef(0);
   const remoteRef = useRef<RemotePlayer | null>(null);
   // Track and quality changes on their way to Silo, true for a quality pick. A phone can send another
   // before one lands, and that request would carry the old choice for the other track, so the remote
@@ -589,7 +601,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   const audioPicked = useRef(choices?.audioIndex != null);
   /** True when `reason` says the server ended this session; the player then leaves (#227). */
-  const serverEnded = useRef<(reason: unknown) => boolean>(() => false);
+  const serverEnded = useRef<(reason: unknown, sessionId?: string) => boolean>(() => false);
   /** Sessions the server no longer has (#514): they get no stop, which could put an old position back. */
   const lostSessions = useRef(new Set<string>());
   /** A lost session has been replaced and nothing has played since. */
@@ -620,9 +632,18 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const connectionLost = outage || (serverUnreachable && buffering);
   const connectionLostRef = useRef(connectionLost);
   connectionLostRef.current = connectionLost;
+  const multipart = useRef<{ parts: VideoPart[]; index: number } | null>(null);
+  const partStart = useRef<object | null>(null);
+  const playVideoPart = useRef<(index: number, position: number) => void>(() => undefined);
   const [position, setPosition] = useState(0);
   const [bufferedAhead, setBufferedAhead] = useState(0);
   const [duration, setDuration] = useState(0);
+  const videoTimeline = multipart.current;
+  const currentPart = videoTimeline?.parts[videoTimeline.index];
+  const itemPosition = currentPart ? videoPosition(currentPart, position) : position;
+  const itemDuration = videoTimeline ? videoLength(videoTimeline.parts) : duration;
+  const partOffset = currentPart?.start ?? 0;
+  const lastVideoPart = () => !multipart.current || multipart.current.index === multipart.current.parts.length - 1;
   const [playing, setPlaying] = useState(false);
   /** The pause screen is up (#445): the key map reads it. */
   const pauseShownRef = useRef(false);
@@ -873,11 +894,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The Up Next card's line while it has nothing to play: still looking, none, or the look-up failed (#548). */
   const emptyLine = upNextEmptyText({ lookup: nextLookup, shuffled: shuffle != null, episode: item.Type === "Episode" && item.ParentIndexNumber != null && item.IndexNumber != null, onDeck: onDeckItems.length > 0 });
   // The page a film ends on (#446), and its offer during the credits.
+  const creditsStart = upNextStart(markerRanges(markers));
   const filmEnding = useFilmEnding({
-    session, item, playing, position, duration,
+    session, item, playing, position: itemPosition, duration: itemDuration,
     enabled: endsWithPage(item, { party: party != null, shuffle: shuffle != null }) && onPlayOnDeck != null && onOpenTitle != null,
     // A group skips nothing by itself (#526), so there the credits are watched and the offer is due.
-    creditsStart: autoSkipCredits && !groupControls()?.grouped(stateRef.current?.plan.session_id) ? undefined : upNextStart(markerRanges(markers)),
+    creditsStart: !lastVideoPart() || autoSkipCredits && !groupControls()?.grouped(stateRef.current?.plan.session_id)
+      ? undefined : creditsStart == null ? undefined : creditsStart + partOffset,
     busy: pill?.secondsRemaining != null || panel != null || scrubPreview != null || cleanSeek != null || failure != null
   });
   const filmEndingRef = useRef(filmEnding);
@@ -895,7 +918,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   /** The media's last end was an early one, so its `ended` says nothing about the title. */
   const endedEarlyRef = useRef(false);
   /** The video is at the end of the title, as far as anything outside the player is told. */
-  const atTitleEnd = () => videoRef.current?.ended === true && !endedEarlyRef.current;
+  const atTitleEnd = () => videoRef.current?.ended === true && !endedEarlyRef.current && lastVideoPart();
   /** True when the media's end was an early one, which is then taken care of here. */
   const handleEarlyEnd = useRef<() => boolean>(() => false);
   /** Keep Watching after an early end: the stream is opened again where it stopped. */
@@ -919,7 +942,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // The key handler binds once and reads this snapshot, so it always sees the
   // current render's values.
   const ui = useRef<UiSnapshot>({ upNextOpen: false, upNextEnded: false, hud: true, panel: null, hudTab: "Video", audioAvailable: false, subtitlesAvailable: false, scrubPreview: null, autoSeekRate: 0, cleanSeek: null, pill: null, position: 0, duration: 0, playing: false });
-  ui.current = { upNextOpen: upNextCard != null || filmEnding.page != null, upNextEnded: upNextCard?.videoEnded === true || filmEnding.page === "ended", hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position, duration, playing };
+  ui.current = { upNextOpen: upNextCard != null || filmEnding.page != null, upNextEnded: upNextCard?.videoEnded === true || filmEnding.page === "ended", hud, panel, hudTab, audioAvailable: Boolean(playingFile?.audio_tracks?.length), subtitlesAvailable: Boolean(plan?.subtitle.inventory.length), scrubPreview, autoSeekRate, cleanSeek, pill, position: itemPosition, duration: itemDuration, playing };
 
   /** The failure dialog is on screen. It waits behind Up Next and a film's ending, which still have somewhere to go. */
   const failedShown = failure != null && upNextCard == null && filmEnding.page == null;
@@ -1012,8 +1035,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }, []);
   // A book of several files (#285): its parts, the one playing, and the book's length. Null otherwise.
   const book = useRef<{ itemId: string; parts: BookPart<WatchDetail["versions"][number]>[]; index: number; length: number } | null>(null);
+  const itemClock = useCallback((local: number) => {
+    const current = multipart.current;
+    return current ? videoPosition(current.parts[current.index], local) : local;
+  }, []);
   /** The position to save: in a book of several files, the book's and not the playing file's. */
-  const savedPosition = useCallback(() => { if (nextFailed?.stoppedAt != null) return nextFailed.stoppedAt; const current = book.current; return current ? current.parts[current.index].start + sourcePosition() : sourcePosition(); }, [sourcePosition]);
+  const savedPosition = useCallback(() => { if (nextFailed?.stoppedAt != null) return nextFailed.stoppedAt; const current = book.current; return current ? current.parts[current.index].start + sourcePosition() : itemClock(sourcePosition()); }, [sourcePosition, itemClock]);
 
   /**
    * Turns Silo's audio track `index` on in the TV's player, on a direct-played file (#265). True when
@@ -1069,7 +1096,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }
   /** Where a skip or a scan starts from: where the viewer already sent the group, else the picture. */
   function seekFrom() {
-    return groupControls()?.seekOrigin(groupSession(), sourcePosition()) ?? sourcePosition();
+    return itemClock(groupControls()?.seekOrigin(groupSession(), sourcePosition()) ?? sourcePosition());
   }
   const inGroup = () => groupControls()?.grouped(groupSession()) ?? false;
 
@@ -1089,6 +1116,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const lateSubtitle = useRef<number>(undefined);
   /** Subtitles the viewer (or their phone) has chosen in this player. */
   const subtitlePicks = useRef(0);
+  const videoSubtitleOff = useRef(false);
   /** hls.js is loading a stream and hasn't been told to play it. */
   const hlsLoading = useRef(false);
   /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
@@ -1262,6 +1290,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // A replacement or a skip's new stream reads it first and puts it back (watchRecovery); any other plan isn't the recovery's.
     recoveryInstall.current = false;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
+    if (multipart.current) {
+      setPosition(startingAt.current);
+      const current = multipart.current;
+      const file = playingVersion(current.parts[current.index].versions, next.plan, undefined);
+      setDuration(next.plan.source?.duration_seconds ?? file?.duration ?? current.parts[current.index].duration);
+    }
     reportedPlans.current.set(next.planAttemptId, { playbackAttemptId: next.playbackAttemptId, sessionId: next.plan.session_id, planId: next.plan.plan_id, planAttemptId: next.planAttemptId, planAttemptKey: next.plan.plan_attempt_key });
     bufferQuality.adopt(next.plan, next.planAttemptId, qualityRef.current, bufferingInitiated.current, replacesPlaying);
     bufferingInitiated.current = false;
@@ -1279,7 +1313,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     else video.removeAttribute("crossorigin");
     video.addEventListener("playing", () => { if (stateRef.current === next) startingAt.current = null; }, { once: true });
     const streamUrl = playbackUrl(session, next.plan.stream.url);
+    const load = ++sidecarLoad.current;
     void attachSidecarSubtitle(video, next.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => {
+      if (load !== sidecarLoad.current || closedSessions.current.has(next.plan.session_id) || unmounted.current) {
+        if (track) track.mode = "disabled";
+        return;
+      }
       sidecarTrack.current = track;
       skipBackSubtitles.stepAside();
       liveSubtitles.stepAside();
@@ -1495,7 +1534,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       installReplacement(replacement, next);
       return true;
     } catch (reason) {
-      if (serverEnded.current(reason) || renewLostSession.current(reason, active.plan.session_id)) return false;
+      if (serverEnded.current(reason, active.plan.session_id) || renewLostSession.current(reason, active.plan.session_id)) return false;
       clientDiagnostic("buffering quality replan failed", { reason: reason instanceof Error ? reason.message : String(reason) });
       return false;
     } finally {
@@ -1506,8 +1545,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   /** Ends the session; resolves once the final report and the stop have landed (or failed). */
   const closePlayback = useCallback((keepalive = false): Promise<void> => {
-    const active = stateRef.current;
+    const active = pendingResume.current ?? stateRef.current;
     if (!active || closedSessions.current.has(active.plan.session_id)) return Promise.resolve();
+    pendingResume.current = undefined;
     closedSessions.current.add(active.plan.session_id);
     skipWatch.current = null;
     // The playing plan ends here: a restart (same title) keeps the controller's per-title state.
@@ -1623,7 +1663,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     commitApproachingEnd(videoEnded);
   }, [upNext, commitApproachingEnd]);
 
-  const handleMediaEnded = useCallback(() => {
+  const handleMediaEnded = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
+    const currentVideo = multipart.current;
+    const active = stateRef.current;
+    const partEnd = currentVideo && videoPartEnd(currentVideo.parts, currentVideo.index,
+      Boolean(active && !closedSessions.current.has(active.plan.session_id) && !partStart.current
+        && event.currentTarget.ended && startingAt.current == null && failedAt.current == null));
+    if (partEnd === "ignore") return;
     // The viewer has skipped elsewhere and the new stream will go there: the old one running out
     // doesn't end the title.
     if (replacementSeeks.current.held != null) return;
@@ -1635,6 +1681,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (partyRef.current) return;
     // A channel goes on to its next program when the slot says so (#583).
     if (channelRef.current) { channelRef.current.onEnded(); return; }
+    if (partEnd === "advance" && currentVideo) {
+      playVideoPart.current(currentVideo.index + 1, 0);
+      return;
+    }
     // A part of a book ended: play the next part from its start, as Android TV does (#285).
     const current = book.current;
     if (current && current.index < current.parts.length - 1) {
@@ -1806,6 +1856,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (position > before) earlyEndSteps.current.played(position - before);
     // Up Next opens at the profile's Show Next Up point before the end of the file (#233), as on
     // Android TV, Apple TV and the web. Credits markers drive Skip Credits only.
+    if (!lastVideoPart()) return;
     if (nextUpEnabled && crossesNextUpPoint(before, position, duration, nextUpSeconds)) { onApproachingEnd(false); return; }
     // Playing into the closing credits still counts as finishing the episode, so leaving then
     // returns the series page to the next one (Android TV's reachedCreditsOrEnd).
@@ -1896,7 +1947,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }, []);
 
   useEffect(() => {
-    const unload = () => closePlayback(true);
+    const unload = () => { partStart.current = null; void closePlayback(true); };
     window.addEventListener("pagehide", unload);
     window.addEventListener("beforeunload", unload);
     return () => {
@@ -1962,6 +2013,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       return () => { alive = false; };
     }
     failedAt.current = null;
+    multipart.current = null;
+    videoSubtitleOff.current = choices?.subtitleOff === true;
     if (!partyRef.current) setPlaying(!(pausedBeforeStart.current || remotePort.parks()));
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
@@ -2000,17 +2053,29 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const parts = !party && item.Type?.toLowerCase() === "audiobook" ? bookParts(watch.versions, selectedVersion.file_id) : null;
       const at = parts ? partAt(parts, playbackStart ?? 0) : null;
       book.current = parts && at ? { itemId: watch.content_id || item.Id, parts, index: at.index, length: bookLength(parts) } : null;
-      const startVersion = parts && at ? parts[at.index].version : selectedVersion;
+      const supportsParts = !station && !party && !remote && (item.Type === "Movie" || item.Type === "Episode")
+        && isVideoPart(selectedVersion) && (await serverPlaybackFeatures(session)).includes(MULTIPART_VIDEO_FEATURE);
+      if (!alive || leftSelection.current) return;
+      const video = supportsParts ? videoParts(watch, selectedVersion) : null;
+      if (supportsParts && !video) throw new PlainError("Silo could not list every part of this title with its length.");
+      // A launch with no requested position also asks Silo to resume. Keep Watching and
+      // phone launches with a position use the existing local rewind before mapping to a part.
+      const serverResume = resumeSaved ?? (startPosition == null);
+      const videoStart = video && !serverResume ? videoSeek(video, playbackStart ?? 0) : null;
+      const target = video && videoStart ? videoPartTarget(video[videoStart.index], videoStart.local,
+        file => Number(file.file_id) === Number(selectedVersion.file_id)) : null;
+      const startVersion = parts && at ? parts[at.index].version : target?.file ?? selectedVersion;
+      const requestPosition = video ? target?.position : at?.local ?? playbackStart;
       setVersion(startVersion);
       bufferQuality.controller.reset();
       pickedQuality.current = null;
       // Off or a track the viewer chose, else Auto's pick from the settings and the series' choice (#422).
-      let subtitleIndex = choices?.subtitleOff ? -1 : choices?.subtitleIndex;
+      let subtitleIndex = choices?.subtitleOff ? -1 : video && startVersion !== selectedVersion ? undefined : choices?.subtitleIndex;
       const automaticSubtitle = subtitleIndex == null;
       if (automaticSubtitle && startVersion.subtitle_tracks?.length) {
         await subtitlesReady;
         if (!alive || leftSelection.current) return;
-        subtitleIndex = autoSubtitleIndex(session, watch, startVersion, choices?.audioIndex);
+        subtitleIndex = autoSubtitleIndex(session, watch, startVersion, !video || startVersion === selectedVersion ? choices?.audioIndex : undefined);
       }
       lateSubtitle.current = undefined;
       // Only under the server's attempt id: a later start of this player retries as any other does.
@@ -2024,10 +2089,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const start = (subtitle: number | undefined) => {
         const channel = !!channelRef.current;
         const kept = !channel && !remote && !party;
-        const call = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, watch, startVersion, undefined, choices?.audioIndex, subtitle, at ? at.local : playbackStart, undefined, book.current || channelRef.current ? "client" : "server", undefined, overrides);
+        const call = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, watch, startVersion, undefined, !video || startVersion === selectedVersion ? choices?.audioIndex : undefined, subtitle, requestPosition,
+          undefined, book.current || channelRef.current ? "client" : "server", undefined, video ? { ...overrides, multipartVideo: true } : overrides);
         return call(channel ? CHANNEL_START : remote ? { attemptId: attempt, fixedFile: true } : { fixedFile: true })
           .catch(async reason => {
-            if (kept) {
+            if (kept && !video) {
               if (!alive || leftSelection.current || !(reason instanceof PlaybackRefused)) throw reason;
               clientDiagnostic("start refused with kept file; starting without it", { reason: reason.reason });
               return call(undefined);
@@ -2041,7 +2107,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           });
       };
       const landed = noteStart();
-      const started = await start(subtitleIndex).catch(reason => {
+      let started = await start(subtitleIndex).catch(reason => {
         // Silo refuses the whole start for a subtitle it can't show. Nobody asked for this one: play
         // without it. Any other refusal is the answer, at once: a party acts on it.
         // Not under another device's attempt id (#526): the server has taken it, and takes no other.
@@ -2054,7 +2120,44 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         return start(-1).catch(again => { landed(!(again instanceof NetworkError)); throw again; });
       });
       if (!alive || leftForRemoteStop.current || leftSelection.current) { void stopLate(started.plan.session_id).then(landed); return; }
-      landed(true);
+      if (video) {
+        const index = indexOfVideoPart(video, playingFileId(started.plan, Number(startVersion.file_id)));
+        if (index < 0) {
+          await stopLate(started.plan.session_id).then(landed);
+          throw new PlainError("Silo opened a file outside this title’s selected parts.");
+        }
+        landed(true);
+        multipart.current = { parts: video, index };
+        setMarkers(null);
+        const actual = playingVersion(watch.versions, started.plan, startVersion);
+        if (serverResume && automaticSubtitle && actual && actual !== startVersion) {
+          const resume = { ...started, attemptedKeys: [] };
+          pendingResume.current = resume;
+          const timeline = started.plan.timeline;
+          const position = timeline.timeline_offset_seconds + timeline.player_start_seconds;
+          startingAt.current = position;
+          const stillResuming = () => alive && !leftForRemoteStop.current && !leftSelection.current && pendingResume.current === resume;
+          await subtitlesReady;
+          if (!stillResuming()) return;
+          const audio = started.plan.selected_tracks.audio;
+          const desired = autoSubtitleIndex(session, watch, actual, audio?.index);
+          const current = started.plan.selected_tracks.subtitle;
+          const inventory = started.plan.subtitle.inventory.find(track => track.combined_index === desired);
+          if (desired != null && (desired < 0 ? current != null : current?.index !== desired && (!inventory || current?.id !== inventory.track_id))) {
+            const subtitle = desired < 0 ? undefined : { id: inventory?.track_id ?? `file:${actual.file_id}:subtitle:${desired}`, index: desired };
+            // Correct Auto once on the returned session, keeping the server's resume point.
+            try {
+              const corrected = await replanPlaybackV3(session, resume, "track_change", position, started.quality, { audio, subtitle });
+              started = { ...started, ...corrected };
+            } catch (reason) {
+              if (!stillResuming() || serverEnded.current(reason, resume.plan.session_id)) return;
+              clientDiagnostic("resume subtitle replan failed", { reason: String(reason) });
+            }
+          }
+          if (!stillResuming()) return;
+          pendingResume.current = undefined;
+        }
+      } else landed(true);
       qualityRef.current = started.quality;
       qualityFromSettings.current = true;
       // A remote start is a position other screens share: don't begin far ahead of it.
@@ -2077,6 +2180,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       .finally(() => alive && setBusy(false));
     return () => {
       alive = false;
+      partStart.current = null;
       closePlayback(false);
     };
   }, [closePlayback, installPlan, item, session, startPosition, resumeSaved, choices, startAttempt]);
@@ -2087,7 +2191,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const video = videoRef.current;
       // Not while a stream is being started again: the old one is closed and the video is
       // empty, so the position would be reported as the start of the old stream.
-      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused && !remotePort.holding()).catch(reason => { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id); });
+      if (active && video && !closedSessions.current.has(active.plan.session_id) && !preparingParty.current) void reportProgress(session, active.plan.session_id, sourcePosition(), video.paused && !remotePort.holding()).catch(reason => {
+        if (closedSessions.current.has(active.plan.session_id) || stateRef.current?.plan.session_id !== active.plan.session_id) return;
+        if (!serverEnded.current(reason, active.plan.session_id)) renewLostSession.current(reason, active.plan.session_id);
+      });
       // A book of several files saves its own position: the server only knows the playing file (#285).
       const current = book.current;
       if (current && active && video && !closedSessions.current.has(active.plan.session_id) && !video.paused) void syncProgress(session, current.itemId, savedPosition(), current.length).catch(() => undefined);
@@ -2117,9 +2224,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   useEffect(() => {
     let alive = true;
     if (channelRef.current) return;
-    getMarkers(session, item.Id).then((result) => alive && setMarkers(result)).catch(() => alive && setMarkers(null));
+    const fileId = videoTimeline ? playingFile?.file_id : undefined;
+    const applies = () => alive && (fileId == null || String(fileId) === String(playingFileId(stateRef.current?.plan, Number(fileId))));
+    getMarkers(session, item.Id, fileId).then(result => { if (applies()) setMarkers(result); }).catch(() => { if (applies()) setMarkers(null); });
     return () => { alive = false; };
-  }, [session, item.Id]);
+  }, [session, item.Id, videoTimeline ? playingFile?.file_id : undefined]);
 
   // HUD reveal: any key or pointer activity re-arms the 5s auto-hide, so the
   // controls can't vanish mid-navigation (Android re-arms on every keydown too).
@@ -2220,7 +2329,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const seekToPosition = useCallback((target: number, onFailed?: () => void, afterInPlace = false) => {
     const video = videoRef.current;
     const active = stateRef.current;
-    if (!video || !active || filmEndingRef.current.hasEnded()) return;
+    if (!video || !active || filmEndingRef.current.hasEnded() || partStart.current) return;
     // Trying the same skip again isn't another one.
     // Another device's correction is not the viewer skipping back (#526).
     if (!afterInPlace) { if (portSeek.current) skipBackSubtitles.end(); else skipBackSubtitles.onSeek(sourcePosition(), target); }
@@ -2291,24 +2400,23 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           else if (tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, now), target, metadataAt: null };
         })
         .catch(reason => {
+          if (unmounted.current || closedSessions.current.has(active.plan.session_id) || stateRef.current?.plan.session_id !== active.plan.session_id) return;
+          if (serverEnded.current(reason, active.plan.session_id) || generation !== seekGeneration.current) return;
           // The new session starts at this target, so the seek has not failed.
           if (renewLostSession.current(reason, active.plan.session_id, true)) return;
           onFailed?.();
-          if (serverEnded.current(reason)) return;
           // After a skip in place the old stream stands still: start it again, rather than leave it.
           // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
-          if (afterInPlace && generation === seekGeneration.current) {
+          if (afterInPlace) {
             if (!unmounted.current && stateRef.current === active) restartSkipRef.current(target, "no new stream");
             return;
           }
-          if (generation === seekGeneration.current) {
-            clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
-            setPassingError(playerErrorText("seek", reason));
-          }
+          clientDiagnostic("seek failed", { code: playerErrorCode(reason), reason: String(reason) });
+          setPassingError(playerErrorText("seek", reason));
         })
         .finally(() => {
           if (reanchoring.current === generation) reanchoring.current = 0;
-          if (generation === seekGeneration.current) setBusy(false);
+          if (!unmounted.current && generation === seekGeneration.current && stateRef.current?.plan.session_id === active.plan.session_id && !closedSessions.current.has(active.plan.session_id)) setBusy(false);
         });
     } else {
       seekStep.current = direct ? { from: video.currentTime, target: Math.max(0, localTarget), attempt: 0 } : null;
@@ -2397,6 +2505,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   const dropReplacement = useCallback((replacement: Replacement) => {
     const held = replacementSeeks.current.drop(replacement);
+    if (partStart.current) return;
     // A held seek put the spinner up, and not every change takes it down.
     if (replacementSeeks.current.idle && !reanchoring.current && !restartId.current) setBusy(false);
     if (held == null || unmounted.current || leftForServerEnd.current || failedAt.current != null) return;
@@ -2510,14 +2619,27 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     seekToPosition(target, onFailed);
   }, [seekToPosition, cancelScrub, stopCleanSeek]);
 
+  const seekItem = useCallback((target: number) => {
+    const current = multipart.current;
+    if (!current) { userSeek(target); return; }
+    if (partStart.current) return;
+    const { index, local } = videoSeek(current.parts, target);
+    if (index === current.index) userSeek(local);
+    else if (!inGroup()) {
+      cancelScrub();
+      stopCleanSeek();
+      playVideoPart.current(index, local);
+    }
+  }, [userSeek, cancelScrub, stopCleanSeek]);
+
   const commitScrub = useCallback(() => {
     const target = ui.current.scrubPreview;
     if (target != null) noteViewerActivity();
     stopAutoSeek();
     pendingTapDirection.current = 0;
     setScrubPreview(null);
-    if (target != null) userSeek(target);
-  }, [userSeek, stopAutoSeek]);
+    if (target != null) seekItem(target);
+  }, [seekItem, stopAutoSeek]);
 
   /** Begin a held Left/Right auto-seek on the focused bar at 1x — no ramp; taps step the rate. */
   function beginAutoSeek(direction: number) {
@@ -2572,8 +2694,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const held = ui.current.cleanSeek;
     if (held) noteViewerActivity();
     stopCleanSeek();
-    if (held) userSeek(held.preview);
-  }, [userSeek, stopCleanSeek]);
+    if (held) seekItem(held.preview);
+  }, [seekItem, stopCleanSeek]);
 
   /** A quick skip: seek by the interval and surface the delta chip for 1.2s. */
   const performRelativeSeek = useCallback((deltaSeconds: number, reveal: boolean) => {
@@ -2586,7 +2708,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const target = clampSeek(origin + deltaSeconds, ui.current.duration);
     if (partyRef.current) {
       if (binding?.requestSeek(target) !== "sent") return;
-    } else if (!groupPress("seek", target)) seekToPosition(target);
+    } else seekItem(target);
     nonceRef.current += 1;
     setSkipFeedback({ delta: Math.round(deltaSeconds), target, nonce: nonceRef.current });
     if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
@@ -2595,7 +2717,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // skips again (Android TV: TvIdleOverlayFocusTarget.Scrubber). Without it the next press
     // moved along the buttons instead.
     if (reveal) revealHud(ui.current.hud ? undefined : "scrubber");
-  }, [revealHud, seekToPosition, cancelScrub, stopCleanSeek]);
+  }, [revealHud, seekItem, cancelScrub, stopCleanSeek]);
 
   // A pill's countdown creeps only while playback runs; a pause holds the fill where it is
   // (Android freezes the timer while paused), and so does Up Next covering the pill. A rebuffer
@@ -2712,7 +2834,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const previewSeconds = scrubPreview ?? tapPreview;
   // A hold-seek with the controls hidden previews its own position.
   const tileSeconds = cleanSeek?.preview ?? previewSeconds;
-  const wantedTile = trickplay && tileSeconds != null ? trickplayTileAt(trickplay, tileSeconds) : null;
+  const tileTarget = videoTimeline && tileSeconds != null ? videoSeek(videoTimeline.parts, tileSeconds) : null;
+  const wantedTile = trickplay && tileSeconds != null && (!tileTarget || tileTarget.index === videoTimeline?.index)
+    ? trickplayTileAt(trickplay, tileTarget?.local ?? tileSeconds) : null;
   function loadSheet(index: number) {
     if (!trickplay || index >= trickplay.sheets.length || sheetLoads.current.has(index)) return;
     sheetLoads.current.set(index, "loading");
@@ -2940,7 +3064,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         }
         return true;
       } catch (reason) {
-        if (serverEnded.current(reason)) return false;
+        if (serverEnded.current(reason, active.plan.session_id)) return false;
         // The server lost the session: the pick is sent again once the new one is in.
         if (renewLostSession.current(reason, active.plan.session_id, !quiet)) {
           deferAgain();
@@ -2985,6 +3109,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     skipBackSubtitles.end();
     lateSubtitle.current = undefined;
     subtitlePicks.current += 1;
+    videoSubtitleOff.current = !track;
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
     void replan({ subtitle: track ? { id: track.track_id, index: track.combined_index } : null });
   }
@@ -3042,7 +3167,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!stillReplaces(replacement)) return false;
       installReplacement(replacement, selected);
       return true;
-    } catch (reason) { if (!serverEnded.current(reason)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
+    } catch (reason) { if (!serverEnded.current(reason, active.plan.session_id)) renewLostSession.current(reason, active.plan.session_id, true); return false; }
     finally { awaitedChanges.current.delete(replacement); dropReplacement(replacement); }
   }
   refreshAfterDownloadRef.current = refreshAfterSubtitleDownload;
@@ -3124,7 +3249,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const active = stateRef.current;
     const video = videoRef.current;
     if (!active || !video || active.plan.subtitle.inventory.find(track => track.track_id === active.plan.selected_tracks.subtitle?.id)?.sync_key !== key) return;
-    void attachSidecarSubtitle(video, active.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => { sidecarTrack.current = track; skipBackSubtitles.stepAside(); }).catch(() => undefined);
+    const load = ++sidecarLoad.current;
+    void attachSidecarSubtitle(video, active.plan, session, sidecarTrack.current, subtitleDelayRef.current).then(track => {
+      if (load !== sidecarLoad.current || closedSessions.current.has(active.plan.session_id) || unmounted.current) {
+        if (track) track.mode = "disabled";
+        return;
+      }
+      sidecarTrack.current = track;
+      skipBackSubtitles.stepAside();
+    }).catch(() => undefined);
   };
   useEffect(() => {
     if (aiFileId == null) return;
@@ -3145,6 +3278,80 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const cap = pickedQualityCap(quality.label, plan?.available_qualities ?? []);
     void replan({ quality: { label: quality.label, capKbps: cap } });
   }
+
+  playVideoPart.current = (index, local) => {
+    const current = multipart.current;
+    const active = stateRef.current;
+    if (!current || !detail || !active || !current.parts[index] || partStart.current || unmounted.current) return;
+    const token = {};
+    partStart.current = token;
+    const stillStarting = () => partStart.current === token && multipart.current === current && !unmounted.current && !leftForRemoteStop.current;
+    // Freeze the outgoing file's clock before its media is detached. A failed part start leaves
+    // that bookmark intact, and Try Again opens the requested part, never the outgoing one.
+    const previous = sourcePosition();
+    const { file, position: target } = videoPartTarget(current.parts[index], local, file =>
+      choices?.fileId != null && file.resolution === playingFile?.resolution
+        && file.hdr === playingFile?.hdr && file.codec_video === playingFile?.codec_video);
+    // Any recovery still waiting belongs to the outgoing file.
+    outageWait.current?.();
+    outageWait.current = null;
+    setOutage(false);
+    restartId.current = 0;
+    recovery.current = undefined;
+    recoveryInstall.current = false;
+    replacementSeeks.current = new ReplacementSeeks();
+    void closePlayback(false);
+    seekGeneration.current += 1;
+    reanchoring.current = 0;
+    clearPendingSeek();
+    // Keep the old file and its clock in the UI until there is a plan for the new one.
+    startingAt.current = previous;
+    earlyEndSteps.current.reset();
+    skipBackSubtitles.end();
+    cancelScrub();
+    stopCleanSeek();
+    clearError();
+    setBusy(true);
+    const subtitleIndex = videoSubtitleOff.current ? -1 : autoSubtitleIndex(session, detail, file, undefined);
+    const landed = noteStart();
+    const start = (track: number | undefined) => startPlaybackV3(session, detail, file, undefined, undefined, track, target,
+      undefined, "server", undefined, { fixedFile: true, multipartVideo: true });
+    // The API also waits for outstanding stops, including the one sent above.
+    void start(subtitleIndex).catch(reason => {
+      if (!stillStarting() || subtitleIndex == null || subtitleIndex < 0 || !(reason instanceof PlaybackRefused) || !refusedForSubtitle(reason.reason)) throw reason;
+      return start(-1);
+    }).then(async started => {
+      if (!stillStarting() || indexOfVideoPart(current.parts, playingFileId(started.plan, Number(file.file_id))) !== index) {
+        await stopLate(started.plan.session_id).then(landed);
+        if (stillStarting()) throw new PlainError("Silo opened a different part than requested.");
+        return;
+      }
+      landed(true);
+      current.index = index;
+      previousPosition.current = target;
+      resolvedMarkers.current.clear();
+      autoSkippedMarkers.current.clear();
+      expiredMarkers.current.clear();
+      heldPillSeconds.current.clear();
+      setPill(null);
+      setMarkers(null);
+      setTrickplay(null);
+      setBufferedAhead(0);
+      setVersion(file);
+      qualityRef.current = started.quality;
+      qualityFromSettings.current = true;
+      installPlan({ ...started, attemptedKeys: [] });
+    }).catch(reason => {
+      landed(!(reason instanceof NetworkError));
+      if (!stillStarting() || serverEnded.current(reason)) return;
+      failPlayback(playerErrorText("play", reason), `video part: ${playerErrorCode(reason)}`, { reason: String(reason) }, previous);
+      retryInstead.current = () => playVideoPart.current(index, local);
+    }).finally(() => {
+      if (!stillStarting()) return;
+      partStart.current = null;
+      setBusy(false);
+    });
+  };
 
   // Starts part `index` of a book from its beginning (#285). The part that ended is closed first,
   // which saves the book's position at its end.
@@ -3576,6 +3783,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }
 
   function exitPlayer(notice?: string) {
+    partStart.current = null;
     stopAutoSeek();
     stopCleanSeek();
     // From the page after a film, or while it is on its way: as the end of a film leaves.
@@ -3586,7 +3794,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // Left from the card after the end: the title shows as watched, not stopped at its last second.
     // Over a next episode that didn't start, the title is finished unless its stream had stopped early.
     const ended = retryNext.current != null ? nextFailed?.stoppedAt == null
-      : endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, videoRef.current?.ended === true);
+      : endedOnNextUp(ui.current.upNextOpen && !earlyEndRef.current, atTitleEnd());
     const stopped = closePlayback(false);
     // Android TV and tvOS: an episode that reached its credits or end returns to the episode Up
     // Next offered; one left earlier returns to itself. Shuffle always returns to the one on screen.
@@ -3636,9 +3844,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // (#227). It keeps the position. Leave as Back does, once, and say why on the next screen
   // (Android TV's leaveServerEndedSession and its long toast).
   const leftForServerEnd = useRef(false);
-  serverEnded.current = (reason: unknown) => {
+  serverEnded.current = (reason: unknown, sessionId?: string) => {
     const end = playbackServerEnd(reason);
     if (!end) return false;
+    if (sessionId && ((pendingResume.current ?? stateRef.current)?.plan.session_id !== sessionId || closedSessions.current.has(sessionId))) return true;
     if (leftForServerEnd.current || unmounted.current) return true;
     leftForServerEnd.current = true;
     clientDiagnostic("the server ended this playback session; leaving", { end });
@@ -3654,7 +3863,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const position = video.currentTime + active.plan.timeline.timeline_offset_seconds;
     // The plan's length, as Android TV takes it; a plan without one leaves the file's.
     const length = active.plan.source?.duration_seconds ?? playingFile?.duration ?? 0;
-    endedEarlyRef.current = endedEarly(position, length, endCreditsStart(markerRanges(markers), length, item.Type === "Episode"));
+    endedEarlyRef.current = endedEarly(position, length, lastVideoPart() ? endCreditsStart(markerRanges(markers), length, item.Type === "Episode") : undefined);
     if (!endedEarlyRef.current) return false;
     // A stream being replaced already says nothing about the title.
     if (restartId.current || outageWait.current || failedAt.current != null || closedSessions.current.has(active.plan.session_id)) return true;
@@ -3767,9 +3976,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const cap = isAudioOnlyFile(file) ? null : startCapKbps(quality, file.file_id, pickedQuality.current);
       const channel = !!channelRef.current;
       const kept = !channel && !remote && !partyRef.current;
-      const restartStart = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current || channelRef.current ? "client" : "server", cap, overrides);
+      const restartStart = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, detail, file, quality, audioPicked.current ? audio?.index : undefined, subtitleIndex, at, undefined, book.current || channelRef.current ? "client" : "server", cap, multipart.current ? { ...overrides, multipartVideo: true } : overrides);
       const started = await restartStart(channel ? CHANNEL_START : { fixedFile: true }).catch(reason => {
-        if (!kept || unmounted.current || restartId.current !== id || !(reason instanceof PlaybackRefused)) throw reason;
+        if (!kept || multipart.current || unmounted.current || restartId.current !== id || !(reason instanceof PlaybackRefused)) throw reason;
         clientDiagnostic("restart refused with kept file; starting without it", { reason: reason.reason });
         return restartStart(undefined);
       });
@@ -3864,7 +4073,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     } catch (reason) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
-      if (serverEnded.current(reason)) return;
+      if (serverEnded.current(reason, active.plan.session_id)) return;
       // The restart below is the new session a lost one needs (#514), once until something plays.
       if (playbackSessionLost(reason)) {
         lostSessions.current.add(active.plan.session_id);
@@ -3897,6 +4106,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
     if (filmEndingRef.current.hasEnded()) return true;
+    if (partStart.current) return true;
     if (!active || !detail || !version || outageWait.current) return false;
     // Already starting again: the same fault reported twice, not a second failure.
     if (restartId.current) return true;
@@ -4500,7 +4710,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           // A seek out of the pill's range takes the pill away: the timeline takes focus, so the
           // next Left or Right seeks again.
           const pillNow = ui.current.pill;
-          if (pillNow && (target < pillNow.start || target >= pillNow.end)) scrubberRef.current?.focus();
+          if (pillNow && (target < itemClock(pillNow.start) || target >= itemClock(pillNow.end))) scrubberRef.current?.focus();
           return;
         }
         return;
@@ -4778,11 +4988,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const subtitleRange = subtitleRangeForPlan(plan, { known: displayHdrEvidence() === "exact", hdr: displaySupportsHdr(), dolbyVision: detectedDolbyVisionProfiles().length > 0 });
   const brightnessPercent = subtitleMatchesDevice ? 100 : brightness.value[subtitleRange];
   const subtitleCss = cueAppearance ? subtitleCueCss(cueAppearance, brightnessPercent) : "";
-  const labelSeconds = cleanSeek?.preview ?? scrubPreview ?? position;
-  const remaining = Math.max(0, duration - labelSeconds);
+  const labelSeconds = cleanSeek?.preview ?? scrubPreview ?? itemPosition;
+  const remaining = Math.max(0, itemDuration - labelSeconds);
   const endsAt = remaining > 0 ? new Date(Date.now() + remaining * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
-  const playedFraction = duration > 0 ? Math.max(0, Math.min(1, labelSeconds / duration)) : 0;
-  const bufferedFraction = duration > 0 ? Math.max(0, Math.min(1, (position + bufferedAhead) / duration)) : 0;
+  const playedFraction = itemDuration > 0 ? Math.max(0, Math.min(1, labelSeconds / itemDuration)) : 0;
+  const bufferedFraction = itemDuration > 0 ? Math.max(0, Math.min(1, itemClock(position + bufferedAhead) / itemDuration)) : 0;
   const selectedSubtitle = plan?.selected_tracks.subtitle;
   const activeSubtitle = selectedSubtitle ? subtitles.find(track => track.track_id === selectedSubtitle.id) : null;
   const subtitleValue = activeSubtitle ? subtitleFullName(activeSubtitle) : "Off";
@@ -4800,7 +5010,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // Segmented track: chapter starts become 2px gaps (dropped when a title has
   // so many short chapters that segments stop reading as bars).
   const trackEstimateWidth = Math.max(320, (typeof window !== "undefined" ? window.innerWidth : 1920) - 96);
-  const chapterBounds = duration > 0 ? chapters.map(chapter => chapter.start_seconds / duration).filter(fraction => fraction > 0.001 && fraction < 0.999).sort((a, b) => a - b) : [];
+  const chapterBounds = itemDuration > 0 ? chapters.map(chapter => (partOffset + chapter.start_seconds) / itemDuration).filter(fraction => fraction > 0.001 && fraction < 0.999).sort((a, b) => a - b) : [];
   const edges = [0, ...chapterBounds, 1];
   const denseGaps = chapterBounds.length > 0 && edges.some((edge, index) => index > 0 && (edge - edges[index - 1]) * trackEstimateWidth < 16);
   const segments: Array<[number, number]> = denseGaps ? [[0, 1]] : edges.slice(0, -1).map((edge, index) => [edge, edges[index + 1]] as [number, number]);
@@ -4857,7 +5067,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       return sent === "sent" ? done : refused;
     }
     return { ...done, apply: () => {
-      if (action.kind === "seek") userSeek(ui.current.duration > 0 ? Math.min(action.position, ui.current.duration) : action.position);
+      if (action.kind === "seek") userSeek(duration > 0 ? Math.min(action.position, duration) : action.position);
       else if (pause) { if (!groupPress("pause")) pauseVideo(); }
       else if (!groupPress("play") && viewerPaused()) playVideo();
       notify();
@@ -5045,7 +5255,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const overviewHidden = item.Type === "Episode" && (!playerSettingsLoaded || (hideUnwatchedOverview && isUnwatchedEpisode(item)));
   // Info lies over the bottom of the picture (#453), so the controls and subtitles step out of its way.
   const infoOpen = panel != null && panel !== "dialogue" && hudTab === "Info";
-  const infoFacts = [episodeCode, item.ProductionYear ? String(item.ProductionYear) : "", duration > 0 ? runtimeLabel(duration) : ""].filter(Boolean).join("  ·  ");
+  const infoFacts = [episodeCode, item.ProductionYear ? String(item.ProductionYear) : "", itemDuration > 0 ? runtimeLabel(itemDuration) : ""].filter(Boolean).join("  ·  ");
 
   return <main className={["player-shell", subtitleRange === "sdr" ? "" : "player-hdr", corner ? `player-corner player-corner-${cornerView}` : ""].filter(Boolean).join(" ")} data-pause-screen={pauseShown || undefined} data-info={infoOpen || undefined} onMouseMove={event => notePointerMove(event.clientX, event.clientY)}>
     {subtitleCss ? <style>{subtitleCss}</style> : null}
@@ -5060,6 +5270,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       onMouseDown={event => event.preventDefault()}
       onClick={clickPicture}
       onPlay={() => {
+        if (partStart.current) return;
         setPlaying(true);
         // Another device's play, seek or end of a hold (#526): the controls stay as they are, but
         // ones already up still get their auto-hide.
@@ -5077,8 +5288,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }}
       onLoadStart={() => setBuffering(true)}
       onWaiting={() => setBuffering(true)}
-      onPlaying={() => { hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; sessionRenewed.current = false; notePresented(); }}
+      onPlaying={() => { if (partStart.current) return; hasPlayed.current = true; setStarted(true); setBuffering(false); outageRestarts.current = 0; pictured.current = true; sessionRenewed.current = false; notePresented(); }}
       onCanPlay={event => {
+        if (partStart.current) return;
         setBuffering(false);
         // A start that stops on its first frame: paused while it loaded, or waiting for a Watch Party.
         if (event.currentTarget.paused) {
@@ -5089,6 +5301,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       }}
       onEnded={handleMediaEnded}
       onSeeked={event => {
+        if (multipart.current && partStart.current) return;
         const video = event.currentTarget;
         // webOS reports the target until playback restarts from the keyframe it really landed on.
         if (seekStep.current) seekStep.current = { ...seekStep.current, reported: video.currentTime };
@@ -5096,6 +5309,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         setPosition(sourcePosition());
       }}
       onTimeUpdate={event => {
+        if (multipart.current && partStart.current) return;
         checkSeekLanding(event.currentTarget);
         releaseReachedSeek(event.currentTarget);
         setPosition(sourcePosition());
@@ -5126,7 +5340,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     {audioOnly || nextFailed ? null : <StartArtwork art={startArt} name={seriesLine || (detail?.title ?? item.Name)} line={titleLine} started={started} quiet={connectionLost || failure != null} />}
     <PauseScreen preparing={!playing && hasPlayed.current} allowed={pauseAllowed} shown={pauseShown} session={session} item={item} seriesId={item.SeriesId ?? detail?.series_id}
       name={seriesLine || (detail?.title ?? item.Name)} episodeLine={titleLine}
-      overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={position} duration={duration} />
+      overview={overviewHidden ? undefined : detail?.overview || item.Overview} position={itemPosition} duration={itemDuration} />
 
     <div className={`player-chrome ${cleanSeek || (hud && (started || startTouched || audioOnly)) ? "visible" : ""}`} data-timeline-only={timelineOnly.current || undefined} data-raised={panel === "chapters"} data-info={infoOpen || undefined} data-dialogue={panel === "dialogue" || undefined}>
       {panel === "dialogue" ? <div className="player-dialogue-overlay" /> : null}
@@ -5141,7 +5355,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
         {panel === "dialogue" ? <div className="player-dialogue-anchor"><JustSaid readerRef={readerRef} dialogue={dialogue} party={Boolean(party)} onClose={() => closeReader()} onReplay={closeReader} /></div> : null}
         <div ref={scrubberRef} className="player-scrubber" tabIndex={-1} data-active={scrubberFocused || scrubPreview != null || timelineOnly.current} data-focused={scrubberFocused || timelineOnly.current}
-          role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(duration)}`}
+          role="slider" aria-label="Playback position" aria-valuemin={0} aria-valuemax={Math.round(itemDuration)} aria-valuenow={Math.round(labelSeconds)} aria-valuetext={`${formatClock(labelSeconds)} of ${formatClock(itemDuration)}`}
           onFocus={() => setScrubberFocused(true)} onBlur={() => setScrubberFocused(false)}>
           {tileSeconds != null && (previewCard || scanRate != null) ? <div className="scrub-preview-stack" data-fast={scanRate != null} style={{ left: scrubPreviewLeft(playedFraction) }}>
             {previewCard ? <div className="scrub-preview-card">
@@ -5158,7 +5372,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               // A scan ends on this click even while the length is unknown and there is nowhere to seek.
               cancelScrub();
               stopCleanSeek();
-              if (duration > 0 && rect.width > 0) userSeek(clampSeek(((event.clientX - rect.left) / rect.width) * duration, duration));
+              if (itemDuration > 0 && rect.width > 0) seekItem(clampSeek(((event.clientX - rect.left) / rect.width) * itemDuration, itemDuration));
             }}>
             {segments.map(([start, end], index) => {
               const span = end - start;
@@ -5168,8 +5382,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               const innerRight = index === segments.length - 1 ? 0 : 2;
               return <div key={index} className="scrub-segment" style={{ left: `calc(${start * 100}% + ${innerLeft}px)`, width: `calc(${span * 100}% - ${innerLeft + innerRight}px)` }}>
                 {bandRanges.map(({ kind, key, segment }) => {
-                  const bandStart = Math.max(segment.start_seconds / (duration || 1), start);
-                  const bandEnd = Math.min(segment.end_seconds / (duration || 1), end);
+                  const bandStart = Math.max((partOffset + segment.start_seconds) / (itemDuration || 1), start);
+                  const bandEnd = Math.min((partOffset + segment.end_seconds) / (itemDuration || 1), end);
                   if (bandEnd <= bandStart) return null;
                   return <i key={key} className="scrub-band" style={{ left: `${local(bandStart) * 100}%`, width: `${(local(bandEnd) - local(bandStart)) * 100}%`, background: BAND_COLORS[kind] }} />;
                 })}
@@ -5245,7 +5459,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
     {skipFeedback && !cleanSeek && !panel && !upNextCard && !hud ? <div className="skip-feedback" data-nonce={skipFeedback.nonce} data-controls={hud}>
       <div className="skip-feedback-chip"><strong>{skipFeedback.delta < 0 ? `−${-skipFeedback.delta}s` : `+${skipFeedback.delta}s`}</strong><span>{formatClock(skipFeedback.target)}</span></div>
-      {!hud && duration > 0 ? <div className="skip-feedback-track"><b style={{ width: `${Math.max(0, Math.min(1, skipFeedback.target / duration)) * 100}%` }} /></div> : null}
+      {!hud && itemDuration > 0 ? <div className="skip-feedback-track"><b style={{ width: `${Math.max(0, Math.min(1, skipFeedback.target / itemDuration)) * 100}%` }} /></div> : null}
     </div> : null}
 
     {/* Also outside .player-chrome: loading, network loss and errors must always show. */}

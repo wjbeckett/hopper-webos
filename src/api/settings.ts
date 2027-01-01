@@ -2,6 +2,7 @@ import { onServer } from "../core/profileAvatars";
 import { getDeviceId } from "../platform/device";
 import type { Session } from "../types";
 import { requestV2 } from "./silo";
+import { ApiError } from "./errors";
 import { parseSubtitleBrightness, SUBTITLE_BRIGHTNESS_KEY, type SubtitleBrightness } from "../core/subtitleBrightness";
 
 export type SettingOption = { label: string; value: string | number | boolean; deprecated?: boolean };
@@ -165,6 +166,16 @@ export function clearScopedSetting(session: Session, key: string, scope: CardSco
   return requestV2<unknown>(session, `/settings/values/${encodeURIComponent(key)}?${cardScopeQuery(session, scope)}`, {
     method: "DELETE", headers: deviceHeaders()
   });
+}
+
+/** Restores inheritance even if this device's override was already removed. */
+export async function clearDeviceSettingOverride(session: Session, key: string): Promise<void> {
+  try {
+    await clearScopedSetting(session, key, "profile_device");
+  } catch (reason) {
+    if (!(reason instanceof ApiError && reason.status === 404 && reason.code === "not_found" &&
+      reason.detail === "No value is set at this scope")) throw reason;
+  }
 }
 
 /**

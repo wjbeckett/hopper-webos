@@ -53,7 +53,7 @@ type Props = {
   session: Session;
   series: SiloItem;
   initialEpisode?: SiloItem;
-  onPlayEpisode: (episode: SiloItem, startPosition: number, choices?: PlaybackChoices) => void;
+  onPlayEpisode: (episode: SiloItem, startPosition: number, choices?: PlaybackChoices, resumeSaved?: boolean) => void;
   onShuffle: (kind: string, id: string | number) => Promise<void>;
   /** A pick from the More Like This rail (#177). */
   onOpenSimilar: OpenItem;
@@ -615,7 +615,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
               disabled={heroGap ? gapActionOff : !target} aria-disabled={gapAction && !gapAction.enabled ? true : undefined}
               aria-label={gapAction?.label ?? playLabel} onFocus={() => setActiveButton("play")}
               onClick={() => {
-                if (!heroGap) { if (target) onPlayEpisode(target, resume, choices); }
+                if (!heroGap) { if (target) onPlayEpisode(target, resume, choices, true); }
                 else if (heroGap.type !== "fold" && asksFirst(requestAction(seasonRequest))) setConfirmingRequest(true);
                 else if (gapAction?.enabled) void actOnMissing();
               }}>
@@ -696,7 +696,7 @@ export function SeriesScreen({ session, series, initialEpisode, onPlayEpisode, o
           ) : ((episode: SiloItem) => (
             <EpisodeCard key={episode.Id} session={session} episode={episode} current={targetId === episode.Id}
               onFocus={() => { setActiveButton(null); setMode(String(episode.ParentIndexNumber ?? 0)); setFocusedEpisodeId(episode.Id); setRememberedEpisodeId(episode.Id); setFocusedGapKey(undefined); }}
-              onOpen={() => onPlayEpisode(episode, resumePosition(episode))}
+              onOpen={() => onPlayEpisode(episode, resumePosition(episode), undefined, true)}
               onSetWatched={(changed, next) => void markWatched(changed.Id, next)}
               hideImage={hidesEpisodeImage(episode, spoilerPreferences, episode.PosterIsEpisodeStill)} />
           ))(entry.episode)) : <div className="screen-state">No episodes available</div>}

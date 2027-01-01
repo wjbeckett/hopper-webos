@@ -11,7 +11,7 @@ import {
   mergeCells, shiftView, stepAlong, timeOf, topRowFor, viewStartOf
 } from "../core/tvGuide";
 import { subscribeTvChanges, tvChanges } from "../core/tvChanges";
-import { contentMayTakeFocus, PAGE_REENTERED } from "../navigation/spatial";
+import { contentMayTakeFocus, focusSidebar, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
 
 /** A read of the guide is asked for again after this long. */
@@ -218,7 +218,7 @@ export function LiveTvScreen({ session, docked = false, onWatch }: { session: Se
     focusTarget();
   }, [guide.loaded, total]);
 
-  // The top menu chose Full Guide while it was open (#667): back to the channel and time it was on.
+  // The top menu returned to this open guide (#664, #667): focus the channel and time already shown.
   useEffect(() => {
     const reentered = () => { if (!guide.loaded || !total) return; ownsFocus.current = true; focusTarget(); };
     window.addEventListener(PAGE_REENTERED, reentered);
@@ -271,6 +271,7 @@ export function LiveTvScreen({ session, docked = false, onWatch }: { session: Se
       const right = pressedKey === "ArrowRight";
       if (spot.onChannel) {
         if (right) setSpot(state => ({ ...state, onChannel: false, place: NOW_PLACE }));
+        else if (!repeat) focusSidebar();
       } else if (current) {
         const next = stepAlong(current.cells, spot.place, right ? 1 : -1, now);
         // A held Left stops at now; the channel beside it takes a press of its own.

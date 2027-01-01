@@ -6828,3 +6828,122 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-onnow-card:focus { outline: none; background: var(--primary); color: var(--primary-foreground); }
 .live-onnow-card:focus .live-onnow-channel, .live-onnow-card:focus small, .live-onnow-card.off-air:focus strong { color: inherit; }
 .nav-callout button[aria-checked="true"] span { font-weight: calc(700 + var(--font-weight-boost)); }
+
+/* The signed-in page keeps this gutter while the menu overlays it. */
+.app-shell-sidebar {
+  --side-nav-gutter: 5.5vw;
+  --side-nav-width: 17vw;
+  padding-left: var(--side-nav-gutter);
+  padding-top: 5vh;
+}
+
+.app-shell-sidebar .tv-nav-side {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--side-nav-gutter);
+  height: auto;
+  display: block;
+  padding: 2vh .6vw;
+  background: #14151b;
+  border-right: 1px solid rgba(255,255,255,.16);
+}
+
+.app-shell-sidebar .tv-nav-side:focus-within {
+  width: var(--side-nav-width);
+  background: #191a22;
+  box-shadow: 16px 0 48px rgba(0,0,0,.52);
+}
+
+.tv-nav-side nav {
+  display: block;
+}
+
+.tv-nav-side .nav-entry,
+.tv-nav-side .profile-menu-anchor {
+  position: relative;
+  width: 100%;
+  height: auto;
+  margin-bottom: .45vh;
+}
+
+.tv-nav-side .nav-item,
+.tv-nav-side .profile-pill {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 5.9vh;
+  padding: 0;
+  border-radius: var(--radius-12);
+  text-align: left;
+}
+
+.tv-nav-side .side-nav-icon,
+.tv-nav-side .profile-pill > .profile-avatar-frame {
+  flex: none;
+  margin: 0 auto;
+}
+
+.tv-nav-side .profile-pill > .profile-avatar-frame {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--secondary);
+}
+
+.tv-nav-side:focus-within .side-nav-icon,
+.tv-nav-side:focus-within .profile-pill > .profile-avatar-frame {
+  margin: 0 1vw;
+}
+
+.tv-nav-side .side-nav-icon {
+  display: grid;
+  width: 44px;
+  place-items: center;
+}
+
+.tv-nav-side .side-nav-label {
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: .6vw;
+}
+
+.tv-nav-side:focus-within .side-nav-label {
+  display: block;
+}
+
+.tv-nav-side .tv-nav-clock {
+  position: fixed;
+  top: 2vh;
+  right: var(--edge);
+  transform: none;
+}
+
+.tv-nav-side .nav-callout,
+.tv-nav-side .profile-menu {
+  top: 0;
+  right: auto;
+  left: 100%;
+  width: 24vw;
+  min-width: 0;
+  transform: none;
+}
+
+.tv-nav-side .nav-callout::before {
+  display: none;
+}
+
+.tv-nav-side .nav-callout button,
+.tv-nav-side .profile-menu-item {
+  min-height: 0;
+  height: 6vh;
+}
+
+.tv-nav-side .nav-callout button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
