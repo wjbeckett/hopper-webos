@@ -867,6 +867,10 @@ export function SettingsScreen({
         try {
           // Null explicitly overrides a finite profile cap (#759).
           await putScopedSetting(session, key, "profile_device", value);
+          // Reset needs the confirmed scope even if the effective read fails.
+          if (writeGeneration.current.get(key) === generation) {
+            setSources(current => new Map(current).set(key, "profile_device"));
+          }
           return true;
         } catch (reason) {
           setError(errorText(reason, "Couldn't save this setting."));

@@ -14,6 +14,7 @@ const BITRATE = "playback.max_bitrate_kbps";
 let root: Root;
 let host: HTMLElement;
 let resolutionOverridden: boolean;
+let failBitrateRefresh: boolean;
 let bitrateOverride: number | null | undefined;
 let profileBitrate: number | null | undefined;
 let beforeBitratePut: ((value: number | null) => Promise<Response | undefined>) | undefined;
@@ -36,6 +37,7 @@ async function mountSettings() {
 beforeEach(async () => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   resolutionOverridden = true;
+  failBitrateRefresh = false;
   bitrateOverride = 4000;
   profileBitrate = 40000;
   mutationError = undefined;
@@ -45,6 +47,9 @@ beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (failBitrateRefresh && url.includes("/settings/values/effective") && url.includes(BITRATE)) {
+      return json({ code: "unavailable", message: "Read failed" }, 500);
+    }
     if (init?.method === "PUT" || init?.method === "DELETE") {
       if (mutationError) return json(mutationError, mutationError.status);
       if (url.includes(BITRATE)) {
@@ -168,6 +173,20 @@ describe("Maximum Bitrate (#759)", () => {
     expect(host.querySelector(`[data-setting-key="${BITRATE}"]`)?.textContent).toContain("No limit");
     await openPicker(BITRATE);
     expect(pickerChoice("Use profile setting")?.classList.contains("is-selected")).toBe(true);
+  });
+
+  it("resets a saved TV override even when its effective read failed", async () => {
+    await pickSetting(BITRATE, "Use profile setting");
+    failBitrateRefresh = true;
+    await pickSetting(BITRATE, "20 Mbps");
+    expect(bitrateOverride).toBe(20000);
+    failBitrateRefresh = false;
+
+    await act(async () => host.querySelector<HTMLElement>('[data-setting-key="reset-playback"]')!.click());
+    await act(async () => host.querySelector<HTMLElement>('[role="alertdialog"] button.destructive')!.click());
+    expect(resolutionOverridden).toBe(false);
+    expect(bitrateOverride).toBeUndefined();
+    expect(host.textContent).toContain("Now using your profile's settings.");
   });
 
   it("refreshes a successful choice before a queued choice is refused", async () => {
