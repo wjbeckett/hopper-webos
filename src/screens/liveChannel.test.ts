@@ -292,8 +292,13 @@ describe("tuner and playlist channels (#585)", () => {
     expect(startPlaybackV3).not.toHaveBeenCalled();
     const picture = video();
     expect(picture).not.toBeNull();
+    vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+    await act(async () => picture!.click());
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
     await show(true);
     expect(video()).toBe(picture);
+    await act(async () => picture!.click());
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
     expect(hlsLoad).toHaveBeenCalledTimes(1);
     await hide();
     expect(onLeave).toHaveBeenCalled();

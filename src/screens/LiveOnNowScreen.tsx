@@ -59,16 +59,25 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
   useEffect(() => {
     const near = lineup?.pages.filter(page => at >= page.offset - 8 && at < page.offset + page.items.length + 8);
     const due = near && lineup ? onNowRefreshAt(near.flatMap(page => page.items), Date.now() + clockOffset) - clockOffset : Date.now() + RETRY_MS;
-    const timer = window.setTimeout(() => { if (!document.hidden) void currentRefresh.current(); }, Math.max(failure ? RETRY_MS : 1000, due - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [at, lineup, clockOffset, failure]);
-  useEffect(() => {
-    const refreshNow = () => { if (!document.hidden) void currentRefresh.current(); };
-    const visible = () => { if (!lineup || Date.now() - lineup.readAt > 60_000) refreshNow(); };
+    const delay = Math.max(failure ? RETRY_MS : 1000, due - Date.now());
+    const deadline = Date.now() + delay;
+    const refreshNow = () => {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      void currentRefresh.current();
+    };
+    const timer = window.setTimeout(refreshNow, delay);
+    const visible = () => {
+      if (!lineup || Date.now() >= deadline || Date.now() - lineup.readAt > 60_000) refreshNow();
+    };
     document.addEventListener("visibilitychange", visible);
     const unsubscribe = subscribeTvChanges(refreshNow);
-    return () => { document.removeEventListener("visibilitychange", visible); unsubscribe(); };
-  }, [lineup]);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+      unsubscribe();
+    };
+  }, [at, lineup, clockOffset, failure]);
   const [dockedCard, setDockedCard] = useState<TvOnNow>();
   const readAt = lineup?.readAt;
   useEffect(() => {

@@ -4,12 +4,13 @@ import type { LevelDetails } from "hls.js";
 import { tvLiveMasterUrl } from "../api/tvLive";
 import { TvButton } from "../components/TvButton";
 import { behindLive } from "../core/channelTuner";
+import { controlsHideMs } from "../core/listeningTime";
 import type { LivePicture } from "../core/tvLiveSession";
 import { channelKeyStep } from "../navigation/channelKeys";
 import { isBackKey, takeBackRepeats } from "../navigation/heldBack";
+import { audioGuidanceOn } from "../platform/audioGuidance";
 import type { Session } from "../types";
 
-const CONTROLS_MS = 5_000;
 const STEP_SECONDS = 10;
 const isOk = (event: KeyboardEvent) => ["Enter", "OK", " "].includes(event.key);
 
@@ -172,7 +173,7 @@ export function LiveStreamPicture({ session, picture, title, switching, corner, 
   const reveal = () => {
     setVisible(true);
     window.clearTimeout(hideTimer.current);
-    if (!pauseWanted.current && !switching && !waiting && keys) hideTimer.current = window.setTimeout(() => setVisible(false), CONTROLS_MS);
+    if (!pauseWanted.current && !switching && !waiting && keys) hideTimer.current = window.setTimeout(() => setVisible(false), controlsHideMs(audioGuidanceOn()));
   };
 
   useEffect(() => {
@@ -291,7 +292,11 @@ export function LiveStreamPicture({ session, picture, title, switching, corner, 
   const line = [picture.channel.number, picture.channel.name].filter(Boolean).join(" ");
   return (
     <div className={corner ? `player-shell player-corner player-corner-${corner}` : "player-shell live-stream"} onMouseMove={corner ? undefined : reveal}>
-      <video ref={video} className="player" playsInline onWaiting={() => setWaiting(true)} onPlaying={() => { hasPlayed.current = true; setWaiting(false); }} />
+      <video ref={video} className="player" playsInline onClick={() => {
+        if (!keys || corner || document.querySelector('[data-modal="true"]')) return;
+        if (live.timeshift_window_seconds > 0) play(!picture.paused);
+        else reveal();
+      }} onWaiting={() => setWaiting(true)} onPlaying={() => { hasPlayed.current = true; setWaiting(false); }} />
       {waiting && !picture.paused ? <p className="live-stream-status" role="status">{hasPlayed.current ? "Waiting for live video…" : "Opening live stream…"}</p> : null}
       {visible && !corner ? (
         <div className="live-stream-controls" ref={controls}>

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { connectionStatus, subscribeConnection } from "../api/connection";
 import { errorStatus } from "../api/errors";
-import { readTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/tv";
+import { readTvOnNow, tuneTvChannel, type TvChannel } from "../api/tv";
 import { tvLiveApi } from "../api/tvLive";
 import { ChannelList } from "../components/ChannelList";
 import { TvButton } from "../components/TvButton";
@@ -45,8 +45,9 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   const [tuned, setTuned] = useState<{ channelId: string; state: TunerState }>();
   const currentChannel = useRef(channel);
   currentChannel.current = channel;
+  const listSelection = useRef<string>(undefined);
   const { lineup, failure: listFailure, load: loadChannels, refresh: refreshChannels } =
-    useTvLineup(session, false, channel.id, () => ({ around: channel.id }));
+    useTvLineup(session, false, channel.id, () => ({ around: listOpen && !corner ? listSelection.current ?? channel.id : channel.id }));
   const [live, setLive] = useState<LiveState>();
   const livePlayer = useRef<LiveSessionPlayer>(undefined);
   const liveChannel = useRef<string>(undefined);
@@ -226,18 +227,19 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function step(by: 1 | -1) {
-    if (!lineup?.total || stepping.current) return;
-    const at = lineupRow(lineup, channel.id);
-    if (at == null) return;
-    const next = (at + by + lineup.total) % lineup.total;
-    if (lineupItem(lineup, next)) { choose(next); return; }
+    if (stepping.current) return;
     stepping.current = true;
     try {
-      let item: TvOnNow | undefined;
-      if (Math.abs(next - at) > 1) {
+      let loaded = lineup;
+      if (lineupRow(loaded, channel.id) == null) loaded = await refreshChannels();
+      const at = lineupRow(loaded, channel.id);
+      if (at == null || !loaded?.total) return;
+      const next = (at + by + loaded.total) % loaded.total;
+      let item = lineupItem(loaded, next);
+      if (!item && Math.abs(next - at) > 1) {
         const page = await readTvOnNow(session, false, { offset: next });
         item = page.items[next - page.offset];
-      } else {
+      } else if (!item) {
         const loaded = await loadChannels(by > 0 ? "next" : "previous");
         const from = lineupRow(loaded, channel.id);
         if (from != null && from + by === next) item = lineupItem(loaded, next);
@@ -248,6 +250,7 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   }
 
   function openList() {
+    listSelection.current = undefined;
     returnFocus.current = document.activeElement as HTMLElement | null;
     if (lineupRow(lineup, channel.id) == null) void refreshChannels();
     setListOpen(true);
@@ -311,7 +314,7 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
         <Waiting line={line} problem={problem} state={state} zone={zone} corner={corner ? view : undefined} keys={!listOpen && !corner} onStep={step} onList={openList} onRetry={() => problem ? livePlayer.current?.retry() : tuner.current?.retune()}
           onBack={() => { if (!problem && waitingBack(state) === "corner") toCorner(); else onLeave(); }} />
       )}
-      {listOpen && !corner ? <ChannelList lineup={lineup} failure={Boolean(listFailure)} onRetry={refreshChannels} onLoad={loadChannels} current={channel.id} zone={zone} onPick={choose} onClose={closeList} /> : null}
+      {listOpen && !corner ? <ChannelList lineup={lineup} failure={Boolean(listFailure)} onRetry={refreshChannels} onLoad={loadChannels} current={channel.id} zone={zone} onSelect={id => { listSelection.current = id; }} onPick={choose} onClose={closeList} /> : null}
       {corner ? <CornerDock view={view} line={line} title={title} paused={picture?.paused ?? (paused?.channelId === channel.id)} failed={onAir != null && failedPlay === onAir.playKey} onExpand={onExpand} onClose={onLeave} /> : null}
     </>
   );

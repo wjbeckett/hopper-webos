@@ -74,18 +74,29 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
     const token = ++generation.current;
 
     const first = async () => {
-      const place = anchorRef.current();
-      try { return await readTvOnNow(session, art, place); }
-      catch (cause) {
-        if ("around" in place && answeredWith(cause, 404)) return readTvOnNow(session, art, { offset: 0 });
-        throw cause;
+      let place = anchorRef.current();
+      while (token === generation.current) {
+        let page: TvOnNowPage;
+        try { page = await readTvOnNow(session, art, place); }
+        catch (cause) {
+          if (!("around" in place && answeredWith(cause, 404))) throw cause;
+          if (token !== generation.current) return null;
+          page = await readTvOnNow(session, art, { offset: 0 });
+        }
+        const latest = anchorRef.current();
+        // A viewer can move while the read is in flight. Keep the loaded pages
+        // until the replacement includes that channel or confirms it is gone.
+        if (!("around" in latest) || ("around" in place && latest.around === place.around)
+          || page.items.some(item => item.channel.id === latest.around)) return page;
+        place = latest;
       }
+      return null;
     };
 
     const request = (async () => {
       try {
         let append = edge;
-        let page: TvOnNowPage;
+        let page: TvOnNowPage | null;
         if (cursor) {
           try {
             page = await readTvOnNow(session, art, { cursor });
@@ -102,7 +113,7 @@ export function useTvLineup(session: Session, art: boolean, key: string, anchor:
             append = undefined;
           }
         } else page = await first();
-        if (token !== generation.current) return null;
+        if (!page || token !== generation.current) return null;
         return accept(joinLineup(page, previous ?? undefined, append));
       } catch (cause) {
         if (token === generation.current) setFailure(cause);

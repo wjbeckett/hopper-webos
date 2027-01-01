@@ -14,13 +14,14 @@ function visibleRows() {
  * The channels over the picture (#583), each with what is on. Up, Down and the channel keys move,
  * OK tunes, and Back, Left or Right closes. It takes every key, ahead of the player under it.
  */
-export function ChannelList({ lineup, failure, onRetry, onLoad, current, zone, onPick, onClose }: {
+export function ChannelList({ lineup, failure, onRetry, onLoad, current, zone, onSelect, onPick, onClose }: {
   lineup: Lineup | null;
   failure: boolean;
   onRetry: () => void;
   onLoad: (edge: "next" | "previous") => void;
   current: string;
   zone?: string;
+  onSelect: (id: string) => void;
   onPick: (index: number) => void;
   onClose: () => void;
 }) {
@@ -46,10 +47,15 @@ export function ChannelList({ lineup, failure, onRetry, onLoad, current, zone, o
     else if (index - lineup.start < 3 && lineup.start > 0) onLoad("previous");
   }, [lineup, index, visible, count, failure]);
 
+  const select = (row: number, id: string) => {
+    onSelect(id);
+    setChosen({ row, id });
+  };
+
   const move = (step: number) => {
     const row = Math.max(0, Math.min(count - 1, index + step));
     const item = lineupItem(lineup, row);
-    if (item) setChosen({ row, id: item.channel.id });
+    if (item) select(row, item.channel.id);
     else if (lineup) onLoad(step > 0 ? "next" : "previous");
   };
   const act = useRef<(event: KeyboardEvent) => void>(() => undefined);
@@ -99,7 +105,7 @@ export function ChannelList({ lineup, failure, onRetry, onLoad, current, zone, o
           if (!item) return null;
           return (
             <button type="button" role="menuitem" key={item.channel.id} data-tv-focusable="true" data-channel-row={row} className="channel-list-row"
-              aria-current={item.channel.id === current ? "true" : undefined} onFocus={() => setChosen({ row, id: item.channel.id })} onClick={() => onPick(row)}>
+              aria-current={item.channel.id === current ? "true" : undefined} onFocus={() => select(row, item.channel.id)} onClick={() => onPick(row)}>
               <b>{channelMonogram(item.channel)}</b>
               <span>
                 <strong>{item.channel.name}</strong>
