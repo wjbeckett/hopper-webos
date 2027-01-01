@@ -339,7 +339,7 @@ const LIVE_NOTICES: Record<LiveNotice, string> = {
 };
 const PASSING_AI_FAILURE_MS = 10_000;
 
-export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved = false, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed, channel }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest; channel?: ChannelPlayback;
+export function PlayerScreen({ session, item, startPosition, choices: routeChoices, remote, onBack, onEnded, resolveNextEpisode, onPlayNext, onPlayOnDeck, onOpenTitle, resumeSaved, shuffle, onShuffleAdvance, autoAdvanceCount = 0, party, onPartySelection, onNextFailed, nextFailed, channel }: { session: Session; item: SiloItem; startPosition?: number; resumeSaved?: boolean; onPlayOnDeck?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; onOpenTitle?: (pick: SiloItem, positionSeconds: number, ended: boolean, exit: PlayerExit) => void; choices?: PlaybackChoices; onBack: (positionSeconds: number, exit: PlayerExit) => void; onEnded?: (exit: PlayerExit) => void; resolveNextEpisode?: () => Promise<SiloItem | null>; onPlayNext?: (next: SiloItem, autoAdvanceCount: number, stoppedAt?: number) => void; shuffle?: { id: string; scopeLabel?: string; next?: SiloItem; moved?: boolean }; onShuffleAdvance?: (autoAdvanceCount: number, stoppedAt?: number) => void; autoAdvanceCount?: number; party?: PartyPlayback; onPartySelection?: (room: RoomSnapshot) => void; remote?: RemoteStartRequest; channel?: ChannelPlayback;
   /** This player is the move to the next episode or pick: told, once, when that one doesn't start (#587). */
   onNextFailed?: (reason: string) => void;
   /** The next one didn't start: this player plays nothing and shows its finished title's Up Next card again. */
@@ -1105,6 +1105,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const lateSubtitle = useRef<number>(undefined);
   /** Subtitles the viewer (or their phone) has chosen in this player. */
   const subtitlePicks = useRef(0);
+  const videoSubtitleOff = useRef(false);
   /** hls.js is loading a stream and hasn't been told to play it. */
   const hlsLoading = useRef(false);
   /** The seek being made is the port's, and what to tell it if a seek held for a new stream fails. */
@@ -1997,6 +1998,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     failedAt.current = null;
     multipart.current = null;
+    videoSubtitleOff.current = choices?.subtitleOff === true;
     if (!partyRef.current) setPlaying(!(pausedBeforeStart.current || remotePort.parks()));
     // A party plays the room's file and nothing else: every start and recovery keeps it. A player
     // opened during a next-episode transition prepares it, until its first frame after release.
@@ -2040,10 +2042,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (!alive || leftSelection.current) return;
       const video = supportsParts ? videoParts(watch, selectedVersion) : null;
       if (supportsParts && !video) throw new PlainError("Silo could not list every part of this title with its length.");
-      const serverResume = !!video && (resumeSaved || startPosition !== 0);
-      const startVersion = parts && at ? parts[at.index].version : video && !serverResume
-        ? video[0].versions.find(file => Number(file.file_id) === Number(selectedVersion.file_id)) ?? autoVideoPart(video[0].versions)
+      // A launch with no requested position also asks Silo to resume. Keep Watching and
+      // phone launches with a position use the existing local rewind before mapping to a part.
+      const serverResume = resumeSaved ?? (startPosition == null);
+      const videoStart = video && !serverResume ? videoSeek(video, playbackStart ?? 0) : null;
+      const startCopies = video && videoStart ? video[videoStart.index].versions : null;
+      const startVersion = parts && at ? parts[at.index].version : startCopies
+        ? startCopies.find(file => Number(file.file_id) === Number(selectedVersion.file_id)) ?? autoVideoPart(startCopies)
         : selectedVersion;
+      const requestPosition = video ? videoStart?.local : at?.local ?? playbackStart;
       setVersion(startVersion);
       bufferQuality.controller.reset();
       pickedQuality.current = null;
@@ -2067,7 +2074,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       const start = (subtitle: number | undefined) => {
         const channel = !!channelRef.current;
         const kept = !channel && !remote && !party;
-        const call = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, watch, startVersion, undefined, !video || startVersion === selectedVersion ? choices?.audioIndex : undefined, subtitle, at ? at.local : video ? serverResume ? undefined : 0 : playbackStart,
+        const call = (overrides: RemoteStartOverrides | undefined) => startPlaybackV3(session, watch, startVersion, undefined, !video || startVersion === selectedVersion ? choices?.audioIndex : undefined, subtitle, requestPosition,
           undefined, book.current || channelRef.current ? "client" : "server", undefined, video ? { ...overrides, multipartVideo: true } : overrides);
         return call(channel ? CHANNEL_START : remote ? { attemptId: attempt, fixedFile: true } : { fixedFile: true })
           .catch(async reason => {
@@ -2456,6 +2463,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   const dropReplacement = useCallback((replacement: Replacement) => {
     const held = replacementSeeks.current.drop(replacement);
+    if (partStart.current) return;
     // A held seek put the spinner up, and not every change takes it down.
     if (replacementSeeks.current.idle && !reanchoring.current && !restartId.current) setBusy(false);
     if (held == null || unmounted.current || leftForServerEnd.current || failedAt.current != null) return;
@@ -3059,6 +3067,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     skipBackSubtitles.end();
     lateSubtitle.current = undefined;
     subtitlePicks.current += 1;
+    videoSubtitleOff.current = !track;
     if (detail?.series_id) void saveSubtitlePreference(session, detail.series_id, track).catch(console.error);
     void replan({ subtitle: track ? { id: track.track_id, index: track.combined_index } : null });
   }
@@ -3237,6 +3246,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       && file.hdr === playingFile?.hdr && file.codec_video === playingFile?.codec_video);
     const file = autoVideoPart(matching.length ? matching : copies);
     const target = Math.min(local, file.duration_seconds || file.duration || current.parts[index].duration);
+    // Any recovery still waiting belongs to the outgoing file.
+    outageWait.current?.();
+    outageWait.current = null;
+    setOutage(false);
+    restartId.current = 0;
+    recovery.current = undefined;
+    recoveryInstall.current = false;
+    replacementSeeks.current = new ReplacementSeeks();
     void closePlayback(false);
     clearPendingSeek();
     // Keep the old file and its clock in the UI until there is a plan for the new one.
@@ -3247,8 +3264,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     stopCleanSeek();
     clearError();
     setBusy(true);
-    const subtitle = active.plan.selected_tracks.subtitle;
-    const subtitleIndex = subtitle ? autoSubtitleIndex(session, detail, file, undefined) : -1;
+    const subtitleIndex = videoSubtitleOff.current ? -1 : autoSubtitleIndex(session, detail, file, undefined);
     const landed = noteStart();
     const start = (track: number | undefined) => startPlaybackV3(session, detail, file, undefined, undefined, track, target,
       undefined, "server", undefined, { fixedFile: true, multipartVideo: true });

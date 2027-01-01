@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invalidateWatchDetail, type FileVersion, type WatchDetail } from "../api/playback";
 import { MULTIPART_VIDEO_FEATURE, videoLength, videoParts, videoPosition, videoSeek } from "../core/multipartVideo";
+import { launchIntent } from "../control/protocol";
+import { keptWatching } from "../core/nextStart";
 import type { Session, SiloItem } from "../types";
 import { PlayerScreen } from "./PlayerScreen";
 
@@ -29,7 +31,14 @@ const watch: WatchDetail = {
   ]
 };
 
-type Payload = { file_id: number; client_features: string[]; start_position?: number; progress_persistence?: string };
+const watchWithLaterSubtitles: WatchDetail = {
+  ...watch,
+  effective_subtitle_mode: "always",
+  effective_subtitle_language: "eng",
+  versions: [first, { ...second, subtitle_tracks: [{ index: 0, language: "eng", codec: "subrip" }] }, otherCut, otherEnd]
+};
+
+type Payload = { file_id: number; client_features: string[]; start_position?: number; progress_persistence?: string; subtitle_track_index?: number };
 type Sample = { path: string; body: Record<string, unknown> };
 const onEnded = vi.fn();
 const onBack = vi.fn();
@@ -39,6 +48,8 @@ let stops: Sample[];
 let session: Session;
 let profile = 0;
 let supported: boolean;
+let watchAnswer: WatchDetail;
+let replanAnswer: (() => Promise<Response>) | undefined;
 let startAnswer: (payload: Payload, number: number) => Response | Promise<Response>;
 let host: HTMLDivElement;
 let root: Root;
@@ -63,6 +74,8 @@ beforeEach(() => {
   invalidateWatchDetail(item.Id);
   ended = false;
   supported = true;
+  watchAnswer = watch;
+  replanAnswer = undefined;
   startRequests = [];
   stops = [];
   progress = [];
@@ -73,7 +86,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith("/playback/capabilities")) return json({ installation_id: "i", features: supported ? [MULTIPART_VIDEO_FEATURE] : [] });
-    if (path.endsWith(`/watch/${item.Id}`)) return json(watch);
+    if (path.endsWith(`/watch/${item.Id}`)) return json(watchAnswer);
+    if (path.endsWith("/replan") && replanAnswer) return replanAnswer();
     if (path.endsWith("/playback/start")) {
       const payload = JSON.parse(String(init?.body)) as Payload;
       startRequests.push(payload);
@@ -98,8 +112,8 @@ afterEach(async () => {
 });
 
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(100); });
-const open = async (startPosition?: number, resumeSaved?: boolean) => {
-  await act(async () => root.render(createElement(PlayerScreen, { session, item, startPosition, resumeSaved, onEnded, onBack })));
+const open = async (startPosition?: number, resumeSaved?: boolean, choices?: ReturnType<typeof launchIntent>["choices"]) => {
+  await act(async () => root.render(createElement(PlayerScreen, { session, item, startPosition, resumeSaved, choices, onEnded, onBack })));
   await tick();
 };
 const frame = async (localTime: number) => {
@@ -140,6 +154,65 @@ describe("multipart VOD (#692)", () => {
     expect(progress[0]).toMatchObject({ body: { position: 33 } });
     await seekByPointer(50);
     expect(startRequests[1]).toMatchObject({ file_id: 11, start_position: 90 });
+  });
+
+  it("uses a phone launch's explicit position instead of the server bookmark", async () => {
+    const launch = launchIntent({ contentId: item.Id, startFromBeginning: false, resumePosition: 50 });
+    await open(launch.startPosition, undefined, launch.choices);
+    expect(startRequests[0]).toMatchObject({ file_id: 11, start_position: 43 });
+  });
+
+  it("lets the server resume a phone launch without a position", async () => {
+    const launch = launchIntent({ contentId: item.Id, startFromBeginning: false });
+    await open(launch.startPosition, undefined, launch.choices);
+    expect(startRequests[0]).not.toHaveProperty("start_position");
+    expect(video().getAttribute("src")).toContain("/s/12-1.mp4");
+  });
+
+  it("maps Keep Watching to the later part at its file-local position", async () => {
+    const route = keptWatching({ stoppedAt: 151, startPosition: undefined as number | undefined, resumeSaved: true }, { stoppedAt: 0, startPosition: 0, resumeSaved: false });
+    await open(route.startPosition, route.resumeSaved);
+    expect(startRequests[0]).toMatchObject({ file_id: 12, start_position: 44 });
+  });
+
+  it.each([false, true])("rechecks subtitle preferences on the next part (explicit Off: %s)", async subtitleOff => {
+    watchAnswer = watchWithLaterSubtitles;
+    await open(0, false, { subtitleOff });
+    expect(startRequests[0]).not.toHaveProperty("subtitle_track_index");
+    await frame(99);
+    await endPart(100);
+    expect(startRequests).toHaveLength(2);
+    expect(startRequests[1].subtitle_track_index).toBe(subtitleOff ? undefined : 0);
+  });
+
+  it("keeps the viewer's in-player Off choice on the next part", async () => {
+    watchAnswer = watchWithLaterSubtitles;
+    await open(0);
+    await frame(99);
+    const subtitles = host.querySelector<HTMLButtonElement>('button[aria-label^="Subtitles ·"]')!;
+    await act(async () => subtitles.click());
+    const off = host.querySelector<HTMLButtonElement>('button[data-subtitle-row="off"]')!;
+    await act(async () => off.click());
+    await endPart(100);
+    expect(startRequests[1]).toMatchObject({ file_id: 12, start_position: 0 });
+    expect(startRequests[1]).not.toHaveProperty("subtitle_track_index");
+  });
+
+  it.each([false, true])("only restarts a failed recovery that still owns playback (cross-part seek: %s)", async crossPart => {
+    let rejectRecovery: ((response: Response) => void) | undefined;
+    replanAnswer = () => new Promise(resolve => { rejectRecovery = resolve; });
+    await open(0);
+    await frame(10);
+    Object.defineProperty(video(), "error", { configurable: true, value: { code: 3 } });
+    await act(async () => video().dispatchEvent(new Event("error")));
+    await tick();
+    expect(rejectRecovery).toBeDefined();
+    if (crossPart) await seekByPointer(80);
+    await act(async () => rejectRecovery?.(new Response(null, { status: 500 })));
+    await tick();
+    expect(startRequests.map(({ file_id, start_position }) => [file_id, start_position])).toEqual(
+      crossPart ? [[11, 0], [12, 44]] : [[11, 0], [11, 10]]
+    );
   });
 
   it("stops part one once, starts part two at zero and only finishes at its end", async () => {
