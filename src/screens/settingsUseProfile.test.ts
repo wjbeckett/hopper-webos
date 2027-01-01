@@ -14,6 +14,7 @@ const BITRATE = "playback.max_bitrate_kbps";
 let root: Root;
 let host: HTMLElement;
 let resolutionOverridden: boolean;
+let afterResolutionDelete: (() => Promise<void>) | undefined;
 let failBitrateRefresh: boolean;
 let bitrateOverride: number | null | undefined;
 let profileBitrate: number | null | undefined;
@@ -37,6 +38,7 @@ async function mountSettings() {
 beforeEach(async () => {
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   resolutionOverridden = true;
+  afterResolutionDelete = undefined;
   failBitrateRefresh = false;
   bitrateOverride = 4000;
   profileBitrate = 40000;
@@ -62,8 +64,10 @@ beforeEach(async () => {
           if (bitrateOverride === undefined) return json({ code: "not_found", message: "No value is set at this scope" }, 404);
           bitrateOverride = undefined;
         }
-      } else if (url.includes(RESOLUTION) && init.method === "DELETE") {
+      } else if (url.includes(RESOLUTION)) {
+        if (init.method === "PUT") return json({ code: "forbidden", message: "Profile cannot write Resolution" }, 403);
         resolutionOverridden = false;
+        await afterResolutionDelete?.();
       }
     }
     const scopes = ["profile", "profile_device"];
@@ -101,7 +105,7 @@ async function openPicker(key: string) {
 }
 
 function pickerChoice(label: string) {
-  return Array.from(document.querySelectorAll<HTMLElement>(".settings-picker button")).find(button => button.textContent?.trim() === label);
+  return Array.from(document.querySelectorAll<HTMLElement>(".settings-picker button")).find(button => button.querySelector("span")?.firstChild?.textContent?.trim() === label);
 }
 
 async function pickSetting(key: string, label: string) {
@@ -117,6 +121,30 @@ describe("Use profile setting reaches the next video (#698)", () => {
     await pickSetting(RESOLUTION, "Use profile setting");
     expect(resolutionOverridden).toBe(false);
     expect(playback.loadPreferredResolution).toHaveBeenCalled();
+  });
+
+  it("keeps inherited Resolution when the next choice is refused", async () => {
+    const actualPlayback = await vi.importActual<typeof import("../api/playback")>("../api/playback");
+    playback.loadPreferredResolution.mockImplementation(actualPlayback.loadPreferredResolution);
+    actualPlayback.setPreferredResolution("720p");
+    let finishDelete!: () => void;
+    const deleteResponse = new Promise<void>(resolve => { finishDelete = resolve; });
+    afterResolutionDelete = () => deleteResponse;
+
+    try {
+      await pickSetting(RESOLUTION, "Use profile setting");
+      expect(resolutionOverridden).toBe(false);
+      await pickSetting(RESOLUTION, "1080p");
+      await act(async () => finishDelete());
+
+      const row = host.querySelector(`[data-setting-key="${RESOLUTION}"]`);
+      expect(row?.textContent).toContain("4K");
+      expect(row?.textContent).not.toContain("Custom");
+      expect(actualPlayback.startQuality({ codec_video: "h264", audio_tracks: [] })).toBe("2160p");
+      expect(document.body.textContent).toContain("Couldn't save this setting.");
+    } finally {
+      actualPlayback.setPreferredResolution("auto");
+    }
   });
 
   it("reloads the Maximum Bitrate cap playback sends", async () => {

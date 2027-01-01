@@ -170,6 +170,7 @@ const ROW_KEYS: Record<string, string[]> = {
   "theme-music": ["ui.theme_music_enabled", "ui.theme_music_loop"]
 };
 const BITRATE_CHOICES_KBPS = [200000, 100000, 60000, 40000, 20000, 15000, 10000, 6000, 4000, 2000, 1500];
+const RESOLUTION_KEY = "playback.preferred_quality";
 const MAX_BITRATE_KEY = "playback.max_bitrate_kbps";
 const SEEK_CHOICES = [5, 10, 15, 30, 45, 60, 90];
 const RESUME_REWIND_OPTIONS = [0, 3, 5, 7, 10, 15, 20, 30];
@@ -478,7 +479,7 @@ export function SettingsScreen({
   const [posterSize, setPosterSize] = useState("standard");
   const [reduceMotion, setReduceMotionState] = useState(reduceMotionStored);
   const [sources, setSources] = useState<Map<string, string>>(new Map());
-  const bitrateWrites = useRef(Promise.resolve());
+  const playbackQualityWrites = useRef(Promise.resolve());
   const writeGeneration = useRef(new Map<string, number>());
   const [connection, setConnection] = useState<PlaybackConnection | null>(null);
   const [connectionVisible, setConnectionVisible] = useState(false);
@@ -787,9 +788,9 @@ export function SettingsScreen({
         const applyChoice = () => layered && value === USE_PROFILE
           ? useProfileSetting(key)
           : savePlaybackSetting(definition, value);
-        if (key === MAX_BITRATE_KEY) {
+        if (key === MAX_BITRATE_KEY || key === RESOLUTION_KEY) {
           // Finish each save and its effective read before sending the next choice.
-          bitrateWrites.current = bitrateWrites.current.then(applyChoice).then(() => undefined);
+          playbackQualityWrites.current = playbackQualityWrites.current.then(applyChoice).then(() => undefined);
         } else {
           void applyChoice();
         }
@@ -846,15 +847,15 @@ export function SettingsScreen({
     const generation = bumpWrite(definition.key);
     const saved = await savePlaybackSettingValue(definition, value, generation);
     if (!saved || writeGeneration.current.get(definition.key) !== generation) return saved;
-    if (definition.key === MAX_BITRATE_KEY) await refreshPlaybackValue(definition.key);
-    playbackSettingChanged(definition.key);
+    if (definition.key === MAX_BITRATE_KEY || definition.key === RESOLUTION_KEY) await refreshPlaybackValue(definition.key);
+    await playbackSettingChanged(definition.key);
     return saved;
   }
 
   /** Playback keeps its own copy of some settings: a save and Use Profile Setting both refresh it (#698). */
-  function playbackSettingChanged(key: string) {
+  async function playbackSettingChanged(key: string) {
     // Version Auto follows the profile's Resolution (#199): pick up the new effective value.
-    if (key === "playback.preferred_quality") void loadPreferredResolution(session);
+    if (key === RESOLUTION_KEY) await loadPreferredResolution(session);
     // /watch names the audio that will play, which Auto's subtitle pick goes by (#422).
     if (key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
   }
@@ -862,7 +863,7 @@ export function SettingsScreen({
   async function savePlaybackSettingValue(definition: SettingDefinition, value: unknown, generation: number): Promise<boolean> {
     const key = definition.key;
     if (layered(key)) {
-      if (key === MAX_BITRATE_KEY) {
+      if (key === MAX_BITRATE_KEY || key === RESOLUTION_KEY) {
         setError("");
         try {
           // Null explicitly overrides a finite profile cap (#759).
@@ -912,7 +913,7 @@ export function SettingsScreen({
     try {
       await clearDeviceSettingOverride(session, key);
       if (writeGeneration.current.get(key) !== generation) return true;
-      playbackSettingChanged(key);
+      await playbackSettingChanged(key);
       await refreshPlaybackValue(key);
       return true;
     } catch (reason) {
@@ -953,8 +954,8 @@ export function SettingsScreen({
 
   function resetPlaybackOverrides() {
     setResetNotice("");
-    bitrateWrites.current = bitrateWrites.current.then(clearPlaybackOverrides);
-    return bitrateWrites.current;
+    playbackQualityWrites.current = playbackQualityWrites.current.then(clearPlaybackOverrides);
+    return playbackQualityWrites.current;
   }
 
   async function clearPlaybackOverrides() {
@@ -969,7 +970,9 @@ export function SettingsScreen({
         }
         // A newer key is read on its own, and that read may have failed: confirm its source
         // before deciding there is nothing to clear, or the reset would report success over it.
-        const source = sources.has(definition.key) ? sources.get(definition.key) : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
+        const source = definition.key !== RESOLUTION_KEY && sources.has(definition.key)
+          ? sources.get(definition.key)
+          : (await getEffectiveSettings(session, [definition.key])).get(definition.key)?.source;
         if (source === "profile_device" || source === "device") await clearDeviceSettingOverride(session, definition.key);
         if (definition.key === AUDIO_LANGUAGE_KEY) invalidateWatchDetail();
       }
@@ -991,7 +994,7 @@ export function SettingsScreen({
       for (const key of NEWER_KEYS) if (definitions.has(key)) await refreshPlaybackValue(key);
       for (const key of Object.keys(DEVICE_DEFAULTS)) if (!allKeys.includes(key) && definitions.has(key) && !isClientLocal(definitions.get(key)!)) await refreshPlaybackValue(key);
       // Playback reads these two outside Settings (#199, #330).
-      void loadPreferredResolution(session);
+      await loadPreferredResolution(session);
       setSavedBitrateCap(effective.get(MAX_BITRATE_KEY)?.value);
       setResetNotice("Now using your profile's settings.");
     } catch {
