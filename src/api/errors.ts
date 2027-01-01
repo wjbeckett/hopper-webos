@@ -111,6 +111,17 @@ export function apiError(path: string, status: number, body = "", extra: Pick<Ap
   return error;
 }
 
+export function retryAfter(response: Response): number | undefined {
+  const raw = response.headers.get("Retry-After")?.trim();
+  if (!raw) return undefined;
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw);
+    return Number.isFinite(seconds) ? seconds : undefined;
+  }
+  const date = Date.parse(raw);
+  return Number.isFinite(date) ? Math.max(0, (date - Date.now()) / 1000) : undefined;
+}
+
 /** The ApiError for an answer that isn't a success. */
 export async function responseError(path: string, response: Response, message?: string): Promise<ApiError> {
   const body = await response.text().catch(() => "");

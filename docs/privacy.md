@@ -50,6 +50,12 @@ can resume on other devices. When each stream ends, Hopper also tells the server
 long it played, how often and how long it paused to buffer, and how fast the video arrived. The
 server uses this to choose the quality of the next stream on this TV.
 
+When you open a title page or start eligible playback, Hopper checks whether your Silo server
+supports Watch Companion. When you open Just said, Hopper asks your Silo server for recent subtitle lines. The request
+names the title, playing file, playhead and active subtitle language when known. Hopper keeps
+the lines in memory while the reader is open. Just said does not send subtitle text to an AI
+provider.
+
 In a Watch Party, Hopper also sends the server your suggestions and votes, and where your playback
 is, so everyone stays in step. The server shows the other people in the party your profile's name
 and whether you are ready, buffering or connected.

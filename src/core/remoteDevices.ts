@@ -658,8 +658,9 @@ export function createRemoteDevices(deps: RemoteDevicesDeps) {
     }
     if (shared && cmd.action === "play") keeper.timeResume();
     if (shared && cmd.action === "pause") keeper.pausing();
+    const changed = cmd.action !== "pause" || !port.state().paused;
     if (!(cmd.action === "play" ? port.play(own) : port.pause(own))) return failed;
-    controls.carriedOut(cmd.operation_id);
+    controls.carriedOut(cmd.operation_id, changed);
     committed = Promise.resolve(applied);
     if (shared && keeper.follows()) return done(applied);
     // A paused leader says where it stopped, which its clock may not show yet.

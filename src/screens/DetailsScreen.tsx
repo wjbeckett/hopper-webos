@@ -1,3 +1,4 @@
+import { checkTitleCompanion } from "../core/watchCompanion";
 import { useStartArt } from "../core/startArt";
 import { AddToCollection } from "../components/AddToCollection";
 import { advisoryAgeShown, advisoryBadge } from "../core/advisoryAge";
@@ -67,6 +68,7 @@ export function DetailsScreen({ session, item, onPlay, onOpenSimilar, onOpen, on
   const [detail, setDetail] = useState(item);
   // A start is planned from the speed reading: freshen an old one while the page is read (#352).
   useEffect(() => checkSpeedBeforePlay(session), [session, item.Id]);
+  useEffect(() => checkTitleCompanion(session), [session, item.Id]);
   const [posterFailed, setPosterFailed] = useState(false);
   useEffect(() => setPosterFailed(false), [item.Id]);
   const [favorite, updateFavorite] = useState(false);
