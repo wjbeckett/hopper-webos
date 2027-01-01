@@ -21,7 +21,7 @@ export async function coldLaunch(settleMs = 10000) {
 }
 
 /** Connect to the app's page over the Chrome DevTools Protocol. */
-export async function attach() {
+export async function attach({ remoteKeys = true } = {}) {
   let page;
   for (let i = 0; i < 50 && !page; i++) {
     try {
@@ -48,7 +48,7 @@ export async function attach() {
     return reply.result?.result?.value;
   };
   const tv = { send, evaluate, on: listener => listeners.push(listener), close: () => { try { ws.close(); } catch { /* already closed */ } } };
-  await evaluate(PRESS_JS);
+  if (remoteKeys) await evaluate(PRESS_JS);
   return tv;
 }
 
