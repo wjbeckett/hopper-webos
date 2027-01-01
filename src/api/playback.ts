@@ -96,7 +96,7 @@ const installations = new Map<string, string>();
 export type BandwidthProbeSettings = { automatic: boolean; maxAgeSeconds: number | null; targetKbps: number | null };
 const probeSettings = new Map<string, BandwidthProbeSettings>();
 
-async function playbackInstallationId(session: Session): Promise<string> {
+export async function playbackInstallationId(session: Session, signal?: AbortSignal): Promise<string> {
   const key = profileScope(session);
   const cached = installations.get(key);
   if (cached) {
@@ -108,7 +108,7 @@ async function playbackInstallationId(session: Session): Promise<string> {
     return cached;
   }
   const capabilities = await requestV2<{ installation_id?: string; features?: string[]; bandwidth_probe_automatic?: boolean; bandwidth_probe_max_age_seconds?: number; bandwidth_probe_target_kbps?: number }>(session, "/playback/capabilities", {
-    headers: { "X-Silo-Device-Id": getDeviceId() }
+    headers: { "X-Silo-Device-Id": getDeviceId() }, signal
   });
   if (!capabilities.installation_id) throw new Error("Silo did not return a playback installation id.");
   installations.set(key, capabilities.installation_id);

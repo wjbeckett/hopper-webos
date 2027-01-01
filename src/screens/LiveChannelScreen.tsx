@@ -1,34 +1,36 @@
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { connectionStatus, subscribeConnection } from "../api/connection";
 import { errorStatus } from "../api/errors";
-import { getTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/tv";
+import { readTvOnNow, tuneTvChannel, type TvChannel, type TvOnNow } from "../api/tv";
+import { tvLiveApi } from "../api/tvLive";
 import { ChannelList } from "../components/ChannelList";
 import { TvButton } from "../components/TvButton";
 import { showAppNotice } from "../core/appNotice";
 import { ChannelTuner, heldState, livePosition, type OnAir, type TunerState } from "../core/channelTuner";
 import { rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
-import { subscribeTvChanges } from "../core/tvChanges";
+import { lineupItem, lineupRow, useTvLineup } from "../core/useTvLineup";
+import { LiveSessionPlayer, type LiveProblem, type LiveState } from "../core/tvLiveSession";
+import { publishTvChange, subscribeTvChanges, subscribeTvSessionEnds } from "../core/tvChanges";
 import { guideTime } from "../core/tvGuide";
 import { cornerKey, failedPlayAfter, waitingBack, type CornerControl } from "../core/liveCorner";
 import { SleepCarryContext } from "../core/sleepCarry";
 import { channelKeyStep } from "../navigation/channelKeys";
+import { isBackKey, takeBackRepeats } from "../navigation/heldBack";
 import { focusTopNavigation } from "../navigation/spatial";
 import type { Session } from "../types";
+import { LiveStreamPicture } from "./LiveStreamPicture";
 import { PlayerScreen } from "./PlayerScreen";
-
-const BACK_KEYS = ["Escape", "Backspace", "Back", "GoBack", "BrowserBack"];
 
 const isPlayKey = (event: KeyboardEvent) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179 || event.keyCode === 10252;
 
 /**
- * Watching a Live TV channel (#583). The schedule decides what plays: each program is an ordinary
- * play of its library file, started where the channel is, in a player of its own.
+ * Watching a Live TV channel. Tune chooses between a scheduled library file and an HLS live session.
  *
  * In the corner (#662), as tvOS docks a channel: Back puts it there, and the guide or On Now goes on
  * around it while it plays with its sound, through program changes. The picture, or Play anywhere on
  * the page, brings it back full screen; its close button stops it.
  */
-export function LiveChannelScreen({ session, channel, corner, view, onChannel, onCorner, onExpand, onLeave }: {
+export function LiveChannelScreen({ session, channel, corner, view, onChannel, onCorner, onExpand, onLeave, stopRef }: {
   session: Session;
   channel: TvChannel;
   corner: boolean;
@@ -38,9 +40,19 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   onCorner: () => void;
   onExpand: () => void;
   onLeave: () => void;
+  stopRef: RefObject<(() => void) | undefined>;
 }) {
   const [tuned, setTuned] = useState<{ channelId: string; state: TunerState }>();
-  const [channels, setChannels] = useState<TvOnNow[] | null>(null);
+  const currentChannel = useRef(channel);
+  currentChannel.current = channel;
+  const { lineup, failure: listFailure, load: loadChannels, refresh: refreshChannels } =
+    useTvLineup(session, false, channel.id, () => ({ around: channel.id }));
+  const [live, setLive] = useState<LiveState>();
+  const livePlayer = useRef<LiveSessionPlayer>(undefined);
+  const liveChannel = useRef<string>(undefined);
+  const restoredChannel = useRef<string>(undefined);
+  const select = useRef(onChannel);
+  select.current = onChannel;
   const [listOpen, setListOpen] = useState(false);
   const zone = useGuideZone(session);
   const tuner = useRef<ChannelTuner>(undefined);
@@ -73,6 +85,59 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
     if (active instanceof HTMLElement && active.closest(".player-shell")) active.blur();
     onCorner();
   };
+  useLayoutEffect(() => {
+    const player = new LiveSessionPlayer(tvLiveApi(session), {
+      update: setLive,
+      restore: (old, message) => {
+        liveChannel.current = old.id;
+        restoredChannel.current = old.id;
+        select.current(old);
+        showAppNotice(message);
+      },
+      leave: (message, refreshLineup) => {
+        if (refreshLineup) publishTvChange();
+        leave.current();
+        showAppNotice(message);
+      }
+    });
+    livePlayer.current = player;
+    const stop = () => player.dispose();
+    stopRef.current = stop;
+    const unsubscribe = subscribeTvSessionEnds((id, reason) => player.sessionEnded(id, reason));
+    const onPageHide = () => { player.clear(); leave.current(); };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      unsubscribe();
+      if (stopRef.current === stop) stopRef.current = undefined;
+      stop();
+      livePlayer.current = undefined;
+      liveChannel.current = undefined;
+    };
+  }, [session, stopRef]);
+
+  useLayoutEffect(() => {
+    if (state.status === "session_required") {
+      liveChannel.current = channel.id;
+      livePlayer.current?.watch(channel);
+    } else if (state.status === "on_air" || state.status === "not_found" || state.status === "unavailable") {
+      if (liveChannel.current != null) {
+        livePlayer.current?.clear();
+        liveChannel.current = undefined;
+        setLive(undefined);
+      }
+    }
+  }, [channel, state]);
+
+  useEffect(() => {
+    if (restoredChannel.current !== channel.id) return;
+    const row = lineupRow(lineup, channel.id);
+    if (row != null) {
+      restoredChannel.current = undefined;
+      rememberWatchedRow(session, row);
+    }
+  }, [channel.id, lineup, session]);
+
   const expand = useRef(onExpand);
   expand.current = onExpand;
 
@@ -103,7 +168,12 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   // The sleep timer can run out between programs, with no player to hear it.
   useEffect(() => {
     if (onAirNow) return;
-    const check = () => { if (sleep?.deadline != null && sleep.deadline <= Date.now()) leave.current(); };
+    const check = () => {
+      if (sleep?.deadline == null || sleep.deadline > Date.now()) return;
+      sleep.deadline = null;
+      livePlayer.current?.clear();
+      leave.current();
+    };
     check();
     const timer = window.setInterval(check, 1000);
     return () => window.clearInterval(timer);
@@ -123,7 +193,11 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
     tuner.current = next;
     next.start();
     // A player that is up leaves by itself (PlayerScreen); the card has to be left here.
-    const onHidden = () => { if (document.hidden && !playerUp.current) leave.current(); };
+    const onHidden = () => {
+      if (!document.hidden) return;
+      livePlayer.current?.clear();
+      if (!playerUp.current) leave.current();
+    };
     document.addEventListener("visibilitychange", onHidden);
     // A slot may have ended while the server was away.
     let was = connectionStatus();
@@ -137,13 +211,7 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
     return () => { unsubscribe(); unsubscribeTv(); document.removeEventListener("visibilitychange", onHidden); next.stop(); };
   }, [session, channel.id]);
 
-  const loadChannels = () => {
-    getTvOnNow(session).then(setChannels, () => setChannels(current => current ?? []));
-  };
-  useEffect(() => loadChannels(), [session]);
-
-  function choose(index: number) {
-    const item = channels?.[index];
+  function choose(index: number, item = lineupItem(lineup, index)) {
     if (!item) return;
     closeList();
     if (item.channel.id === channel.id) return;
@@ -154,15 +222,34 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
     onChannel(item.channel);
   }
 
-  function step(by: 1 | -1) {
-    if (!channels?.length) return;
-    const at = channels.findIndex(item => item.channel.id === channel.id);
-    if (at >= 0) choose((at + by + channels.length) % channels.length);
+  const stepping = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  async function step(by: 1 | -1) {
+    if (!lineup?.total || stepping.current) return;
+    const at = lineupRow(lineup, channel.id);
+    if (at == null) return;
+    const next = (at + by + lineup.total) % lineup.total;
+    if (lineupItem(lineup, next)) { choose(next); return; }
+    stepping.current = true;
+    try {
+      let item: TvOnNow | undefined;
+      if (Math.abs(next - at) > 1) {
+        const page = await readTvOnNow(session, false, { offset: next });
+        item = page.items[next - page.offset];
+      } else {
+        const loaded = await loadChannels(by > 0 ? "next" : "previous");
+        const from = lineupRow(loaded, channel.id);
+        if (from != null && from + by === next) item = lineupItem(loaded, next);
+      }
+      if (mounted.current && currentChannel.current.id === channel.id) choose(next, item);
+    } catch { /* The channel stays tuned when the lineup cannot be read. */ }
+    finally { stepping.current = false; }
   }
 
   function openList() {
     returnFocus.current = document.activeElement as HTMLElement | null;
-    loadChannels();
+    if (lineupRow(lineup, channel.id) == null) void refreshChannels();
     setListOpen(true);
   }
 
@@ -175,7 +262,10 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
   const onAir = state.status === "on_air" ? state : null;
   const playKey = onAir?.playKey;
   const itemId = onAir?.tune.itemId;
-  const title = onAir?.tune.title;
+  const picture = (!onAir && live && live.status !== "failed") ? live.picture : undefined;
+  const problem = live?.status === "failed" && liveChannel.current === channel.id ? live.problem : undefined;
+  const title = onAir?.tune.title
+    ?? (state.status === "session_required" && picture?.channel.id === channel.id ? state.title : undefined);
   // One object a play: the player reads its position from it, and a new one would be a new title.
   const item = useMemo(() => ({ Id: itemId ?? "", Name: title ?? "", Type: "Extra" }), [playKey]);
 
@@ -209,12 +299,20 @@ export function LiveChannelScreen({ session, channel, corner, view, onChannel, o
             if (exit.notice) showAppNotice(exit.notice);
           }}
         />
+      ) : picture ? (
+        <LiveStreamPicture
+          key={picture.session.id} session={session} picture={picture} title={title}
+          switching={picture.channel.id === channel.id ? undefined : line}
+          corner={corner ? view : undefined} keys={!listOpen}
+          onPause={(id, pause) => livePlayer.current?.pause(id, pause)}
+          onFailure={(id, gone) => void livePlayer.current?.mediaFailed(id, gone)}
+          onStep={step} onList={openList} onCorner={toCorner} onLeave={onLeave} />
       ) : (
-        <Waiting line={line} state={state} zone={zone} corner={corner ? view : undefined} keys={!listOpen && !corner} onStep={step} onList={openList} onRetry={() => tuner.current?.retune()}
-          onBack={() => { if (waitingBack(state) === "corner") toCorner(); else onLeave(); }} />
+        <Waiting line={line} problem={problem} state={state} zone={zone} corner={corner ? view : undefined} keys={!listOpen && !corner} onStep={step} onList={openList} onRetry={() => problem ? livePlayer.current?.retry() : tuner.current?.retune()}
+          onBack={() => { if (!problem && waitingBack(state) === "corner") toCorner(); else onLeave(); }} />
       )}
-      {listOpen && !corner ? <ChannelList channels={channels} current={channel.id} zone={zone} onPick={choose} onClose={closeList} /> : null}
-      {corner ? <CornerDock view={view} line={line} title={title} paused={paused?.channelId === channel.id} failed={onAir != null && failedPlay === onAir.playKey} onExpand={onExpand} onClose={onLeave} /> : null}
+      {listOpen && !corner ? <ChannelList lineup={lineup} failure={Boolean(listFailure)} onRetry={refreshChannels} onLoad={loadChannels} current={channel.id} zone={zone} onPick={choose} onClose={closeList} /> : null}
+      {corner ? <CornerDock view={view} line={line} title={title} paused={picture?.paused ?? (paused?.channelId === channel.id)} failed={onAir != null && failedPlay === onAir.playKey} onExpand={onExpand} onClose={onLeave} /> : null}
     </>
   );
 }
@@ -283,9 +381,10 @@ function CornerDock({ view, line, title, paused, failed, onExpand, onClose }: {
 }
 
 /** What shows when there is no picture to show: tuning, between programs, or a failure. In the corner, only what it says. */
-function Waiting({ line, state, zone, corner, keys, onStep, onList, onRetry, onBack }: {
+function Waiting({ line, state, problem, zone, corner, keys, onStep, onList, onRetry, onBack }: {
   line: string;
   state: TunerState;
+  problem?: LiveProblem;
   zone?: string;
   corner?: "guide" | "on_now";
   keys: boolean;
@@ -296,34 +395,55 @@ function Waiting({ line, state, zone, corner, keys, onStep, onList, onRetry, onB
   onBack: () => void;
 }) {
   const actions = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const retryAt = problem?.retryAt;
+  useEffect(() => {
+    setNow(Date.now());
+    if (!retryAt) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, retryAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
+  const retryAllowed = !retryAt || now >= retryAt;
+  const pressed = useRef(false);
   const act = useRef<(event: KeyboardEvent) => void>(() => undefined);
   act.current = event => {
     const channelStep = channelKeyStep(event);
-    const buttons = Array.from(actions.current?.querySelectorAll<HTMLElement>("button") ?? []);
+    const buttons = Array.from(actions.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []);
     const at = buttons.indexOf(document.activeElement as HTMLElement);
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
+    const ok = event.key === "Enter" || event.key === "OK" || event.key === " ";
+    if (event.type === "keyup") {
+      if (pressed.current && ok) { pressed.current = false; (document.activeElement as HTMLElement | null)?.click(); }
+      return;
+    }
     if (event.repeat) return;
     if (channelStep) onStep(channelStep);
-    else if (BACK_KEYS.includes(event.key) || event.keyCode === 461 || event.keyCode === 10009) onBack();
+    else if (isBackKey(event)) { takeBackRepeats(); onBack(); }
+    else if (problem && isPlayKey(event) && retryAllowed) onRetry();
     else if (event.key === "ArrowLeft") buttons[Math.max(0, at - 1)]?.focus();
     else if (event.key === "ArrowRight") buttons[Math.min(buttons.length - 1, at + 1)]?.focus();
-    else if (event.key === "Enter" || event.key === "OK" || event.key === " ") (document.activeElement as HTMLElement | null)?.click();
+    else if (ok) pressed.current = true;
   };
   useEffect(() => {
     if (!keys) return;
     const onKey = (event: KeyboardEvent) => act.current(event);
+    pressed.current = false;
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+    };
   }, [keys]);
   return (
     <div className={corner ? `player-shell player-corner player-corner-${corner} live-waiting` : "player-shell live-waiting"}>
       {corner ? null : <h1>{line}</h1>}
-      <p role="status">{waitingText(state, zone)}</p>
+      <p role="status">{problem ? `${problem.message}${retryAllowed ? "" : " Try again in a moment."}` : waitingText(state, zone)}</p>
       {corner ? null : (
         <div ref={actions} className="live-waiting-actions">
           <TvButton autoFocus onClick={onList}>Channels</TvButton>
-          {state.status === "error" ? <TvButton className="secondary" onClick={onRetry}>Try Again</TvButton> : null}
+          {state.status === "error" || problem ? <TvButton className="secondary" disabled={!retryAllowed} onClick={onRetry}>Try Again</TvButton> : null}
           <TvButton className="secondary" onClick={onBack}>Back to guide</TvButton>
         </div>
       )}

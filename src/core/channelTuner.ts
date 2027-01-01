@@ -15,6 +15,7 @@ export type TunerState =
   | { status: "on_air"; tune: OnAir; playKey: string }
   /** `between`: the file ended before its slot did. */
   | { status: "unavailable"; reason: "no_program" | "between"; retryAt: number }
+  | Extract<TvTune, { status: "session_required" }>
   | { status: "not_found" }
   | { status: "error"; retryAt: number };
 
@@ -129,7 +130,13 @@ export class ChannelTuner {
   private apply(answer: TvTune) {
     this.errors = 0;
     const now = Date.now();
-    if (answer.status !== "on_air") {
+    if (answer.status === "session_required") {
+      this.broadcast = null;
+      this.set(answer);
+      this.at(now + Math.max(MIN_RETUNE_MS, answer.checkAfterMs));
+      return;
+    }
+    if (answer.status === "unavailable") {
       const retryAt = now + Math.max(MIN_RETUNE_MS, answer.retryAfter * 1000);
       this.broadcast = null;
       this.set({ status: "unavailable", reason: "no_program", retryAt });
@@ -155,6 +162,6 @@ export class ChannelTuner {
  * same play is taken, and a channel that is gone is said at once.
  */
 export function heldState(latest: TunerState, shown: TunerState, paused: boolean): TunerState {
-  if (!paused || shown.status !== "on_air" || latest.status === "not_found") return latest;
+  if (!paused || shown.status !== "on_air" || (latest.status === "not_found" || latest.status === "session_required")) return latest;
   return latest.status === "on_air" && latest.playKey === shown.playKey ? latest : shown;
 }

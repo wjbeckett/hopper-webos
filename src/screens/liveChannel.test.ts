@@ -4,17 +4,35 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError } from "../api/errors";
 import { invalidateWatchDetail, startPlaybackV3 } from "../api/playback";
-import { getTvOnNow, tuneTvChannel, type TvTune } from "../api/tv";
+import { readTvOnNow, tuneTvChannel, type TvTune } from "../api/tv";
 import { SleepCarryContext, type SleepCarry } from "../core/sleepCarry";
 import type { Session } from "../types";
 import { LiveChannelScreen } from "./LiveChannelScreen";
 
-vi.mock("../api/tv", async original => ({ ...await original<object>(), tuneTvChannel: vi.fn(), getTvOnNow: vi.fn() }));
+vi.mock("../api/tv", async original => ({ ...await original<object>(), tuneTvChannel: vi.fn(), readTvOnNow: vi.fn() }));
 vi.mock("../api/playback", async original => ({
   ...await original<object>(),
   startPlaybackV3: vi.fn(),
   reportProgress: vi.fn(() => Promise.resolve()),
   stopPlayback: vi.fn(() => Promise.resolve())
+}));
+
+const hlsLoad = vi.hoisted(() => vi.fn());
+vi.mock("hls.js", () => ({
+  default: class {
+    static isSupported = () => true;
+    static Events = { LEVEL_UPDATED: "level", ERROR: "error", MANIFEST_PARSED: "manifest" };
+    private listeners = new Map<string, (...args: unknown[]) => void>();
+    liveSyncPosition = 480;
+    on(event: string, callback: (...args: unknown[]) => void) { this.listeners.set(event, callback); }
+    attachMedia() {}
+    loadSource(url: string) {
+      hlsLoad(url);
+      this.listeners.get("level")?.("level", { details: { fragmentStart: 150, edge: 500 } });
+      this.listeners.get("manifest")?.();
+    }
+    destroy() {}
+  }
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,12 +53,13 @@ const onLeave = vi.fn();
 const onChannel = vi.fn();
 const onCorner = vi.fn();
 const onExpand = vi.fn();
+const stopRef = { current: undefined };
 const channel = { id: "c1", number: "1", name: "Films" };
 const video = () => host.querySelector("video");
 
 const hide = () => act(async () => { hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
 const show = (corner = false) => act(async () => {
-  root.render(createElement(SleepCarryContext.Provider, { value: sleep }, createElement(LiveChannelScreen, { session, channel, corner, view: "guide", onChannel, onCorner, onExpand, onLeave })));
+  root.render(createElement(SleepCarryContext.Provider, { value: sleep }, createElement(LiveChannelScreen, { session, channel, corner, view: "guide", stopRef, onChannel, onCorner, onExpand, onLeave })));
 });
 const press = (key: string, type: "keydown" | "keyup" = "keydown") => act(async () => { window.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true })); });
 const playing = async () => {
@@ -70,7 +89,10 @@ beforeEach(() => {
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
   for (const method of ["play", "pause", "load"] as const) vi.spyOn(HTMLMediaElement.prototype, method).mockImplementation((() => Promise.resolve()) as never);
   vi.mocked(tuneTvChannel).mockReset().mockImplementation(async () => onAir());
-  vi.mocked(getTvOnNow).mockReset().mockResolvedValue([{ channel }, { channel: { id: "c2", number: "2", name: "Shows" } }]);
+  vi.mocked(readTvOnNow).mockReset().mockResolvedValue({
+    items: [{ channel }, { channel: { id: "c2", number: "2", name: "Shows" } }],
+    offset: 0, total: 2, serverTime: Date.now()
+  });
   vi.mocked(startPlaybackV3).mockReset().mockImplementation(async () => started(1));
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -247,5 +269,34 @@ describe("a channel in the corner of the guide (#662)", () => {
     await show(true);
     expect(host.querySelector(".live-waiting.player-corner")).not.toBeNull();
     expect(host.querySelector(".live-waiting-actions")).toBeNull();
+  });
+});
+
+
+describe("tuner and playlist channels (#585)", () => {
+  it("loads the session's HLS picture, keeps it docked, and stops it on hide", async () => {
+    vi.mocked(tuneTvChannel).mockResolvedValue({ status: "session_required", checkAfterMs: 300_000 });
+    const calls = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const body = path === "/api/v2/playback/capabilities" ? { installation_id: "installation" } : {
+        id: "live-1", channel_id: channel.id, state: "ready", master_url: "/api/v2/tv/live/s/test-grant/master.m3u8",
+        timeshift_window_seconds: 240, heartbeat_interval_seconds: 15
+      };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", calls);
+    hlsLoad.mockClear();
+    await show();
+    await vi.waitFor(() => expect(hlsLoad).toHaveBeenCalledWith("http://silo.test/api/v2/tv/live/s/test-grant/master.m3u8"));
+    expect(startPlaybackV3).not.toHaveBeenCalled();
+    const picture = video();
+    expect(picture).not.toBeNull();
+    await show(true);
+    expect(video()).toBe(picture);
+    expect(hlsLoad).toHaveBeenCalledTimes(1);
+    await hide();
+    expect(onLeave).toHaveBeenCalled();
+    expect(calls.mock.calls.some(([url, init]) => String(url).endsWith("/tv/sessions/live-1") && init?.method === "DELETE")).toBe(true);
   });
 });

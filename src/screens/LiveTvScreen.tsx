@@ -374,7 +374,7 @@ export function LiveTvScreen({ session, docked = false, onWatch }: { session: Se
                 <span>{channelName(hero.channel)}</span>
                 {hero.cell.kind !== "empty" ? <span>{`${guideDay(Math.max(hero.cell.start, now), now, zone)}, ${guideTime(hero.cell.start, zone)} – ${guideTime(hero.cell.end, zone)}`}</span> : null}
               </div>
-              <h1>{programTitle(hero.cell)}</h1>
+              <h1>{hero.channel.live && hero.cell.kind === "empty" ? "No program information" : programTitle(hero.cell)}</h1>
               <div className="live-hero-facts">{programFacts(hero.cell, child)}</div>
               {hero.cell.summary?.overview ? <p>{hero.cell.summary.overview}</p> : null}
             </div>
@@ -408,12 +408,13 @@ export function LiveTvScreen({ session, docked = false, onWatch }: { session: Se
                   if (!span) return null;
                   const onAir = cell.kind !== "empty" && cell.start <= now && now < cell.end;
                   const cellKey = `${index}:${cell.key}`;
+                  const title = channel?.live && cell.kind === "empty" ? "No program information" : programTitle(cell);
                   return (
                     <button type="button" role="gridcell" key={cell.key} className={`live-cell ${cell.kind}${onAir ? " on-air" : ""}`} data-tv-focusable="true" data-cell={cellKey}
                       data-nav-primary={cellKey === target ? "" : undefined} style={{ left: `${span.left}%`, width: `${span.width}%` }}
-                      aria-label={[channel?.name, programTitle(cell), episodeLine(cell), `${guideTime(cell.start, zone)} to ${guideTime(cell.end, zone)}`, onAir ? "on now" : ""].filter(Boolean).join(", ")}
+                      aria-label={[channel?.name, title, episodeLine(cell), `${guideTime(cell.start, zone)} to ${guideTime(cell.end, zone)}`, onAir ? "on now" : ""].filter(Boolean).join(", ")}
                       onFocus={() => onCellFocus(index, cell)} onClick={() => act(index, cell)}>
-                      <strong>{programTitle(cell)}</strong>
+                      <strong>{title}</strong>
                       <small>{cell.kind === "program" ? [cell.isNew ? "New" : "", episodeLine(cell) || guideTime(cell.start, zone)].filter(Boolean).join(" · ") : ""}</small>
                     </button>
                   );
