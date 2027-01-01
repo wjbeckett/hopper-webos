@@ -429,6 +429,7 @@ export function SettingsScreen({
   const [picker, setPicker] = useState<PickerRequest | null>(null);
   const [screensaver, setScreensaver] = useState(screensaverMinutes);
   const [afterSkipBack, setAfterSkipBack] = useState(localSubtitlesAfterSkipBack);
+  const [navigationLayoutError, setNavigationLayoutError] = useState(false);
   const [navigationLayoutChoice, setNavigationLayoutChoice] = useState(() => readNavigationLayout(session));
   const [accentChoice, setAccentChoice] = useState(() => profileAccentChoice(session.serverUrl, session.userId, session.profileId));
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -1876,9 +1877,11 @@ export function SettingsScreen({
   } else if (category === "appearance") {
     pane = <><section className="settings-group"><h3>Navigation</h3>
       {segmentedRow("navigation-layout", "Navigation layout", [{ label: "Top bar", value: "top" }, { label: "Side bar", value: "side" }], navigationLayoutChoice, value => {
-        saveNavigationLayout(session, value);
-        setNavigationLayoutChoice(value);
+        const saved = saveNavigationLayout(session, value);
+        setNavigationLayoutChoice(readNavigationLayout(session));
+        setNavigationLayoutError(!saved);
       })}
+      {navigationLayoutError ? <p className="settings-error" role="alert">Couldn't save the navigation layout. Try again.</p> : null}
     </section>{renderHomeSections()}{renderAccessibility()}{renderAccent()}{renderCardPresentation()}{renderTitlePages()}{renderSpoilers()}</>;
   } else {
     pane = renderPlaybackPane();

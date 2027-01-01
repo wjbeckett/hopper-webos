@@ -27,9 +27,9 @@ it("shares the profile avatar and restores focus through both sidebar flyout lev
     username: "Sam", profileAvatar: "https://images.test/sam.png"
   };
 
-  const render = (side: boolean) => act(async () => root.render(createElement("div", null,
+  const render = (side: boolean, docked = false) => act(async () => root.render(createElement("div", null,
     createElement(TopNav, {
-      side, active: "home", username: session.username, session,
+      side, active: docked ? "liveTv" : "home", liveGuideDocked: docked, liveTvAvailable: true, username: session.username, session,
       libraries: [{ id: 1, name: "Feature Films", type: "movie" }, { id: 2, name: "Short Films", type: "movie" },
         { id: 3, name: "World Cinema", type: "movie" }],
       libraryChoices: { 3: { pinned: true, opens: "browse" } },
@@ -89,6 +89,18 @@ it("shares the profile avatar and restores focus through both sidebar flyout lev
     expect(document.activeElement).toBe(find("[data-nav-primary='library-3']"));
     await key("Enter");
     expect(onSelect).toHaveBeenCalledWith("pinned", 3, "browse");
+    await render(true, true);
+    const liveTv = find("[data-nav-primary='liveTv']");
+    await act(async () => liveTv.focus());
+    await key("Enter");
+    expect(onSelect).toHaveBeenLastCalledWith("liveTv", undefined, "recommended");
+    expect(liveTv.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { liveTv.focus(); liveTv.click(); });
+    expect(onSelect.mock.calls.filter(([section]) => section === "liveTv")).toHaveLength(2);
+    await act(async () => liveTv.focus());
+    await key("ArrowRight");
+    expect(liveTv.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement?.textContent).toContain("On Now");
   } finally {
     removePointer();
     removeSpatial();

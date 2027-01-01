@@ -235,15 +235,16 @@ document.addEventListener('focusin', event => {
 
 document.addEventListener('pointerover', event => {
   const button = event.target.closest('button');
-  if (!button || button === document.activeElement) return;
+  if (!button) return;
+  const pin = layout === 'side' && entries.find(item => item.id === button.dataset.id && item.landing);
+  if (button === document.activeElement && !pin) return;
   if (button === opener || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) return;
   if (main.contains(button)) {
     leaveChrome(button);
   } else if (nav.contains(button)) {
     hideMenu();
     focused(button);
-    const entry = entries.find(item => item.id === button.dataset.id);
-    if (layout === 'side' && entry.landing) openMenu(button, null, null, false);
+    if (pin) openMenu(button, null, null, false);
   } else if (flyout.contains(button)) {
     focused(button);
   }

@@ -16,7 +16,7 @@ Open [the standalone mock-up](623-navigation-mockup.html) directly in a desktop 
 | Point at a rail item, click a library or profile item, then point to a visible card | Pointing focuses and expands the rail. Clicking opens the flyout. Pointing back into content closes the overlay and focuses the pointed card. Back can also restore the original content control. |
 | Reload after choosing Side bar | The rail comes back collapsed. Returning to Top bar through Appearance restores the default arrangement. |
 
-The mock-up uses a dark panel, grey selected state, white focus treatment and a circular fixture portrait for Sam. The rail is about 106 px collapsed and 326 px expanded at 1920 px. The gutter and content positions stay constant as focus moves into menus. In the side bar, click or press OK on a pin to open its landing. Point at the pin or press Right to see its views.
+The mock-up uses a dark panel, grey selected state, white focus treatment and a circular fixture portrait for Sam. The rail is about 106 px collapsed and 326 px expanded at 1920 px. The gutter and content positions stay constant as focus moves into menus. In the side bar, click or press OK on a pin to open its landing. Point at the pin or press Right to see its views. The pointer also opens the view list if the pin already has keyboard focus.
 
 ## App integration
 

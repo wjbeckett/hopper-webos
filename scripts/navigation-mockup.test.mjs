@@ -31,6 +31,15 @@ describe.each(["top", "side"])("navigation mock-up (%s)", layout => {
     expect(flyout.hidden).toBe(true);
   }));
 
+  if (layout === "side") it("previews a pin already focused by the keyboard when the pointer enters", () => fixture(({ document, MouseEvent }) => {
+    const pin = document.querySelector('[data-id="cinema"]');
+    pin.focus();
+    pin.querySelector(".label").dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+    expect(pin.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(pin);
+    expect(document.querySelector("#flyout").hidden).toBe(false);
+  }));
+
   it("clears the previous opener when the keyboard opens a different flyout", () => fixture(({ document, KeyboardEvent }) => {
     const movies = document.querySelector('[data-id="movies"]');
     const series = document.querySelector('[data-id="series"]');

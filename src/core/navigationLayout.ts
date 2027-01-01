@@ -13,6 +13,6 @@ export function readNavigationLayout(owner: ProfileOwner): NavigationLayout {
 }
 
 export function saveNavigationLayout(owner: ProfileOwner, layout: NavigationLayout) {
-  try { localStorage.setItem(key(owner), layout); }
-  catch { /* Storage may be unavailable on the TV. */ }
+  try { localStorage.setItem(key(owner), layout); return true; }
+  catch { return false; }
 }

@@ -1177,6 +1177,19 @@ export function installSpatialNavigation() {
       return;
     }
 
+    // These grids wrap each poster in an item, and a collection section has its own columns.
+    if (direction === "left" && current.matches(".media-card") && document.querySelector(".tv-nav-side")) {
+      const grid = current.closest<HTMLElement>(".calendar-releases .library-grid, .audiobook-group-grid, .collection-section-grid");
+      if (grid) {
+        const cards = Array.from(grid.querySelectorAll<HTMLElement>(".media-card"));
+        const index = cards.indexOf(current);
+        if (index % gridColumnCount(grid) > 0) focusElement(cards[index - 1]);
+        else if (!event.repeat) focusSidebar();
+        event.preventDefault();
+        return;
+      }
+    }
+
     const sideGrid = direction === "left" && document.querySelector(".tv-nav-side")
       && current.closest(".library-grid, .collection-grid");
     if ((sideGrid || current.closest(".library-screen") || current.matches(".browse-dropdown-trigger, .browse-dropdown-option")) && navigateLibrary(current, direction, event.repeat)) {

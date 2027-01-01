@@ -70,3 +70,18 @@ describe("Use profile setting reaches the next video (#698)", () => {
     expect(playback.loadSavedBitrateCap).toHaveBeenCalled();
   });
 });
+
+it("shows the saved menu layout if a write fails, then updates after a successful retry", async () => {
+  const appearance = host.querySelector<HTMLElement>("[data-settings-category='appearance']")!;
+  await act(async () => appearance.focus());
+  const row = host.querySelector<HTMLButtonElement>("[data-setting-key='navigation-layout']")!;
+  expect(row.getAttribute("aria-label")).toContain("Top bar");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Unavailable"); });
+  await act(async () => row.click());
+  expect(row.getAttribute("aria-label")).toContain("Top bar");
+  expect(host.querySelector(".settings-error[role='alert']")?.textContent).toContain("Couldn't save the navigation layout");
+  write.mockRestore();
+  await act(async () => row.click());
+  expect(row.getAttribute("aria-label")).toContain("Side bar");
+  expect(host.querySelector(".settings-error[role='alert']")).toBeNull();
+});

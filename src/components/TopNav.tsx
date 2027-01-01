@@ -530,6 +530,11 @@ export function TopNav({
                 }}
                 onClick={(event) => {
                   if (library) { selectSection("pinned", library.id, opening(library)); return; }
+                  if (item.id === "liveTv" && liveGuideDocked) {
+                    selectSection("liveTv");
+                    if (!side) returnToOpenPage(event.currentTarget);
+                    return;
+                  }
                   // More isn't a page: OK goes into its menu.
                   if (side && hasMenu(item.id)) {
                     window.dispatchEvent(new CustomEvent("silo:sidebar-open", { detail: event.currentTarget }));
@@ -541,7 +546,6 @@ export function TopNav({
                     return;
                   }
                   selectSection(item.id as AppSection);
-                  if (item.id === "liveTv" && liveGuideDocked) returnToOpenPage(event.currentTarget);
                 }}
               >
                 {side ? (
