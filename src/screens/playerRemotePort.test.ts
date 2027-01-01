@@ -10,6 +10,9 @@ import { NetworkError } from "../api/connection";
 import { invalidateWatchDetail, PlaybackRefused } from "../api/playback";
 import { createGroupControls, registerGroupControls } from "../core/remoteGroupControl";
 import type { RemoteOperationRequest, RemoteSnapshot } from "../api/remotePlayback";
+import type { RoomSnapshot } from "../api/watchParty";
+import type { RoomPlayerPort } from "../core/roomPlaybackBinding";
+import type { PartyPlayback } from "./playerWatchParty";
 
 const server = vi.hoisted(() => ({
   starts: [] as unknown[][],
@@ -28,6 +31,22 @@ const server = vi.hoisted(() => ({
 }));
 /** hls.js, as far as the player uses it: the test says when the manifest is parsed. */
 const hls = vi.hoisted(() => ({ parsed: [] as Array<() => void> }));
+const partyHarness = vi.hoisted(() => ({
+  room: null as Partial<RoomSnapshot> | null,
+  port: null as RoomPlayerPort | null
+}));
+
+vi.mock("../core/watchParty", async original => ({
+  ...await original<object>(),
+  currentParty: () => partyHarness.room ? { room: partyHarness.room } : null
+}));
+vi.mock("./playerWatchParty", async original => ({
+  ...await original<object>(),
+  usePartyBinding: (party: PartyPlayback | undefined, port: RoomPlayerPort) => {
+    if (party) partyHarness.port = port;
+    return { binding: { current: null }, lines: [] };
+  }
+}));
 
 function plan(id: string, position: number) {
   return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: "S1", delivery: server.delivery, stream: { url: `/s/${id}.mp4`, protocol: server.protocol }, timeline: { source_start_seconds: position, player_start_seconds: 0, timeline_offset_seconds: position, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: position, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: server.inventory }, available_qualities: [] };
@@ -93,7 +112,7 @@ const port = () => remotePlayerPort()!;
 const controls = () => host!.querySelector(".player-chrome")!.classList.contains("visible");
 const playButton = () => host!.querySelector(".player-chrome button.primary")?.getAttribute("aria-label");
 
-async function open(remote?: Partial<RemoteStartRequest>) {
+async function open(remote?: Partial<RemoteStartRequest>, party?: PartyPlayback) {
   localStorage.clear();
   invalidateWatchDetail();
   server.starts.length = server.replans.length = server.stops.length = 0;
@@ -122,7 +141,7 @@ async function open(remote?: Partial<RemoteStartRequest>) {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const request = remote ? { attemptId, contentId: "m1", fileId: 1, position: 600, paused: false, joining: false, outcome, ...remote } : undefined;
-  await act(async () => { root!.render(createElement(PlayerScreen, { session, item: { Id: "m1", Name: "A Film", Type: "Movie" } as SiloItem, onBack, remote: request })); });
+  await act(async () => { root!.render(createElement(PlayerScreen, { session, item: { Id: "m1", Name: "A Film", Type: "Movie" } as SiloItem, onBack, remote: request, party })); });
   await settle();
 }
 /** The TV's player reports the new stream. */
@@ -138,6 +157,64 @@ async function close() {
   root = host = undefined;
 }
 afterEach(async () => { await close(); vi.unstubAllGlobals(); onBack.mockClear(); outcome.mockClear(); });
+
+describe("a room-held native HLS reanchor (#624)", () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("webOS");
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    partyHarness.room = { roomId: "room", phase: "playing", playbackState: "waiting", isPaused: true, selectionRevision: 1, selectedFileId: "1" };
+    setup = { protocol: "hls", delivery: "transcode" };
+    await open(undefined, { roomId: "room", revision: 1, fileId: 1 });
+    await load();
+    await run(() => partyHarness.port!.seekTo(60));
+    expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    await run(server.replans[0].answer);
+  });
+
+  afterEach(() => {
+    partyHarness.room = partyHarness.port = null;
+    vi.spyOn(navigator, "userAgent", "get").mockRestore();
+    vi.mocked(HTMLMediaElement.prototype.canPlayType).mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("keeps readiness pending and restarts the same file at the room's target", async () => {
+    await tick(19_750);
+    expect(server.starts).toHaveLength(1);
+    expect(partyHarness.port!.observe().seekPending).toBe(true);
+    await tick(500);
+    expect(server.starts).toHaveLength(2);
+    expect(server.starts[1][2]).toMatchObject({ file_id: 1 });
+    expect(server.starts[1][6]).toBe(60);
+    expect(media.paused).toBe(true);
+    expect(partyHarness.port!.observe().seekPending).toBe(true);
+    await settle();
+    expect(hls.parsed.length).toBeGreaterThan(0);
+    await tick(25_250);
+    expect(server.replans.map(replan => replan.position)).toEqual([60, 60]);
+  });
+
+  it("clears readiness once the replacement buffers at the target and stays paused", async () => {
+    await load();
+    vi.spyOn(video(), "buffered", "get").mockReturnValue({ length: 1, start: () => 0, end: () => 6 });
+    await tick(30_000);
+    expect(server.starts).toHaveLength(1);
+    expect(media.paused).toBe(true);
+    expect(partyHarness.port!.observe()).toMatchObject({ seekPending: false, sourcePositionSeconds: 60 });
+  });
+
+  it.each(["lobby", "selection", "new seek"])("abandons the old watchdog after %s", async change => {
+    if (change === "lobby") partyHarness.room!.phase = "lobby";
+    else if (change === "selection") partyHarness.room!.selectionRevision = 2;
+    else await run(() => partyHarness.port!.seekTo(100));
+    await tick(30_000);
+    expect(server.starts).toHaveLength(1);
+    expect(server.replans.map(replan => replan.position)).toEqual(change === "new seek" ? [60, 100] : [60]);
+  });
+});
 
 describe("a remote start (#526)", () => {
   it.each([["while its group plays", false], ["that opens paused beside the group", true]])("starts paused after a sleep timer that ran out, %s", async (_name, paused) => {

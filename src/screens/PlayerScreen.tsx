@@ -16,13 +16,13 @@ import { accountHeaders, mediaElementUrl, mediaHeaders } from "../api/credential
 import { playerBack } from "../core/playerBack";
 import { nextSeekStep, type SeekStep } from "../core/seekLanding";
 import { decideSeek, mountedFileRange, mountedStreamRange } from "../core/seekPolicy";
-import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch } from "../core/skipWatch";
+import { bufferedEndAt, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, roomReanchorLanded, skipLanded, SkipWatch } from "../core/skipWatch";
 import { type Chapter, autoVideoPart, allowDirectPlay, invalidateWatchDetail, pinMediaFile, PlaybackRefused, serverPlaybackFeatures, isAudioOnlyFile, pickedQualityCap, pickedQualityOf, startCapKbps, type PickedQuality, recoveryFeatureOn, planSummaryDiagnostics, reportPlanSummary, type ReportedPlan, degradationCodes, elementAudioTrack, playingFileId, playingVersion, syncProgress, isDirectPlay, isHlsStream, allowDolbyAudio, playbackServerEnd, playbackServerEndNotice, playbackSessionLost, setBufferingQualityMode, selectPlaybackVersion, channelVersion, getMarkers, isDolbyAudio, getTrickplay, getWatchDetail, prefetchWatchDetail, playbackUrl, replanPlaybackV3, reportProgress, saveAudioPreference, startPlaybackV3, startQuality, stopPlayback, stopPlaybackKeepalive, type AudioTrack, type FileMarkers, type RemoteStartOverrides, subtitleUnplayable, type PlaybackChoices, type FileVersion, type PlaybackFailure, type PlaybackPlan, type Quality, type SubtitleInventory, type Trickplay, type WatchDetail } from "../api/playback";
 import { errorStatus } from "../api/errors";
 import { autoSubtitleIndex, profileSubtitleLanguage, saveSubtitlePreference, subtitlePreferencesReady } from "../api/subtitlePreference";
 import { refusedForSubtitle } from "../core/autoSubtitle";
 import { heldOrder, inventoryOrderTraits, subtitleDisplayOrder } from "../core/subtitleOrder";
-import { lowerQualityOfferText, lowerQualityOption, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
+import { lowerQualityOfferText, lowerQualityOption, partyExitFor, ProgressWatch, RebufferWatch, usePartyBinding, type PartyExit, type PartyPlayback } from "./playerWatchParty";
 import { WatchPartyOverPlayer } from "./WatchPartyScreen";
 import { SkipArc, TransportGlyph } from "../components/player/TransportGlyph";
 import { channelKeyStep } from "../navigation/channelKeys";
@@ -112,6 +112,7 @@ import { savedStart } from "../core/onDeckPick";
 import { crossesNextUpPoint, DEFAULT_NEXT_UP_PROMPT_SECONDS, delayLabel, localAudioSyncMs, nextUpOpensItself, endShowsNextUp, endedOnNextUp, refusedOnEndedCard, upNextHeading, upNextEmptyText, type NextLookup, nextUpPromptSeconds, localPassOutThreshold, localResumeRewindSeconds, localSubtitleSyncMs, markerAction, resumePositionWithRewind, setLocalAudioSyncMs, setLocalSubtitleSyncMs } from "../core/playerSettings";
 
 type PlaybackState = { plan: PlaybackPlan; playbackAttemptId: string; planAttemptId: string; attemptedKeys: string[]; capKbps?: number | null };
+type PartyReanchor = { playback: PartyPlayback; target: number };
 const ACTIVE_PLAYBACK_KEY = "silo-webos-active-playback-v1";
 /**
  * How far before the requested position playback may begin so that it does not have to seek
@@ -592,7 +593,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const streamFailures = useRef({ count: 0, at: 0 });
   const restartSkipRef = useRef<(target: number, reason: string) => void>(() => undefined);
   /** Runs `blame` for a failed stream, unless its session turns out to be gone (#514). */
-  const unlessSessionLost = useRef<(blame: () => void) => void>(blame => blame());
+  const unlessSessionLost = useRef<(blame: () => void, stillRelevant?: () => boolean) => void>(blame => blame());
   const recoverStream = useRef<(failure: PlaybackFailure) => boolean>(() => false);
   /**
    * Whether the viewer picked the audio track (#229): on Details (`choices.audioIndex`) or in the
@@ -954,6 +955,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   const pendingSeekTarget = useRef<number | null>(null);
   const pendingSeekTimer = useRef<number | undefined>(undefined);
   const seekGeneration = useRef(0);
+  // The room's target stays pending through a native HLS reanchor and its recovery.
+  const partyReanchor = useRef<PartyReanchor | null>(null);
+  const currentReanchor = useCallback((seek: PartyReanchor) =>
+    partyReanchor.current === seek && !unmounted.current && !leftForServerEnd.current
+    && partyExitFor(seek.playback, currentParty()?.room ?? null) == null, []);
   /** Whether the stream playing went to the TV's own HLS player rather than hls.js (#352). */
   const tvHlsPlayer = useRef(false);
   /**
@@ -1234,6 +1240,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     retryInstead.current = null;
     // A skip still being watched must not start the stream again behind the dialog.
     skipWatch.current = null;
+    partyReanchor.current = null;
     // Whatever is still buffered would play on behind the dialog. In a party the room holds the player.
     if (!partyRef.current) videoRef.current?.pause();
     // With no plan yet, no pause event will follow.
@@ -1287,6 +1294,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     tvHlsPlayer.current = false;
     seekStep.current = null;
     skipWatch.current = null;
+    partyReanchor.current = null;
     // A replacement or a skip's new stream reads it first and puts it back (watchRecovery); any other plan isn't the recovery's.
     recoveryInstall.current = false;
     startingAt.current = next.plan.timeline.timeline_offset_seconds + next.plan.timeline.player_start_seconds;
@@ -1550,6 +1558,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     pendingResume.current = undefined;
     closedSessions.current.add(active.plan.session_id);
     skipWatch.current = null;
+    partyReanchor.current = null;
     // The playing plan ends here: a restart (same title) keeps the controller's per-title state.
     bufferQuality.controller.onNewAttempt();
     localStorage.removeItem(ACTIVE_PLAYBACK_KEY);
@@ -2367,13 +2376,17 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     });
     const localTarget = decision.kind === "native" ? decision.playerSeconds : target - offset;
     // With a new stream on its way, a seek in place still happens now and is carried over; one that
-    // needs Silo waits for that stream. A party's seeks are the room's, which moves this player itself.
-    const held = !partyRef.current && replacementSeeks.current.seek(target, decision.kind === "reanchor");
+    // needs Silo waits for that stream. During a room seek's recovery, keep the room's latest target.
+    const priorRoomSeek = partyReanchor.current;
+    const held = (!partyRef.current || priorRoomSeek != null && restartId.current !== 0)
+      && replacementSeeks.current.seek(target, decision.kind === "reanchor");
+    if (held && priorRoomSeek) priorRoomSeek.target = target;
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = held ? undefined : window.setTimeout(clearPendingSeek, 6000);
     const generation = ++seekGeneration.current;
     pendingSeekTarget.current = target;
     skipWatch.current = null;
+    if (!held) partyReanchor.current = null;
     heldSeekFailed.current = held ? onFailed : undefined;
     heldSeekFromPort.current = held && portSeek.current;
     if (held) {
@@ -2382,6 +2395,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       reanchoring.current = 0;
       setBusy(true);
     } else if (decision.kind === "reanchor") {
+      const playback = partyRef.current;
+      const roomSeek = playback && (tvHlsPlayer.current || priorRoomSeek != null) ? { playback, target } : null;
+      partyReanchor.current = roomSeek;
       setBusy(true);
       reanchoring.current = generation;
       reanchorTarget.current = target;
@@ -2389,21 +2405,25 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       void replanPlaybackV3(session, active, "seek_reanchor", target, qualityRef.current, active.plan.selected_tracks)
         .then(next => {
           // Not over a restart that has closed this session meanwhile.
-          if (generation !== seekGeneration.current || closedSessions.current.has(active.plan.session_id)) return;
+          if (generation !== seekGeneration.current || stateRef.current !== active || closedSessions.current.has(active.plan.session_id)
+            || roomSeek && !currentReanchor(roomSeek)) return;
           const recovering = recoveryInstall.current;
           installPlan(next);
           const now = performance.now();
           clientDiagnostic("skip: Silo opened a new stream", { target, answeredMs: Math.round(now - askedAt), playerStart: next.plan.timeline.player_start_seconds, tvPlayer: tvHlsPlayer.current });
           // A skip before a recovery's stream played: its new stream is the recovery's now (#633).
-          if (recovering) watchRecovery(target, true);
+          if (recovering || roomSeek && isHlsStream(next.plan) && !tvHlsPlayer.current) watchRecovery(target, true);
           // hls.js reports a fatal stall itself; the TV's player can stand still without a word (#416).
           else if (tvHlsPlayer.current) skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, now), target, metadataAt: null };
+          if (roomSeek && skipWatch.current) partyReanchor.current = roomSeek;
         })
         .catch(reason => {
           if (unmounted.current || closedSessions.current.has(active.plan.session_id) || stateRef.current?.plan.session_id !== active.plan.session_id) return;
+          if (roomSeek && !currentReanchor(roomSeek)) return;
           if (serverEnded.current(reason, active.plan.session_id) || generation !== seekGeneration.current) return;
           // The new session starts at this target, so the seek has not failed.
           if (renewLostSession.current(reason, active.plan.session_id, true)) return;
+          if (roomSeek) partyReanchor.current = null;
           onFailed?.();
           // After a skip in place the old stream stands still: start it again, rather than leave it.
           // Not once the viewer has left, or another plan (a track or quality pick) has replaced it.
@@ -2434,7 +2454,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       startingAt.current = awaitingStart.current || hlsLoading.current ? target : null;
     }
     setPosition(target);
-  }, [clearPendingSeek, installPlan, session, setPassingError, watchRecovery]);
+  }, [clearPendingSeek, currentReanchor, installPlan, session, setPassingError, watchRecovery]);
 
   /**
    * A new stream is about to be asked for, to replace the one playing. A seek Silo hasn't answered
@@ -2446,6 +2466,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (reanchoring.current) {
       seekGeneration.current += 1;
       reanchoring.current = 0;
+      partyReanchor.current = null;
       if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
       pendingSeekTarget.current = reanchorTarget.current;
       replacementSeeks.current.carry(reanchorTarget.current);
@@ -2466,7 +2487,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Installs the replacement, started where the viewer has gone since it was asked for. A plan that
    * can't start there is installed as it came and then seeks there, as any seek does.
    */
-  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false) => {
+  const installReplacement = useCallback((replacement: Replacement, next: PlaybackState, unasked = false, roomSeek?: PartyReanchor) => {
     const seeks = replacementSeeks.current;
     const target = seeks.take(replacement, sourcePosition);
     const { state, seekAfter } = placeViewerSeek(next, target, isDirectPlay(next.plan));
@@ -2483,10 +2504,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (seekAfter != null) {
       // The skip watches whatever stream it ends up playing, while the recovery's hasn't played (#633).
       recoveryInstall.current = recovering;
+      partyReanchor.current = roomSeek ?? null;
       seekToPosition(seekAfter, heldSeekFailed.current);
     }
     // hls.js on a stream a recovery started part-way through a film can stand still with no fatal error (#633).
-    else if (recovering) watchRecovery(target ?? state.plan.timeline.timeline_offset_seconds + state.plan.timeline.player_start_seconds, target != null);
+    else if (recovering || roomSeek) {
+      watchRecovery(roomSeek?.target ?? target ?? state.plan.timeline.timeline_offset_seconds + state.plan.timeline.player_start_seconds, target != null || roomSeek != null);
+      if (roomSeek && skipWatch.current) partyReanchor.current = roomSeek;
+    }
     // The TV's own player can stand still without a word on a new stream (#416).
     else if (target != null) {
       const rule = replacementWatchRule({ hls: isHlsStream(state.plan), tvPlayer: tvHlsPlayer.current, seek: true, recovery: false });
@@ -2548,7 +2573,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       isPlaying: playWhenReady && !video.paused && !video.seeking && state === "ready",
       state,
       // A stream still loading its first frame, or a seek on its way, is no position to report.
-      seekPending: awaitingStart.current || video.readyState < 2 || video.seeking || pendingSeekTarget.current != null,
+      seekPending: awaitingStart.current || video.readyState < 2 || video.seeking || pendingSeekTarget.current != null
+        || reanchoring.current !== 0 || partyReanchor.current != null && !video.ended,
       suspended: false,
       sampledAtMs: performance.now(),
       playbackSpeed: video.playbackRate,
@@ -3930,12 +3956,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     clearError();
     renewingSession.current = true;
-    void resumeAfterOutage(sourcePosition());
+    const roomSeek = partyReanchor.current ?? undefined;
+    void resumeAfterOutage(roomSeek?.target ?? sourcePosition(), roomSeek);
     return true;
   };
 
   /** Starts the stream again where it stopped, once the server answers. */
-  async function resumeAfterOutage(at: number) {
+  async function resumeAfterOutage(at: number, roomSeek?: PartyReanchor) {
     if (filmEndingRef.current.hasEnded()) return;
     // A restart before the first frame is another attempt than another device asked for (#526).
     remotePort.failed("restarted");
@@ -3956,6 +3983,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const replacement = beginReplacement(true);
     at = replacementSeeks.current.held ?? at;
     closePlayback(false);
+    if (roomSeek) partyReanchor.current = roomSeek;
     // Where to go from when this restart gives no stream: a seek made meanwhile, else where it was.
     const resumeAt = () => {
       const held = replacementSeeks.current.drop(replacement);
@@ -3982,21 +4010,24 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         clientDiagnostic("restart refused with kept file; starting without it", { reason: reason.reason });
         return restartStart(undefined);
       });
-      if (unmounted.current || leftForRemoteStop.current || restartId.current !== id) { void stopLate(started.plan.session_id).then(landed); return; }
+      if (unmounted.current || leftForRemoteStop.current || restartId.current !== id || roomSeek && !currentReanchor(roomSeek)) { void stopLate(started.plan.session_id).then(landed); return; }
       if (!stillReplaces(replacement, true)) { void stopLate(started.plan.session_id).then(landed); return; }
       landed(true);
       if (file !== version) setVersion(file);
       if (channelFiles.current) channelFiles.current.requested = file;
       qualityRef.current = started.quality;
-      installReplacement(replacement, { ...started, attemptedKeys: [] });
+      installReplacement(replacement, { ...started, attemptedKeys: [] }, false, roomSeek);
       setOutage(false);
     } catch (reason) {
       landed(!(reason instanceof NetworkError));
-      if (unmounted.current || restartId.current !== id) return;
+      if (unmounted.current || restartId.current !== id || roomSeek && !currentReanchor(roomSeek)) return;
       if (reason instanceof NetworkError) {
         // Lost again before the stream started: keep waiting.
         const from = resumeAt();
-        outageWait.current = onceReachable(() => { outageWait.current = null; void resumeAfterOutage(from); });
+        outageWait.current = onceReachable(() => {
+          outageWait.current = null;
+          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(from, roomSeek);
+        });
         return;
       }
       setOutage(false);
@@ -4056,23 +4087,24 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // shows the error.
   // Asks Silo for a plan that avoids the one that failed (Android's failure_recovery replan). If
   // Silo has none to offer, or cannot be asked, the stream is started again as before.
-  async function replanAfterFailure(active: PlaybackState, failure: PlaybackFailure) {
+  async function replanAfterFailure(active: PlaybackState, failure: PlaybackFailure, roomSeek?: PartyReanchor) {
     const id = ++restartIdCounter.current;
     restartId.current = id;
     const replacement = beginReplacement(true);
     recovery.current = { id, replacement };
     // Read after: a seek Silo hasn't answered is part of the position again only now.
-    const at = sourcePosition();
+    const at = roomSeek?.target ?? sourcePosition();
     try {
       const next = await replanPlaybackV3(session, active, "failure_recovery", at, qualityRef.current, active.plan.selected_tracks, null, failure);
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
-      if (!stillReplaces(replacement)) return;
+      if (!stillReplaces(replacement) || roomSeek && !currentReanchor(roomSeek)) return;
       clientDiagnostic("failure recovery replan", { classification: failure.classification, delivery: next.plan.delivery, planId: next.plan.plan_id });
-      installReplacement(replacement, next);
+      installReplacement(replacement, next, false, roomSeek);
     } catch (reason) {
       if (unmounted.current || restartId.current !== id) return;
       restartId.current = 0;
+      if (roomSeek && (!currentReanchor(roomSeek) || !stillReplaces(replacement))) return;
       if (serverEnded.current(reason, active.plan.session_id)) return;
       // The restart below is the new session a lost one needs (#514), once until something plays.
       if (playbackSessionLost(reason)) {
@@ -4086,7 +4118,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       clientDiagnostic("failure recovery replan failed; starting again", { reason: reason instanceof Error ? reason.message : String(reason) });
       const held = replacementSeeks.current.drop(replacement);
       if (held != null) clearPendingSeek();
-      void resumeAfterOutage(held ?? at);
+      void resumeAfterOutage(held ?? at, roomSeek);
     } finally {
       dropReplacement(replacement);
     }
@@ -4098,16 +4130,19 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * Android TV recovers, not a new start.
    */
   function startOverAfter(active: PlaybackState, failure: PlaybackFailure) {
-    if (remotePort.unstarted()) void replanAfterFailure(active, failure);
-    else void resumeAfterOutage(sourcePosition());
+    const seek = partyReanchor.current ?? undefined;
+    if (remotePort.unstarted()) void replanAfterFailure(active, failure, seek);
+    else void resumeAfterOutage(seek?.target ?? sourcePosition(), seek);
   }
 
   recoverStream.current = (failure: PlaybackFailure) => {
     const reason = failure.message ?? failure.classification;
     const active = stateRef.current;
+    const roomSeek = partyReanchor.current ?? undefined;
     if (filmEndingRef.current.hasEnded()) return true;
     if (partStart.current) return true;
     if (!active || !detail || !version || outageWait.current) return false;
+    if (roomSeek && !currentReanchor(roomSeek)) return true;
     // Already starting again: the same fault reported twice, not a second failure.
     if (restartId.current) return true;
     // An HLS stream the TV's own player failed on: play it again through hls.js (#352).
@@ -4122,7 +4157,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         const replacement = beginReplacement(true);
         installReplacement(replacement, active);
         dropReplacement(replacement);
-      } else void resumeAfterOutage(sourcePosition());
+      } else void resumeAfterOutage(roomSeek?.target ?? sourcePosition(), roomSeek);
       return true;
     }
     // A file the TV would not play as it is: play it again over HLS, before any other recovery. Once:
@@ -4151,7 +4186,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       allowDolbyAudio(false);
       startOverAfter(active, failure);
     } else {
-      void replanAfterFailure(active, failure);
+      void replanAfterFailure(active, failure, roomSeek);
     }
     return true;
   };
@@ -4165,33 +4200,56 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // recoverStream's limit, which then shows the error with Try Again. Until a recovery's stream has
   // played, the count isn't started over by time (countStreamFailure).
   const checkSkip = useRef<() => void>(() => undefined);
+  function reanchorLanded(seek: PartyReanchor, video: HTMLVideoElement) {
+    const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
+    // installPlan may start on the keyframe up to three seconds before the requested position.
+    return roomReanchorLanded(video, awaitingStart.current || hlsLoading.current, offset, seek.target, PLAY_THROUGH_SEEK_SECONDS + 0.05);
+  }
   checkSkip.current = () => {
     const skip = skipWatch.current;
     const video = videoRef.current;
     if (!skip || !video) return;
+    const playback = partyRef.current;
+    const room = playback ? currentParty()?.room ?? null : null;
+    const roomSeek = partyReanchor.current;
+    const abandoned = playback != null && partyExitFor(playback, room) != null;
     // A restart under way brings its own stream; at the end there is nothing left to play.
-    if (restartId.current || video.ended) {
+    if (restartId.current || video.ended || abandoned) {
       skipWatch.current = null;
+      if (video.ended || abandoned) partyReanchor.current = null;
       if (video.ended) recoveryInstall.current = false;
       return;
     }
+    if (roomSeek && checkingSession.current === stateRef.current?.plan.plan_id) return;
     const now = performance.now();
     if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
-    const room = partyRef.current ? currentParty()?.room : null;
-    const partyHolds = partyRef.current != null && !(room?.playbackState === "playing" && !room.isPaused);
+    const partyHolds = playback != null && !(room?.playbackState === "playing" && !room.isPaused);
+    const landedInRoom = roomSeek != null && reanchorLanded(roomSeek, video);
+    if (landedInRoom && partyHolds) {
+      partyReanchor.current = null;
+      clearPendingSeek();
+      // Keep the usual watch for when it plays, but leave the room free to release it.
+    }
     const bufferedEnd = bufferedEndAt(video.buffered, video.currentTime);
     const outcome = skip.watch.sample({
       nowMs: now,
       currentTime: video.currentTime,
       bufferedEnd,
       // A party seeks its members while they wait, paused: one stuck on the way there still counts.
-      expected: (!viewerPaused() && !remotePort.holding() && !partyHolds || partyRef.current != null && skip.inPlace != null && video.seeking) && !outageWait.current && connectionStatus() !== "unreachable"
+      expected: (!viewerPaused() && !remotePort.holding() && !partyHolds
+        || playback != null && skip.inPlace != null && video.seeking
+        || partyHolds && roomSeek != null && !landedInRoom) && !outageWait.current && connectionStatus() !== "unreachable",
+      expectMovement: roomSeek == null || !partyHolds && landedInRoom
     });
     if (!outcome) return;
     skipWatch.current = null;
     const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
     const path = skip.inPlace ? `in place, ${skip.inPlace.by}` : skip.recovery ? "recovery" : "new stream";
     if (outcome.kind === "moved") {
+      if (roomSeek) {
+        partyReanchor.current = null;
+        clearPendingSeek();
+      }
       // It played: a recovery's stream that hadn't is done, and failures count by time again (#633).
       recoveryInstall.current = false;
       const landed = outcome.landed + offset;
@@ -4205,7 +4263,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     }
     clientDiagnostic("skip: never played again", { target: skip.target, path, fallback: true, reason: outcome.reason, afterMs: outcome.afterMs, sinceMetadataMs: skip.metadataAt == null ? null : Math.round(now - skip.metadataAt), currentTime: video.currentTime, bufferedEnd, readyState: video.readyState, networkState: video.networkState, seeking: video.seeking });
     if (skip.inPlace) newStreamInstead(skip.target);
-    else restartSkip(skip.target, outcome.reason, skip.recovery);
+    else restartSkip(skip.target, outcome.reason, skip.recovery, roomSeek ?? undefined);
   };
   useEffect(() => {
     const timer = window.setInterval(() => checkSkip.current(), SKIP_CHECK_MS);
@@ -4220,22 +4278,39 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   }
 
   /** Starts the stream again at a skip's target, wherever the standing player says it is. */
-  function restartSkip(target: number, reason: string, recovery = false) {
+  function restartSkip(target: number, reason: string, recovery = false, roomSeek?: PartyReanchor) {
     if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
     pendingSeekTimer.current = window.setTimeout(clearPendingSeek, 6000);
     pendingSeekTarget.current = target;
     unlessSessionLost.current(() => {
+      if (roomSeek) {
+        const video = videoRef.current;
+        if (!currentReanchor(roomSeek) || !video || video.ended) return;
+        if (outageWait.current || connectionStatus() === "unreachable") {
+          // Resume watching once the outage has passed.
+          if (recovery) watchRecovery(target, true);
+          else skipWatch.current = { watch: new SkipWatch(NEW_STREAM_RULE, performance.now()), target, metadataAt: null };
+          return;
+        }
+        const room = currentParty()?.room;
+        if (!(room?.playbackState === "playing" && !room.isPaused) && reanchorLanded(roomSeek, video)) {
+          partyReanchor.current = null;
+          clearPendingSeek();
+          if (recovery) watchRecovery(target, true);
+          return;
+        }
+      }
       if (recoverStream.current({ classification: "player_failure", message: `${recovery ? "a restarted stream never played" : "a skip never played again"} (${reason})` })) return;
       // Nothing left to try by itself: say so, and Try Again goes on from the target. Not while the
       // server is away: that wait starts the stream again when it answers.
       if (!outageWait.current) failPlayback(playerErrorText("play"), `${recovery ? "restart" : "skip"}: ${reason}`, { target }, target);
-    });
+    }, roomSeek ? () => currentReanchor(roomSeek) : undefined);
   }
   restartSkipRef.current = restartSkip;
 
   // A stream fails too when its session is gone, often before a progress report says so. So before the
   // network, the file or the player is blamed, the server is asked, with a progress report.
-  unlessSessionLost.current = (blame: () => void) => {
+  unlessSessionLost.current = (blame: () => void, stillRelevant?: () => boolean) => {
     const active = stateRef.current;
     // A party that is still preparing writes no progress.
     if (!active || preparingParty.current || failedAt.current != null) { blame(); return; }
@@ -4251,6 +4326,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (checkingSession.current === planId) checkingSession.current = null;
       // A seek or a pick that found out first has its new session on the way.
       if (unmounted.current || stateRef.current?.plan.session_id !== id || closedSessions.current.has(id) || restartId.current) return;
+      if (stillRelevant && !stillRelevant()) return;
       if (reason && (serverEnded.current(reason) || renewLostSession.current(reason, id))) return;
       // A seek or a pick has replaced the stream that failed: its error is no longer anyone's.
       if (stateRef.current.plan.plan_id !== planId) return;

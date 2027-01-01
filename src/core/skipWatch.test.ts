@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { HLS_JS_RECOVERY_RULE, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, skipLanded, SkipWatch, type SkipOutcome, type SkipSample, bufferedEndAt } from "./skipWatch";
+import { HLS_JS_RECOVERY_RULE, IN_PLACE_RULES, NEW_STREAM_RULE, replacementWatchRule, roomReanchorLanded, skipLanded, SkipWatch, type SkipOutcome, type SkipSample, bufferedEndAt } from "./skipWatch";
+
+const ranges = (...list: [number, number][]) => ({ length: list.length, start: (i: number) => list[i][0], end: (i: number) => list[i][1] });
 
 /** Samples every 250 ms until there is an outcome or `seconds` have passed. */
 function run(seconds: number, at: (second: number) => Partial<SkipSample>, watch = new SkipWatch(NEW_STREAM_RULE, 0)): SkipOutcome | null {
@@ -67,8 +69,6 @@ describe("a skip in place", () => {
 });
 
 describe("bufferedEndAt", () => {
-  const ranges = (...list: [number, number][]) => ({ length: list.length, start: (i: number) => list[i][0], end: (i: number) => list[i][1] });
-
   it("takes the range at the position, not one left further on by a seek back", () => {
     expect(bufferedEndAt(ranges([10, 12], [80, 100]), 10)).toBe(12);
   });
@@ -80,6 +80,47 @@ describe("bufferedEndAt", () => {
 
   it("allows for a range that starts a hair after the position", () => {
     expect(bufferedEndAt(ranges([10.04, 20]), 10)).toBe(20);
+  });
+});
+
+describe("a room-held HLS reanchor", () => {
+  const ready = { currentTime: 0, readyState: 4, seeking: false, buffered: ranges([0, 6]) };
+  const landed = (video = ready, loading = false, offset = 118, target = 120) =>
+    roomReanchorLanded(video, loading, offset, target, 3.05);
+
+  it("lands on a buffered keyframe while paused, using the replacement's timeline offset", () => {
+    expect(landed()).toBe(true);
+    expect(landed(ready, false, 118, 160)).toBe(false);
+  });
+
+  it("needs the new stream to finish loading and buffer the landed position", () => {
+    expect(landed(ready, true)).toBe(false);
+    expect(landed({ ...ready, seeking: true })).toBe(false);
+    expect(landed({ ...ready, readyState: 2 })).toBe(false);
+    expect(landed({ ...ready, buffered: ranges([8, 16]) })).toBe(false);
+  });
+
+  it("times out a replacement that never loads even when the room holds its clock", () => {
+    const pending = { ...ready, readyState: 0, buffered: ranges() };
+    const sample = () => ({ expected: !landed(pending, true), expectMovement: false });
+    expect(run(30, sample)).toEqual({ kind: "stuck", reason: "nothing-buffered", afterMs: 20000 });
+    expect(run(30, sample, new SkipWatch(HLS_JS_RECOVERY_RULE, 0))).toMatchObject({ kind: "stuck", afterMs: 25000 });
+  });
+
+  it("does not time out once the paused replacement lands", () => {
+    expect(run(30, second => ({
+      expected: !landed(ready, second < 5),
+      expectMovement: false,
+      bufferedEnd: 6
+    }))).toBeNull();
+  });
+
+  it("does not treat a loading stream's ticking clock as a completed seek", () => {
+    expect(run(30, second => ({
+      currentTime: second,
+      bufferedEnd: 5,
+      expectMovement: false
+    }))).toMatchObject({ kind: "stuck", afterMs: 12000 });
   });
 });
 

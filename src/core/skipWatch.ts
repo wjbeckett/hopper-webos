@@ -3,8 +3,8 @@
  * HLS player started and then never moved within 20 s. No event says so, and readyState can read 4
  * while the position stands still, so this judges from the position moving and the buffer growing.
  *
- * The time counts only while playback is expected to move (`expected`): a pause, an outage or a
- * Watch Party that is waiting starts it over. A buffer that is still growing is a slow link at work
+ * The time counts while playback or a room-held seek is expected to make progress (`expected`).
+ * A buffer that is still growing is a slow link at work
  * and holds the verdict off, until so much is buffered that it can't be what playback waits for.
  */
 export type SkipRule = {
@@ -67,6 +67,19 @@ export function bufferedEndAt(ranges: Pick<TimeRanges, "length" | "start" | "end
   return null;
 }
 
+/** A room-held replacement can finish loading without its clock advancing. */
+export function roomReanchorLanded(
+  video: Pick<HTMLVideoElement, "currentTime" | "readyState" | "seeking" | "buffered">,
+  loading: boolean,
+  offset: number,
+  target: number,
+  tolerance: number
+): boolean {
+  return !loading && !video.seeking && video.readyState >= 3
+    && Math.abs(video.currentTime + offset - target) <= tolerance
+    && (bufferedEndAt(video.buffered, video.currentTime) ?? 0) > video.currentTime;
+}
+
 /** Seeks shorter than this aren't judged by where they landed: a keyframe can be as far away. */
 const JUDGED_SECONDS = 5;
 
@@ -90,8 +103,10 @@ export type SkipSample = {
   currentTime: number;
   /** The end of the buffered range at the position (`bufferedEndAt`), or null when nothing is buffered there. */
   bufferedEnd: number | null;
-  /** Playback should be moving: not paused, not in an outage, not held by a party. */
+  /** Playback should advance, or a room-held seek should finish loading. */
   expected: boolean;
+  /** While the room holds a replacement, clock movement alone cannot prove it has landed. */
+  expectMovement?: boolean;
 };
 
 export type SkipOutcome =
@@ -114,7 +129,7 @@ export class SkipWatch {
   }
 
   /** One look at the video. Returns the outcome once there is one; the caller then drops the watch. */
-  sample({ nowMs, currentTime, bufferedEnd, expected }: SkipSample): SkipOutcome | null {
+  sample({ nowMs, currentTime, bufferedEnd, expected, expectMovement = true }: SkipSample): SkipOutcome | null {
     const step = Math.min(MAX_STEP_MS, Math.max(0, nowMs - this.lastMs));
     this.lastMs = nowMs;
     // A range dropped by the seek counts as a change too: what follows is a new buffer filling.
@@ -130,7 +145,7 @@ export class SkipWatch {
     }
     this.elapsed += step;
     this.still = changed ? 0 : this.still + step;
-    if (jumped || !(currentTime > this.base + 0.05)) {
+    if (!expectMovement || jumped || !(currentTime > this.base + 0.05)) {
       this.base = currentTime;
       this.baseMs = nowMs;
     } else if (currentTime - this.base >= MOVED_SECONDS) {

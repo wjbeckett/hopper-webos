@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "../api/watchParty";
 import type { TransportCommand } from "../api/watchPartySocket";
 import { IDLE_OBSERVATION, preparationReady, titleFinished, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+import { roomReanchorLanded } from "./skipWatch";
 
 const SERVER_AHEAD_MS = 10_000;
 
@@ -151,6 +152,28 @@ describe("RoomPlaybackBinding", () => {
     h.state.obs = { ...h.state.obs, seekPending: true };
     h.advance(1_000);
     expect(h.sent.filter(s => s.type === "ready").length).toBe(before);
+  });
+
+  it("waits for a room-held replacement to buffer before acknowledging the seek", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    h.binding.accept({ command: h.command({ commandId: "seek1", action: "seek", positionSeconds: 600, playbackState: "waiting" }), connectionEpoch: 1 });
+    const video = { currentTime: 0, readyState: 4, seeking: false, buffered: { length: 0, start: () => 0, end: () => 4 } };
+    const observeReplacement = () => {
+      h.state.obs = {
+        ...h.state.obs,
+        sourcePositionSeconds: 598,
+        seekPending: !roomReanchorLanded(video, false, 598, 600, 3.05)
+      };
+    };
+    observeReplacement();
+    h.advance(8_000);
+    expect(h.sent.some(s => s.type === "ready")).toBe(false);
+    video.buffered.length = 1;
+    observeReplacement();
+    h.advance(600);
+    expect(h.sent).toContainEqual({ type: "ready", position: 598, isPaused: true, commandId: "seek1" });
+    expect(h.sent.some(s => s.type === "transport_request")).toBe(false);
   });
 
   it("nudges a member that runs behind the room, then returns to 1x", () => {
