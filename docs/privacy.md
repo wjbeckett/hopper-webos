@@ -97,7 +97,10 @@ server is up to its operator. For the Silo server software, see
 ## Diagnostics
 
 Hopper keeps a short log on the TV to help when something goes wrong. It is never uploaded,
-and Hopper does not send crash reports or usage data anywhere.
+and Hopper does not send crash reports or usage data anywhere. When Debug Logging is on, the log
+includes the quality and tracks requested at the start of a video, the bitrate estimate and limit
+Hopper sent, and the video and audio formats Silo selected. The entry omits title and file identifiers
+and skips playback from a borrowed phone sign-in.
 
 Settings → Support & About → Report a Problem shows a QR code for Hopper's report helper on GitHub Pages.
 The link in it carries the app's version, the TV's model and webOS version, and a short summary of

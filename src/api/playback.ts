@@ -9,7 +9,8 @@ import type { Session, SiloItem } from "../types";
 import { getDeviceId } from "../platform/device";
 import { requestV2 } from "./silo";
 import { answeredWith, ApiError, PlainError } from "./errors";
-import { noteDisplayOutput } from "../core/playbackSummary";
+import { noteDisplayOutput, summaryCode } from "../core/playbackSummary";
+import { isDebugLoggingEnabled } from "../core/clientLogs";
 import { getEffectiveSettings } from "./settings";
 import { freshProbeKbps, notePlaybackStarted, speedTestSettled } from "../core/bandwidthProbe";
 import { RECOVERY_FEATURE, type RecoveryEvidence } from "../core/connectionRecovery";
@@ -75,7 +76,7 @@ export type PlaybackPlan = {
   available_qualities: Quality[];
   claims?: { video?: { dolby_vision?: boolean; hdr10?: boolean; hdr10_plus?: boolean; hlg?: boolean }; audio?: { codec?: string; atmos_preserved?: boolean } };
   /** `frame_rate` is the file's, in frames per second (23.976… for film); only read for Stats and diagnostics (#252). */
-  source?: { duration_seconds?: number; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; video_codec?: string; dolby_vision_profile?: number; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
+  source?: { duration_seconds?: number; container?: string; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; video_codec?: string; dolby_vision_profile?: number; dolby_vision_level?: number; dv_bl_compat_id?: number; dv_base_layer_proven?: boolean; bitrate_kbps?: number; dynamic_range?: string; frame_rate?: number };
   /** What the server delivers. `audio_codec` differs from the source when the server converts the audio. */
   effective_recipe?: { bitrate_kbps?: number; width?: number; height?: number; audio_codec?: string; audio_channels?: number; audio_layout?: string; dynamic_range?: string; frame_rate?: number };
   /** Why Silo chose this route, for example `validated_original_playback` or `hls_packaging_required`. */
@@ -84,6 +85,7 @@ export type PlaybackPlan = {
   degradation_warnings?: (string | { code?: string; message?: string })[];
   /** The available_qualities label the plan delivers, from a server with plan_active_quality_v1. */
   active_quality?: string;
+  bandwidth_limit?: { kbps: number; source: string };
 };
 type Decision = { outcome: string; session_id?: string; playback_plan?: PlaybackPlan; terminal?: { message: string; reason: string }; server_features?: string[] };
 
@@ -1102,7 +1104,8 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   // Where the sound goes can change, so that is asked again each time (#464).
   await Promise.all([displayHdrReady(), dtsAudioReady(), soundOutputReady()]);
   if (start === startCount) startedVersions = detail.versions;
-  const capabilities = snapshot(isAudioOnlyFile(version), startAudioTrack(version, audioIndex));
+  const audioOnly = isAudioOnlyFile(version);
+  const capabilities = snapshot(audioOnly, startAudioTrack(version, audioIndex));
   logDisplayOutput(capabilities, session);
   const buffering = {
     // A current speed-test reading (core/bandwidthProbe), as Android sends it with source "probe".
@@ -1118,6 +1121,70 @@ export async function startPlaybackV3(session: Session, detail: WatchDetail, ver
   await Promise.all([stopsSettled(), summariesSettled()]);
   const decision = await requestV2<Decision>(session, "/playback/start", { method: "POST", body: JSON.stringify(body) });
   noteServerFeatures(session, decision);
+  if (!audioOnly && !session.temporary && isDebugLoggingEnabled()) {
+    const { output, deliveries: { original_http: original } } = body.client_playback_context;
+    const sink = "audio_passthrough" in output ? output.audio_passthrough : undefined;
+    const truehd = sink?.entries.find(entry => entry.codec === "truehd");
+    const plan = decision.playback_plan;
+    const source = plan?.source;
+    // Keep the first decision next to the inputs that produced it. Recovery may change both.
+    // Allowlist fields so the debug log never receives track IDs, media URLs, or terminal messages.
+    console.info("[Hopper] video start decision", {
+      sent: {
+        quality: summaryCode(body.quality_preference),
+        estimateKbps: body.bandwidth_estimate_kbps ?? null,
+        estimateSource: body.bandwidth_estimate_source ?? null,
+        capKbps: body.bandwidth_cap_kbps ?? null,
+        learnedLimit: body.learned_limit,
+        audioIndex: body.audio_track_index ?? null,
+        subtitleIndex: body.subtitle_track_index ?? null
+      },
+      original: {
+        enabled: original.enabled,
+        containers: original.containers,
+        video: original.video_codecs,
+        audio: original.audio_decode_codecs,
+        passthrough: original.audio_passthrough_codecs,
+        trackSelection: original.validated_claims.some(claim => claim === CLIENT_SELECTED_AUDIO_CLAIM),
+        sinkMaxChannels: sink?.max_channels,
+        truehdChannels: truehd?.channel_counts,
+        truehdLayouts: truehd?.layouts,
+        hdrEvidence: output.display.hdr_evidence,
+        hdr10: output.hdr_details.hdr10,
+        hlg: output.hdr_details.hlg,
+        dvClaims: output.hdr_details.dolby_vision_profile_levels?.map(dv => [dv.profile, dv.max_level, dv.bl_compatibility_ids.join("/")].join(":")) ?? []
+      },
+      source: source && {
+        container: summaryCode(source.container),
+        video: summaryCode(source.video_codec),
+        width: source.width,
+        height: source.height,
+        fps: source.frame_rate,
+        bitrateKbps: source.bitrate_kbps,
+        range: summaryCode(source.dynamic_range),
+        dv: source.dolby_vision_profile,
+        dvLevel: source.dolby_vision_level,
+        dvCompatibilityId: source.dv_bl_compat_id,
+        dvBaseLayerProven: source.dv_base_layer_proven,
+        audioIndex: plan?.selected_tracks?.audio?.index,
+        audio: summaryCode(source.audio_codec),
+        channels: source.audio_channels,
+        layout: summaryCode(source.audio_layout),
+        subtitleIndex: plan?.selected_tracks?.subtitle?.index
+      },
+      decision: {
+        outcome: summaryCode(decision.outcome),
+        reason: summaryCode(plan?.decision_reason ?? decision.terminal?.reason),
+        delivery: summaryCode(plan?.delivery),
+        alternateFile: plan?.effective_media_file_id == null ? undefined : String(plan.effective_media_file_id) !== String(body.file_id),
+        range: summaryCode(plan?.effective_recipe?.dynamic_range),
+        bitrateKbps: plan?.effective_recipe?.bitrate_kbps,
+        limitKbps: plan?.bandwidth_limit?.kbps,
+        limitSource: summaryCode(plan?.bandwidth_limit?.source),
+        warnings: degradationCodes(plan).map(summaryCode).filter(Boolean)
+      }
+    });
+  }
   return { plan: requirePlan(decision), playbackAttemptId, planAttemptId: uuid("plan"), capKbps: cap, quality };
 }
 
