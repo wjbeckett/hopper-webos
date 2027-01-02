@@ -265,6 +265,30 @@ describe("in-app YouTube trailer loopback player (#772)", () => {
     unsub();
   });
 
+  it("hands focus to Pause the first time playback is visible, so OK pauses instead of closing", () => {
+    render(false);
+    click(card("youtube"));
+    openService(0);
+    const iframe = frame()!;
+    const post = vi.spyOn(iframe.contentWindow!, "postMessage");
+    sendEvent(iframe.contentWindow, { type: "ready" });
+    // Loading: only Back exists and holds focus.
+    expect(document.activeElement).toBe(modalButton("Back"));
+
+    // Playback starts before the autoplay timer runs out.
+    sendEvent(iframe.contentWindow, { type: "state", code: 1 });
+    expect(document.activeElement).toBe(modalButton("Pause"));
+    click(document.activeElement as HTMLElement);
+    expect(post).toHaveBeenLastCalledWith({ command: "pause" }, VALID_ORIGIN);
+    expect(frame()).not.toBeNull();
+
+    // A viewer who moves back to Back keeps focus there when playback resumes.
+    sendEvent(iframe.contentWindow, { type: "state", code: 2 });
+    modalButton("Back")!.focus();
+    sendEvent(iframe.contentWindow, { type: "state", code: 1 });
+    expect(document.activeElement).toBe(modalButton("Back"));
+  });
+
   it("shows focusable Play without timing out when autoplay is blocked or left cued", () => {
     render(false);
     click(card("youtube"));

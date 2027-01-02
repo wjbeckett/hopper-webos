@@ -65,6 +65,8 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const focusControl = useRef<HTMLButtonElement>(null);
+  // Set once focus has gone to the Play/Pause control for this attempt.
+  const controlFocused = useRef(false);
   const closeRef = useRef(onClose);
   const closing = useRef(false);
   const onPlayRequested = useRef<(() => void) | null>(null);
@@ -224,6 +226,7 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
   useLayoutEffect(() => {
     let cancelled = false;
     playerReadyRef.current = false;
+    controlFocused.current = false;
     setTarget(null);
     if (!navigator.onLine) {
       setView({ kind: "error", message: "The TV is offline.", recoverable: true });
@@ -374,7 +377,15 @@ function Player({ id, onClose }: { id: string; onClose: () => void }) {
 
   useEffect(() => {
     if (covered || higherOverlayPresent()) return;
-    if (view.kind === "ready" || view.kind === "error") focusControl.current?.focus({ preventScroll: true });
+    if (view.kind === "ready" || view.kind === "error") {
+      controlFocused.current = view.kind === "ready";
+      focusControl.current?.focus({ preventScroll: true });
+    } else if (view.kind === "playing" && !controlFocused.current) {
+      // The first time playback is visible, OK should pause it. Focus began on Back while the
+      // player loaded; hand it to Pause once, and leave it wherever the viewer puts it after.
+      controlFocused.current = true;
+      focusControl.current?.focus({ preventScroll: true });
+    }
   }, [view.kind, covered]);
 
   const showControls = !covered;
