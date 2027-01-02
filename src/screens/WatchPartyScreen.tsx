@@ -44,6 +44,7 @@ import {
   managedBySelf,
   memberName,
   partyErrorText,
+  playbackControlRows,
   presenceSummary,
   primaryAction,
   seatOrder,
@@ -575,7 +576,7 @@ function PartyLobby({ session, party, onWatch, onReturnToPlayback, playbackEnded
       {modal === "options" ? (
         <OptionsDialog room={room} caps={caps} busy={busy} canSwitchMode={rights.canSwitchMode} onClose={closeModal}
           onMode={(mode) => void run(() => chooseSelectionMode(mode), "Couldn't change who chooses.")}
-          onPolicy={(policy) => void run(() => setGuestPolicy(policy, policy === "guest_play_pause" ? room.guestsCanSeek : undefined), "Couldn't change who can play and pause.")}
+          onPolicy={(policy, guestsCanSeek) => void run(() => setGuestPolicy(policy, guestsCanSeek), "Couldn't change playback controls.")}
           onReturnToLobby={() => { setModal(null); void run(returnEveryoneToLobby, "Couldn't return everyone to the lobby."); }}
           onEnd={() => setModal("confirm-end")}
           onLeave={() => { if (manages) setModal("confirm-leave"); else leaveParty(); }} />
@@ -664,7 +665,7 @@ function OptionsDialog({ room, caps, busy, canSwitchMode, onClose, onMode, onPol
   canSwitchMode: boolean;
   onClose: () => void;
   onMode: (mode: SelectionMode) => void;
-  onPolicy: (policy: RoomSnapshot["guestControlPolicy"]) => void;
+  onPolicy: (policy: RoomSnapshot["guestControlPolicy"], guestsCanSeek?: boolean) => void;
   onReturnToLobby: () => void;
   onEnd: () => void;
   onLeave: () => void;
@@ -673,7 +674,7 @@ function OptionsDialog({ room, caps, busy, canSwitchMode, onClose, onMode, onPol
   useModalBack(onClose);
   useFirstFocus(first);
   const manages = managedBySelf(room);
-  const policyRows: Array<[RoomSnapshot["guestControlPolicy"], string]> = [["host_only", "Host only"], ["guest_play_pause", "Host and guests"]];
+  const policyRows = playbackControlRows(room, caps?.partyUpgrades === true);
   const modeRows: Array<[SelectionMode, string]> = [["host_pick", "Host chooses"], ["vote", "Everyone votes"]];
   return (
     <div className="details-more-scrim" data-modal="true" onClick={onClose}>
@@ -690,12 +691,13 @@ function OptionsDialog({ room, caps, busy, canSwitchMode, onClose, onMode, onPol
               </button>
             ))}
           </> : null}
-          <div className="party-options-label">Play &amp; pause</div>
-          {policyRows.map(([policy, label], index) => (
-            <button key={policy} ref={index === 0 && !canSwitchMode ? first : undefined} type="button" data-tv-focusable="true" aria-pressed={room.guestControlPolicy === policy}
-              className={`browse-panel-row ${room.guestControlPolicy === policy ? "selected" : ""}`} aria-disabled={busy}
-              onClick={() => { if (!busy && room.guestControlPolicy !== policy) onPolicy(policy); }}>
-              <span>{label}</span>{room.guestControlPolicy === policy ? <span className="browse-panel-check" aria-hidden="true">✓</span> : null}
+          <div className="party-options-label">Playback controls</div>
+          {policyRows.map(({ policy, label, selected, current, detail, guestsCanSeek }, index) => (
+            <button key={policy} ref={index === 0 && !canSwitchMode ? first : undefined} type="button" data-tv-focusable="true" aria-pressed={selected}
+              className={`browse-panel-row ${selected ? "selected" : ""}`} aria-disabled={busy}
+              onClick={() => { if (!busy && !current) onPolicy(policy, guestsCanSeek); }}>
+              {detail ? <span className="browse-panel-row-copy"><span>{label}</span><small>{detail}</small></span> : <span>{label}</span>}
+              {selected ? <span className="browse-panel-check" aria-hidden="true">✓</span> : null}
             </button>
           ))}
           {room.phase === "playing" && caps?.stopPlayback ? (

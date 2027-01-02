@@ -4,7 +4,7 @@
  * (`WatchPartyLobbyPresentation.kt`, `WatchPartyEligibility.kt`), which follow tvOS's
  * `WatchPartyLobbyPolicy`, with Android's English wording. Layout stays in the screen.
  */
-import type { RoomMember, RoomSnapshot, Suggestion, WatchPartyCapabilities } from "../api/watchParty";
+import type { GuestControlPolicy, RoomMember, RoomSnapshot, Suggestion, WatchPartyCapabilities } from "../api/watchParty";
 
 /** Room codes are 8 characters from this alphabet: no 0, 1, I or O. */
 export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -37,6 +37,40 @@ export function confirmedLobby(room: RoomSnapshot): boolean {
 
 export function managedBySelf(room: RoomSnapshot): boolean {
   return room.selfRole === "host" && room.selfCanManageRoom;
+}
+
+export type PlaybackControlRow = {
+  policy: GuestControlPolicy;
+  label: string;
+  selected: boolean;
+  /** Choosing it does nothing: it is what the room already has. */
+  current: boolean;
+  /** Says what choosing the selected row would still add. */
+  detail?: string;
+  /** What to send as `guests_can_seek`; left out, the server clears it. */
+  guestsCanSeek?: boolean;
+};
+
+/**
+ * The host's Playback controls rows, with Android's wording. A server with party upgrades lets
+ * guests seek only if the host grants it (`guests_can_seek`, #785), which choosing the guests' row
+ * does. A room an older client set to `guest_play_pause` hasn't granted it, and its row stays open
+ * to doing so.
+ */
+export function playbackControlRows(room: RoomSnapshot, upgrades: boolean): PlaybackControlRow[] {
+  const guests = room.guestControlPolicy === "guest_play_pause";
+  const ungranted = upgrades && guests && !room.guestsCanSeek;
+  return [
+    { policy: "host_only", label: "Host only", selected: !guests, current: !guests },
+    {
+      policy: "guest_play_pause",
+      label: upgrades && !ungranted ? "Everyone" : "Guests can play and pause",
+      selected: guests,
+      current: guests && !ungranted,
+      ...(ungranted ? { detail: "Select to let guests seek too" } : {}),
+      ...(upgrades ? { guestsCanSeek: true } : {})
+    }
+  ];
 }
 
 export function selfMember(room: RoomSnapshot): RoomMember | undefined {

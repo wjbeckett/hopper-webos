@@ -6341,6 +6341,7 @@ html[data-poster-size="large"] .wide-rail .media-card:focus { transform: scale(1
 .party-lobby-actions { display: grid; justify-items: end; gap: var(--space-12); max-width: 680px; }
 .party-primary { margin-top: 0; }
 .party-hint { color: var(--text-soft); font-size: var(--text-20); text-align: right; }
+.party-options .browse-panel-row-copy { padding: 8px 0; }
 .party-options-label { margin: 6px 12px 0; color: var(--text-dim); font-size: var(--text-20); }
 .browse-panel-row.destructive { color: #ff8a8a; }
 .party-invite { display: flex; align-items: center; gap: var(--space-40); width: min(980px, 86vw); padding: 40px; }

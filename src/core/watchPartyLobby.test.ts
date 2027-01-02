@@ -15,6 +15,7 @@ import {
   lobbyHero,
   lobbyHint,
   normalizeCode,
+  playbackControlRows,
   presenceSummary,
   primaryAction,
   seatOrder,
@@ -278,5 +279,34 @@ describe("a title this profile can't see (#549)", () => {
     expect(lobbyHero(guest).title).toBeNull();
     expect(lobbyBanner(guest, false, true)).toBe("This title isn't available to your profile. Ana will need to pick something else.");
     expect(lobbyBanner(host, true, true)).toBe("This title isn't available to your profile. Choose something else so everyone can watch.");
+  });
+});
+
+describe("playbackControlRows", () => {
+  const picked = (extra: Partial<RoomSnapshot>, upgrades: boolean) => playbackControlRows(room(extra), upgrades);
+
+  it("grants guests seeking with the guests' row, and clears it with Host only", () => {
+    const [host, guests] = picked({}, true);
+    expect(host).toMatchObject({ selected: true, current: true });
+    expect(host.guestsCanSeek).toBeUndefined();
+    expect(guests).toMatchObject({ label: "Everyone", selected: false, current: false, guestsCanSeek: true });
+  });
+
+  it("shows a room that hasn't granted seeking, and leaves its row open to grant it", () => {
+    const guests = picked({ guestControlPolicy: "guest_play_pause" }, true)[1];
+    expect(guests).toMatchObject({ label: "Guests can play and pause", selected: true, current: false, guestsCanSeek: true });
+    expect(guests.detail).toBe("Select to let guests seek too");
+    const granted = picked({ guestControlPolicy: "guest_play_pause", guestsCanSeek: true }, true)[1];
+    expect(granted).toMatchObject({ label: "Everyone", current: true });
+    expect(granted.detail).toBeUndefined();
+  });
+
+  it("sends only the policy to a server without party upgrades", () => {
+    const guests = picked({}, false)[1];
+    expect(guests).toMatchObject({ label: "Guests can play and pause", current: false });
+    expect(guests.guestsCanSeek).toBeUndefined();
+    const granted = picked({ guestControlPolicy: "guest_play_pause" }, false)[1];
+    expect(granted).toMatchObject({ current: true });
+    expect(granted.detail).toBeUndefined();
   });
 });
