@@ -1,10 +1,10 @@
 import { releaseWhenRemoved } from "../core/lazyImage";
 import { hideThemeMusic, showThemeMusic } from "../core/themeMusic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { heroEntry, placeRailItem } from "../navigation/spatial";
 import { getDetailExtras } from "../api/silo";
 import type { DetailExtras, DetailPerson, DetailTrailer } from "../api/silo";
-import { openYoutube } from "../platform/youtube";
+import { YoutubeTrailerPlayer } from "./YoutubeTrailerPlayer";
 import { childTrailers } from "../core/childProfile";
 import type { Session } from "../types";
 
@@ -78,6 +78,48 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
   onPlayLocal: (trailer: DetailTrailer) => void;
 }) {
   const trailers = child ? childTrailers(all) : all;
+  const [selectedYoutube, setSelectedYoutube] = useState<string | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const openerIndex = useRef<number>(-1);
+  useEffect(() => {
+    if (child) {
+      setSelectedYoutube(null);
+      opener.current = null;
+      openerIndex.current = -1;
+    }
+  }, [child]);
+
+  function closeYoutube() {
+    setSelectedYoutube(null);
+    const target = opener.current;
+    const index = openerIndex.current;
+    opener.current = null;
+    openerIndex.current = -1;
+    if (child) return;
+    requestAnimationFrame(() => {
+      if (target && target.isConnected) {
+        target.focus({ preventScroll: true });
+        return;
+      }
+      const cards = Array.from(document.querySelectorAll<HTMLElement>(".detail-trailer-card"));
+      const fallback = cards.length ? cards[Math.min(Math.max(index, 0), cards.length - 1)] : null;
+      if (fallback) {
+        placeRailItem(fallback);
+        fallback.focus({ preventScroll: true });
+      } else {
+        heroEntry(document)?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function selectTrailer(trailer: DetailTrailer, card: HTMLButtonElement, index: number) {
+    if (trailer.kind !== "youtube") { onPlayLocal(trailer); return; }
+    if (child || !trailer.youtubeKey || selectedYoutube) return;
+    opener.current = card;
+    openerIndex.current = index;
+    setSelectedYoutube(trailer.youtubeKey);
+  }
+
   useEffect(() => {
     if (restoreKey == null) return;
     const frame = requestAnimationFrame(() => {
@@ -98,9 +140,9 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
     <section className="detail-section">
       <h2>Trailers &amp; More</h2>
       <div className="detail-trailer-track" data-slide="true"><div className="rail-strip">
-        {trailers.map(trailer => (
+        {trailers.map((trailer, index) => (
           <button key={trailer.key} type="button" data-tv-focusable="true" className="detail-trailer-card" data-trailer-key={trailer.key}
-            onClick={() => trailer.kind === "youtube" && trailer.youtubeKey ? openYoutube(trailer.youtubeKey) : onPlayLocal(trailer)}>
+            onClick={event => selectTrailer(trailer, event.currentTarget, index)}>
             <span className="detail-trailer-art">
               {trailer.thumbnail ? <img ref={releaseWhenRemoved} src={trailer.thumbnail} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : null}
               {trailer.durationSeconds ? <em>{duration(trailer.durationSeconds)}</em> : null}
@@ -109,6 +151,7 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
           </button>
         ))}
       </div></div>
+      {!child && selectedYoutube && <YoutubeTrailerPlayer id={selectedYoutube} child={child} onClose={closeYoutube} />}
     </section>
   );
 }

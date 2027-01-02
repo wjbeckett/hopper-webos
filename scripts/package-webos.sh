@@ -8,7 +8,8 @@ npm run build
 mkdir -p release
 rm -f release/*.ipk
 # The second path bundles the companion-pairing JS service into the IPK.
-ares-package -o release dist services/pairing
+PAIRING_DIR=services/pairing
+ares-package -o release dist "$PAIRING_DIR"
 
 echo
 echo "Created:"

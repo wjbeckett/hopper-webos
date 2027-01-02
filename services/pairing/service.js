@@ -6,6 +6,7 @@
 // It also carries phone remote control (SiloControl, control.js): the
 // control* methods below, with events pushed to the app's subscription.
 // And Report a Problem's log share (logshare.js): the logShare* methods at the end.
+// And in-app YouTube trailers (trailer.js, #772): the subscription-only trailerOpen method.
 // Node 12 safe: no optional chaining, no nullish coalescing.
 var Service = require("webos-service");
 var net = require("net");
@@ -245,6 +246,63 @@ svc.register("logShareOpen", function (message) {
   if (shareSubscriber && shareSubscriber.uniqueToken === message.uniqueToken) {
     shareSubscriber = null;
     logShare.close();
+  }
+});
+
+// ---- In-app YouTube trailer loopback page (trailer.js, #772)
+
+var trailer = require("./trailer");
+var trailerSubscriber = null;
+var trailerSeq = 0;
+var trailerId = null;
+var trailerServer = trailer.createTrailerServer({
+  onClosed: function (reason, sessionId) {
+    if (trailerId !== sessionId) return;
+    var subscriber = trailerSubscriber;
+    trailerSubscriber = null;
+    trailerId = null;
+    if (subscriber) {
+      try { subscriber.respond({ returnValue: true, closed: reason }); } catch (e) { /* cancelled */ }
+    }
+  }
+});
+
+// trailerOpen({ subscribe: true }) -> { port, path }, later { closed: reason }.
+// Subscription-only, never takes a video ID, and independent of pairing, control and log share.
+svc.register("trailerOpen", function (message) {
+  if (!message.isSubscription) {
+    message.respond({ returnValue: false, errorText: "subscribe is required" });
+    return;
+  }
+  trailerSeq += 1;
+  var sessionId = trailerSeq;
+  var token = message.uniqueToken;
+  var previous = trailerSubscriber;
+  trailerSubscriber = message;
+  trailerId = sessionId;
+  if (previous && previous.uniqueToken !== token) {
+    try { previous.respond({ returnValue: true, closed: "superseded" }); } catch (e) { /* cancelled */ }
+  }
+  trailerServer.open(sessionId, function (err, opened) {
+    if (trailerId !== sessionId || trailerSubscriber !== message) return;
+    if (err) {
+      trailerSubscriber = null;
+      trailerId = null;
+      try { message.respond({ returnValue: false, errorText: String(err.message || "bind_failed") }); } catch (e) { /* cancelled */ }
+      return;
+    }
+    try { message.respond({ returnValue: true, port: opened.port, path: opened.path }); } catch (e) {
+      trailerSubscriber = null;
+      trailerId = null;
+      trailerServer.close(sessionId);
+    }
+  });
+}, function (message) {
+  if (trailerSubscriber && trailerSubscriber.uniqueToken === message.uniqueToken) {
+    var closingId = trailerId;
+    trailerSubscriber = null;
+    trailerId = null;
+    trailerServer.close(closingId);
   }
 });
 

@@ -70,7 +70,7 @@ const SERVICE_CREDITS: Array<{ name: string; description: string; notice?: strin
   { name: "Rotten Tomatoes", description: "Critic and audience scores shown on titles, when your server provides them." },
   { name: "Common Sense Media & MDBList", description: "Suggested minimum viewer ages, when your server provides them." },
   { name: "OpenSubtitles, SubDL & Subsource", description: "Subtitle search results, found through your server." },
-  { name: "YouTube", description: "Trailer thumbnails. Trailers open in the YouTube app." }
+  { name: "YouTube", description: "Trailer thumbnails and playback. A trailer you select plays in YouTube's own player inside Hopper, so the YouTube app isn't needed. The TV serves the player page to itself and YouTube delivers the video." }
 ];
 
 /** Android TV's six categories (#334, Theatre Glass). */
