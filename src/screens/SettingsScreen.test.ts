@@ -19,7 +19,7 @@ vi.mock("../api/playbackConnection", () => ({
   resetLearnedLimit: vi.fn()
 }));
 vi.mock("../core/bandwidthProbe", () => ({
-  runManualSpeedTest: vi.fn(async () => ({ kbps: 1000, lowerBound: false, bytes: 1, durationMs: 1000, saved: true }))
+  runManualSpeedTest: vi.fn(async () => ({ kbps: 1000, lowerBound: false, bytes: 1, durationMs: 1000, report: "accepted" }))
 }));
 vi.mock("../platform/remoteControl", async importOriginal => ({
   ...await importOriginal<typeof import("../platform/remoteControl")>(),
@@ -150,6 +150,24 @@ it("ends a Test speed still running when Settings closes, so it keeps nothing (#
   expect(cancel).toHaveBeenCalledTimes(1);
   // afterEach unmounts again: give it a root to unmount.
   root = createRoot(host);
+});
+
+it.each([
+  [{ lowerBound: true, report: "accepted" }, "Faster than 1 Mbps", null],
+  [{ lowerBound: false, report: "accepted" }, "1 Mbps", null],
+  [{ lowerBound: false, report: "refused" }, "1 Mbps", "Silo didn't accept this result, so playback doesn't use it."],
+  [{ lowerBound: false, report: "unsent" }, "1 Mbps", "Couldn't send the speed test to the server. The next start still uses it."]
+] as const)("shows a Test speed result (%j)", async (result, shown, message) => {
+  vi.mocked(runManualSpeedTest).mockResolvedValueOnce({ kbps: 1000, bytes: 1, durationMs: 1000, ...result });
+  await show([], { probe: "https://silo.example/api/v2/playback/bandwidth-probe", connectionSpeed: true });
+  await category("playback");
+  await act(async () => row("playback-connection-speed")!.click());
+  await frame();
+  const text = host.textContent ?? "";
+  expect(text).toContain(shown);
+  expect(text.includes("Faster than 1 Mbps")).toBe(result.lowerBound);
+  if (message) expect(text).toContain(message);
+  else expect(text).not.toContain("Silo didn't accept");
 });
 
 it("shows Outline Color only when the Text Outline effect is enabled", async () => {

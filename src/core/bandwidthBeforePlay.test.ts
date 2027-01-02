@@ -7,10 +7,10 @@ let finish: (() => void) | null = null;
 const measure = (kbps: number, lowerBound = false) => ({ kbps, lowerBound, bytes: 1, durationMs: 1_000 });
 const measureSpeed = vi.fn((_session: Session, _mode: string, _target: number | null, control: SpeedTestControl) => new Promise<ReturnType<typeof measure>>(resolve => {
   control.started = performance.now();
-  control.cut = () => { control.wasCut = true; resolve(measure(400, true)); };
+  control.cut = () => resolve(measure(400, true));
   finish = () => resolve(measure(30_000));
 }));
-const reportSpeed = vi.fn(async () => true);
+const reportSpeed = vi.fn(async () => "accepted");
 
 vi.mock("../api/playback", () => ({
   recoveryFeatureOn: () => true,

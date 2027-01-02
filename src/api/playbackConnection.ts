@@ -64,7 +64,14 @@ export async function resetLearnedLimit(session: Session): Promise<void> {
   if (!response.ok && response.status !== 204) throw await responseError("/playback/connection/learned-limit", response);
 }
 
-export type SpeedTestResult = SpeedMeasurement & { saved: boolean };
+/**
+ * What became of a report: Silo stored it, Silo answered and refused it, or it never got an answer
+ * (the request failed in transport). A reading is kept for starts when it was stored or never
+ * answered, and never when Silo refused it (the spec's "Reporting").
+ */
+export type SpeedReport = "accepted" | "refused" | "unsent";
+
+export type SpeedTestResult = SpeedMeasurement & { report: SpeedReport };
 
 /**
  * Lets the caller end a running test (core/bandwidthProbe): `started` is when the request went out;
@@ -72,7 +79,7 @@ export type SpeedTestResult = SpeedMeasurement & { saved: boolean };
  * two windows after the ramp-up is cut once it has, and gives up after CUT_GRACE_MS); `cancel()`
  * ends it with nothing, so it throws SpeedTestCancelled and no reading is made of it.
  */
-export type SpeedTestControl = { started?: number; cut?: () => void; cancel?: () => void; wasCut?: boolean; cancelled?: boolean };
+export type SpeedTestControl = { started?: number; cut?: () => void; cancel?: () => void; cancelled?: boolean };
 
 export class SpeedTestCancelled extends Error {
   constructor() { super("The speed test was cancelled."); this.name = "SpeedTestCancelled"; }
@@ -108,7 +115,6 @@ export async function measureSpeed(session: Session, mode: SpeedMode, targetKbps
     if (!cutRequested || origin == null || meter.stopped) return;
     meter.advanceTo(elapsed());
     if (meter.stopped || meter.countedWindows < CUT_FLOOR_WINDOWS) return;
-    if (control) control.wasCut = true;
     meter.cut(elapsed());
     stopReading();
   };
@@ -117,6 +123,7 @@ export async function measureSpeed(session: Session, mode: SpeedMode, targetKbps
   if (control) {
     control.cut = () => {
       cutRequested = true;
+      window.clearTimeout(graceTimer);
       cutIfReady();
       if (!meter.stopped) graceTimer = window.setTimeout(() => { cancelled = true; abort.abort(); stopReading(); }, CUT_GRACE_MS);
     };
@@ -159,11 +166,8 @@ export async function measureSpeed(session: Session, mode: SpeedMode, targetKbps
   return measurement;
 }
 
-/**
- * Tells Silo a measurement (`manual` for the viewer's Test speed). True when the server stored it.
- * A failed report is not a failed test: the reading stands for the next start either way.
- */
-export async function reportSpeed(session: Session, measurement: SpeedMeasurement, manual: boolean): Promise<boolean> {
+/** Tells Silo a measurement (`manual` for the viewer's Test speed). */
+export async function reportSpeed(session: Session, measurement: SpeedMeasurement, manual: boolean): Promise<SpeedReport> {
   const report = {
     kbps: Math.min(MAX_KBPS, Math.max(MIN_KBPS, measurement.kbps)),
     bytes: measurement.bytes,
@@ -178,8 +182,8 @@ export async function reportSpeed(session: Session, measurement: SpeedMeasuremen
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(report)
     });
-    return posted.ok || posted.status === 204;
+    return posted.ok || posted.status === 204 ? "accepted" : "refused";
   } catch {
-    return false;
+    return "unsent";
   }
 }

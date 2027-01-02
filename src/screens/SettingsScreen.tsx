@@ -968,7 +968,8 @@ export function SettingsScreen({
       const result = await runManualSpeedTest(session, control);
       if (speedTest.current !== control) return;
       setLocalSpeed(`${result.lowerBound ? "Faster than " : ""}${rateLabel(result.kbps)} · measured just now on this connection`);
-      if (!result.saved) setTestMessage("Couldn't save the speed test to the server. The next start still uses it.");
+      if (result.report === "refused") setTestMessage("Silo didn't accept this result, so playback doesn't use it.");
+      else if (result.report === "unsent") setTestMessage("Couldn't send the speed test to the server. The next start still uses it.");
       try { setConnection(await getPlaybackConnection(session)); } catch { /* keep the last reading */ }
     } catch {
       // Settings closed while it ran: nothing to show, and nothing was kept.

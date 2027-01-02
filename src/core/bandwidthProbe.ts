@@ -20,7 +20,8 @@ import type { Session } from "../types";
  *   87 Mbps from one run to the next (#792). So a reading that is not proven by the target and is
  *   well below the last one kept (or has none to compare with) is measured once more after a pause,
  *   and the higher of the two is kept: a slow link reads the same twice, and a slow stretch does not
- *   decide the next week of starts. Test speed (the accurate test, 10 s) keeps its reading too.
+ *   decide the next week of starts. Test speed (the accurate test, 10 s) keeps its reading too. A
+ *   reading Silo refused is not kept (the one it replaced stands); one that got no answer is.
  */
 const PROBE_START_DELAY_MS = 5_000;
 const PLAYBACK_START_QUIET_MS = 60_000;
@@ -86,7 +87,9 @@ export function notePlaybackHeadroom(session: Session, headroomKbps: number, cle
 /** A playback start: the test holds off while media is still loading. */
 export function notePlaybackStarted() { lastPlaybackStart = performance.now(); }
 
-const playing = () => document.querySelector(".player-shell") != null;
+/** A title or a trailer is on screen, or the app is hidden: no test runs, as App's own idle work waits (#792). */
+const playing = () => document.querySelector(".player-shell, .youtube-trailer-player") != null;
+const hidden = () => document.visibilityState !== "visible";
 
 /** What a kept reading stands for: the server's lifetime for one, or a week. */
 function lifetimeFor(settings: { maxAgeSeconds: number | null }): number {
@@ -94,8 +97,22 @@ function lifetimeFor(settings: { maxAgeSeconds: number | null }): number {
 }
 
 /** Keeps a measurement as the reading this server's starts send, under the server the test ran against. */
-function keepReading(session: Session, measurement: SpeedMeasurement, settings: { maxAgeSeconds: number | null; targetKbps: number | null }) {
-  store(session.serverUrl, { kbps: measurement.kbps, at: Date.now(), lifetimeMs: lifetimeFor(settings), targetKbps: settings.targetKbps });
+function keepReading(session: Session, measurement: SpeedMeasurement, settings: { maxAgeSeconds: number | null; targetKbps: number | null }): Reading {
+  const reading = { kbps: measurement.kbps, at: Date.now(), lifetimeMs: lifetimeFor(settings), targetKbps: settings.targetKbps };
+  store(session.serverUrl, reading);
+  return reading;
+}
+
+/**
+ * Puts back the reading a refused one replaced (`previous`, none when there was none), unless
+ * something has changed the reading since (`mine` is no longer what is kept).
+ */
+function restoreReading(session: Session, previous: Reading | undefined, mine: Reading) {
+  const all = readAll();
+  const current = all[session.serverUrl];
+  if (!current || current.at !== mine.at || current.kbps !== mine.kbps) return;
+  if (previous) all[session.serverUrl] = previous; else delete all[session.serverUrl];
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* storage full or blocked */ }
 }
 
 /**
@@ -108,9 +125,34 @@ export function needsConfirmation(first: SpeedMeasurement, targetKbps: number | 
   return lastKbps == null || first.kbps < lastKbps * CONFIRM_BELOW;
 }
 
-/** Whether a Test speed is running, so no automatic test joins it, and when the last one ended. */
+/**
+ * A learned limit is held for this connection, or the server names a retest: the higher of two
+ * tests would make lifting a limit that rebuffering set more likely, so the first test stands. A
+ * read that fails counts as held.
+ */
+async function limitHeld(session: Session): Promise<boolean> {
+  try {
+    const connection = await getPlaybackConnection(session);
+    return connection.learned_limit != null || connection.retest_after != null;
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a Test speed is running, so no automatic test starts or keeps a reading beside it, and when the last one completed. */
 let manualRunning = false;
 let manualEndedAt = Number.NEGATIVE_INFINITY;
+const manualSince = (startedAt: number) => manualRunning || manualEndedAt >= startedAt;
+
+/** The pause before a second test, which another server's launch test ends early (scheduleBandwidthProbe). */
+let pause: { server: string; cancel: () => void } | null = null;
+/** Resolves true when the pause has run its course, false when it was ended early. */
+function pauseFor(server: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const done = window.setTimeout(() => { pause = null; resolve(true); }, CONFIRM_GAP_MS);
+    pause = { server, cancel: () => { window.clearTimeout(done); pause = null; resolve(false); } };
+  });
+}
 
 /**
  * Downloads one quick test, where a playback start can cut it short (speedTestSettled). `keep` runs
@@ -124,23 +166,32 @@ async function quickTest(session: Session, targetKbps: number | null, keep: (mea
   try { return await download; } finally { if (inFlight === test) inFlight = null; }
 }
 
-/** Runs the automatic test now and keeps its reading. Resolves false when the server turned it off. */
-async function runAutomaticTest(session: Session): Promise<boolean> {
+/**
+ * Runs the automatic test now and keeps its reading, unless Silo refuses it. Resolves false when it
+ * did not run: the server turned it off, or a Test speed is running. `second` false never measures
+ * twice (a test for `retest_after`, which answers a learned limit).
+ */
+async function runAutomaticTest(session: Session, { second = true } = {}): Promise<boolean> {
+  if (manualRunning) return false;
   const settings = await bandwidthProbeSettings(session);
   if (!settings.automatic) return false;
   const startedAt = Date.now();
   testStarted.set(session.serverUrl, startedAt);
-  const last = readAll()[session.serverUrl]?.kbps ?? null;
-  // Kept as soon as it is measured, so a start during the pause below plans from it.
-  let best = await quickTest(session, settings.targetKbps, measurement => keepReading(session, measurement, settings));
+  const previous = readAll()[session.serverUrl];
+  let mine: Reading | undefined;
+  // Kept as soon as it is measured, so a start during the pause below plans from it. A Test speed
+  // that is running, or has run since, is the newer reading.
+  const keep = (measurement: SpeedMeasurement) => { if (!manualSince(startedAt)) mine = keepReading(session, measurement, settings); };
+  let best = await quickTest(session, settings.targetKbps, keep);
   let confirmed = false;
-  if (needsConfirmation(best, settings.targetKbps, last)) {
-    await wait(CONFIRM_GAP_MS);
-    // Never while a title plays or loads, or when a Test speed has run since: the first reading stands.
-    if (quietFor() === 0 && !manualRunning && manualEndedAt < startedAt) {
+  if (second && needsConfirmation(best, settings.targetKbps, previous?.kbps ?? null) && !await limitHeld(session)) {
+    // The pause ends early when another server's test is scheduled.
+    const paused = await pauseFor(session.serverUrl);
+    // Never while a title plays or loads, or beside a Test speed: the first reading stands.
+    if (paused && quietFor() === 0 && !manualSince(startedAt)) {
       try {
         const first = best;
-        const again = await quickTest(session, settings.targetKbps, measurement => { if (measurement.kbps > first.kbps) keepReading(session, measurement, settings); });
+        const again = await quickTest(session, settings.targetKbps, measurement => { if (measurement.kbps > first.kbps) keep(measurement); });
         confirmed = true;
         if (again.kbps > best.kbps) best = again;
       } catch (error) {
@@ -148,47 +199,50 @@ async function runAutomaticTest(session: Session): Promise<boolean> {
       }
     }
   }
-  // A Test speed ran meanwhile: its result is the server's latest, and this one does not replace it.
-  if (manualRunning || manualEndedAt >= startedAt) {
-    console.info("[Hopper] automatic speed test not reported, a Test speed ran beside it", { kbps: best.kbps });
+  // A Test speed completed meanwhile: its result is the server's latest, and this one does not replace it.
+  if (manualEndedAt >= startedAt) {
+    console.info("[Hopper] automatic speed test not reported, a Test speed completed beside it", { kbps: best.kbps });
     return true;
   }
-  const saved = await reportSpeed(session, best, false);
-  console.info("[Hopper] automatic speed test", { kbps: best.kbps, lowerBound: best.lowerBound, confirmed, saved });
+  const report = await reportSpeed(session, best, false);
+  // Silo refused it: it is not the reading starts send, so the one it replaced comes back.
+  if (report === "refused" && mine) restoreReading(session, previous, mine);
+  console.info("[Hopper] automatic speed test", { kbps: best.kbps, lowerBound: best.lowerBound, confirmed, report });
   return true;
 }
 
 /**
  * Settings → Test speed: the accurate test (10 s, the rate of its last 3 s), which replaces the
- * reading the next start sends, for the server it ran against. A test that fails or is cancelled
- * (`control.cancel`) throws and keeps nothing. A test of the automatic kind still running is cut
- * first, keeping what it measured.
+ * reading the next start sends, for the server it ran against, unless Silo refuses it. A test that
+ * fails or is cancelled (`control.cancel`) throws and keeps nothing. A test of the automatic kind
+ * still running is cut first, and none starts until this one is over.
  */
 export async function runManualSpeedTest(session: Session, control?: SpeedTestControl): Promise<SpeedTestResult> {
-  // A cancel before the download starts still stops it (measureSpeed looks at `cancelled`).
-  if (control && !control.cancel) control.cancel = () => { control.cancelled = true; };
-  const settings = await bandwidthProbeSettings(session);
-  const test = inFlight;
-  if (test) {
-    test.control.cut?.();
-    await Promise.race([test.done, wait(CUT_SETTLE_MS)]);
-  }
+  // Reserved before the first await, so no automatic test starts in between.
   manualRunning = true;
   try {
+    // A cancel before the download starts still stops it (measureSpeed looks at `cancelled`).
+    if (control && !control.cancel) control.cancel = () => { control.cancelled = true; };
+    const settings = await bandwidthProbeSettings(session);
+    const test = inFlight;
+    if (test) {
+      test.control.cut?.();
+      await Promise.race([test.done, wait(CUT_SETTLE_MS)]);
+    }
     const measurement = await measureSpeed(session, "accurate", null, control);
-    keepReading(session, measurement, settings);
-    const saved = await reportSpeed(session, measurement, true);
-    console.info("[Hopper] manual speed test", { kbps: measurement.kbps, lowerBound: measurement.lowerBound, saved });
-    return { ...measurement, saved };
+    manualEndedAt = Date.now();
+    const report = await reportSpeed(session, measurement, true);
+    if (report !== "refused") keepReading(session, measurement, settings);
+    console.info("[Hopper] manual speed test", { kbps: measurement.kbps, lowerBound: measurement.lowerBound, report });
+    return { ...measurement, report };
   } finally {
     manualRunning = false;
-    manualEndedAt = Date.now();
   }
 }
 
 /** While media plays, or just after a start, the test waits: the time it should wait, else 0. */
 function quietFor(): number {
-  if (playing()) return PLAYBACK_START_QUIET_MS;
+  if (playing() || hidden()) return PLAYBACK_START_QUIET_MS;
   const since = performance.now() - lastPlaybackStart;
   return since < PLAYBACK_START_QUIET_MS ? PLAYBACK_START_QUIET_MS - since : 0;
 }
@@ -219,7 +273,7 @@ export function noteConnectionRead(session: Session, connection: PlaybackConnect
   if (retested.has(key)) return;
   const retest = async () => {
     const wait = quietFor();
-    if (running || wait > 0) { retestTimers.set(server, window.setTimeout(() => void retest(), wait || PROBE_START_DELAY_MS)); return; }
+    if (running || manualRunning || wait > 0) { retestTimers.set(server, window.setTimeout(() => void retest(), wait || PROBE_START_DELAY_MS)); return; }
     retestTimers.delete(server);
     retested.add(key);
     // An ordinary automatic test that started after the deadline already answered it.
@@ -229,7 +283,7 @@ export function noteConnectionRead(session: Session, connection: PlaybackConnect
     }
     running = true;
     try {
-      if (await runAutomaticTest(session)) {
+      if (await runAutomaticTest(session, { second: false })) {
         // One read afterwards adopts what the server now holds (a cleared limit, or none).
         running = false;
         await getPlaybackConnection(session).catch(() => undefined);
@@ -257,9 +311,13 @@ export function checkConnectionAfterPlayback(session: Session) {
 /** Schedules the automatic test for this sign-in, when the reading is missing or too old. */
 export function scheduleBandwidthProbe(session: Session) {
   window.clearTimeout(timer);
+  // Another server's second test, if one waits, gives way: this server's test runs first.
+  if (pause && pause.server !== session.serverUrl) pause.cancel();
   if (freshProbeKbps(session) != null) return;
   const attempt = async () => {
-    if (running || freshProbeKbps(session) != null) return;
+    if (freshProbeKbps(session) != null) return;
+    // Another test or a Test speed is running: try again, so this launch's test is not dropped.
+    if (running || manualRunning) { timer = window.setTimeout(() => void attempt(), PROBE_START_DELAY_MS); return; }
     const wait = quietFor();
     if (wait > 0) {
       timer = window.setTimeout(() => void attempt(), wait);
@@ -275,7 +333,7 @@ export function scheduleBandwidthProbe(session: Session) {
     try {
       const started = Date.now();
       // A deadline already passed: this test answers it, and a read adopts what the server now holds.
-      if (await runAutomaticTest(session) && hold != null && hold <= started) {
+      if (await runAutomaticTest(session, { second: hold == null }) && hold != null && hold <= started) {
         running = false;
         await getPlaybackConnection(session).catch(() => undefined);
       }
@@ -311,11 +369,11 @@ export function checkSpeedBeforePlay(session: Session) {
   if (session.temporary) return;
   const reading = readAll()[session.serverUrl];
   if (reading && Date.now() - reading.at < Math.min(FRESH_FOR_PLAY_MS, reading.lifetimeMs)) return;
-  if (running || quietFor() > 0) return;
+  if (running || manualRunning || quietFor() > 0) return;
   const hold = retestAfter.get(session.serverUrl);
   if (hold != null && hold > Date.now()) return;
   running = true;
-  void runAutomaticTest(session)
+  void runAutomaticTest(session, { second: hold == null })
     .catch(error => console.warn("[Hopper] speed test before play failed", error))
     .finally(() => { running = false; });
 }

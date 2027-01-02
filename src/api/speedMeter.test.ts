@@ -71,6 +71,14 @@ describe("speed meter on links like the reports", () => {
   });
 });
 
+describe("the rate is floored, as the spec's floor(bytes × 8 / (windows × 500))", () => {
+  it("reads 8000.512 kbps as 8000, not 8001", () => {
+    // Two counted windows of 500,000 and 500,064 bytes: 8,000,512 bits over 1,000 ms.
+    const meter = replay([[0, 1_000], [600, 500_000], [1_100, 500_064]], "quick", null, 1_500);
+    expect(meter.result()?.kbps).toBe(8_000);
+  });
+});
+
 describe("a test cut short by a playback start", () => {
   it("keeps the rate of its complete windows as a lower bound", () => {
     const meter = new SpeedMeter("quick", null);

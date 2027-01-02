@@ -115,7 +115,6 @@ describe("measureSpeed", () => {
     await link.run(50, 2_000);
     control.cut?.();
     const measurement = await result;
-    expect(control.wasCut).toBe(true);
     expect(measurement).toMatchObject({ kbps: 50_000, lowerBound: true });
   });
 
@@ -141,6 +140,22 @@ describe("measureSpeed", () => {
     await link.run(50, 500);
     control.cut?.();
     await vi.advanceTimersByTimeAsync(1_600);
+    expect(await settled).toBeInstanceOf(Error);
+  });
+
+  it("a second cut does not leave the first one's give-up timer running", async () => {
+    const link = download();
+    const control: SpeedTestControl = {};
+    const settled = measureSpeed(session, "quick", null, control).catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    control.cut?.();
+    await vi.advanceTimersByTimeAsync(1_000);
+    control.cut?.();
+    // No byte has come. The first cut's timer would give up at 1.5 s; the second's waits until 2.5 s.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(link.state.cancelled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(link.state.cancelled).toBe(true);
     expect(await settled).toBeInstanceOf(Error);
   });
 
@@ -199,19 +214,25 @@ describe("measureSpeed", () => {
 
 describe("reportSpeed", () => {
   afterEach(() => vi.unstubAllGlobals());
+  const measurement = { kbps: 5_000, lowerBound: false, bytes: 1, durationMs: 1_000 };
 
-  it("reports the measurement, manual or not, and says whether the server stored it", async () => {
+  it("reports the measurement, manual or not, and says Silo stored it", async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(reportSpeed(session, { kbps: 90_000, lowerBound: true, bytes: 1_000, durationMs: 1_000.4 }, true)).resolves.toBe(true);
+    await expect(reportSpeed(session, { kbps: 90_000, lowerBound: true, bytes: 1_000, durationMs: 1_000.4 }, true)).resolves.toBe("accepted");
     const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(JSON.parse(String(init.body))).toEqual({ kbps: 90_000, bytes: 1_000, duration_ms: 1_000, transport: "other", manual: true, lower_bound: true });
   });
 
-  it("is false, not an error, when the server refuses it or cannot be reached", async () => {
+  it("says refused when Silo answers and does not store it", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 422 })));
-    await expect(reportSpeed(session, { kbps: 5_000, lowerBound: false, bytes: 1, durationMs: 1_000 }, false)).resolves.toBe(false);
+    await expect(reportSpeed(session, measurement, false)).resolves.toBe("refused");
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503 })));
+    await expect(reportSpeed(session, measurement, false)).resolves.toBe("refused");
+  });
+
+  it("says unsent, not refused, when the request gets no answer", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
-    await expect(reportSpeed(session, { kbps: 5_000, lowerBound: false, bytes: 1, durationMs: 1_000 }, false)).resolves.toBe(false);
+    await expect(reportSpeed(session, measurement, false)).resolves.toBe("unsent");
   });
 });
