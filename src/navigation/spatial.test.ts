@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installKeyboardTracking } from "../platform/keyboard";
 import { candidateScore, focusTopMenuAbove, installSpatialNavigation, navRowEntry, navRowInDirection } from "./spatial";
 
 const box = (x: number, y: number, width = 100, height = 100) => ({ left: x, top: y, width, height, right: x + width, bottom: y + height, x, y, toJSON() { return this; } }) as DOMRect;
@@ -190,6 +191,7 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
     ? `<header class="tv-nav tv-nav-side"><button class="nav-item" data-tv-focusable="true" data-nav-primary="home" aria-current="page">Home</button></header>`
     : `<header class="tv-nav"><button class="nav-item" data-tv-focusable="true" data-nav-primary="home" aria-current="page" data-box="100,20,100,50">Home</button></header>`;
   const show = (layout: Layout, screen: string) => {
+    uninstall();
     place();
     document.body.innerHTML = menu(layout) + screen;
     uninstall = installSpatialNavigation();
@@ -463,6 +465,73 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
       by("corner").focus();
       expect(focusTopMenuAbove()).toBe(layout === "top");
       expect(document.activeElement).toBe(layout === "top" ? sideBar() : by("corner"));
+    });
+  });
+
+  describe("Left in a search field", () => {
+    const field = (attributes: string) => `<main class="content-screen search-screen"><input id="q" ${attributes} data-tv-focusable="true" data-box="300,100,600,60"><div class="library-grid">${btn("s0", "300,220,200,300", 'class="media-card"')}</div></main>`;
+    const inField = (value: string, caret: number) => {
+      const input = by("q") as HTMLInputElement;
+      input.focus();
+      input.value = value;
+      input.setSelectionRange(caret, caret);
+    };
+
+    it("opens the side bar from an empty field, or with the caret at the start, on a fresh press", () => {
+      show("side", field('type="search"'));
+      inField("", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(sideBar());
+      inField("alpha", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(sideBar());
+    });
+
+    it("leaves Left to the caret when there is text before it, and to a held press", () => {
+      show("side", field('type="search"'));
+      inField("alpha", 3);
+      const left = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
+      by("q").dispatchEvent(left);
+      expect(document.activeElement).toBe(by("q"));
+      expect(left.defaultPrevented).toBe(false);
+      inField("alpha", 0);
+      press("ArrowLeft", true);
+      expect(document.activeElement).toBe(by("q"));
+      // A selection is not a collapsed caret.
+      (by("q") as HTMLInputElement).setSelectionRange(0, 2);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+    });
+
+    it("stays out of the top bar layout, forms and fields with no caret position", () => {
+      show("top", field('type="search"'));
+      inField("", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+      show("side", field('type="text"'));
+      inField("", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+      show("side", field('type="email"'));
+      by("q").focus();
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+    });
+
+    it("keeps Left while the TV's keyboard is up", () => {
+      const stop = installKeyboardTracking();
+      try {
+        show("side", field('type="search"'));
+        inField("", 0);
+        document.dispatchEvent(new CustomEvent("keyboardStateChange", { detail: { visibility: true } }));
+        press("ArrowLeft");
+        expect(document.activeElement).toBe(by("q"));
+        document.dispatchEvent(new CustomEvent("keyboardStateChange", { detail: { visibility: false } }));
+        press("ArrowLeft");
+        expect(document.activeElement).toBe(sideBar());
+      } finally {
+        stop();
+      }
     });
   });
 

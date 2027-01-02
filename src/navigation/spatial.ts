@@ -1,6 +1,7 @@
 import { gridColumns, showInPaintWindow } from "./gridWindow";
 import { focusFromPointer } from "./pointer";
 import { motionReduced, scrollBehavior } from "../core/reduceMotion";
+import { virtualKeyboardVisible } from "../platform/keyboard";
 export type Direction = "left" | "right" | "up" | "down";
 
 const directionKeys: Record<string, Direction> = {
@@ -638,11 +639,32 @@ export function focusSidebar() {
  * Left stops at the edge.
  */
 function sidebarTakesLeft(current: HTMLElement) {
-  if (!document.querySelector(".tv-nav-side")) return false;
-  if (current.closest(".tv-nav, .player-shell, [data-modal='true'], .browse-panel-scrim, [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [aria-modal='true']")) return false;
-  if (document.querySelector("[data-modal='true'], .browse-panel-scrim")) return false;
+  if (!sidebarMayTakeLeft(current)) return false;
   if (current instanceof HTMLTextAreaElement || current instanceof HTMLSelectElement || current.isContentEditable) return false;
   return !(current instanceof HTMLInputElement) || ["button", "submit", "reset", "checkbox", "radio", "image"].includes(current.type);
+}
+
+/**
+ * A search field (`type="search"`, Search's) is the one text field that opens the side bar: a fresh
+ * Left with the caret collapsed at its start, an empty field included, when the TV's keyboard is
+ * not up. With text before the caret Left moves it, and a held Left never opens the bar. Forms
+ * keep Left, and a field whose type has no caret position (selectionStart null) does too.
+ */
+function searchFieldTakesLeft(current: HTMLElement, repeat: boolean) {
+  if (repeat || !(current instanceof HTMLInputElement) || current.type !== "search" || virtualKeyboardVisible()) return false;
+  try {
+    if (current.selectionStart !== 0 || current.selectionEnd !== 0) return false;
+  } catch {
+    return false;
+  }
+  return sidebarMayTakeLeft(current);
+}
+
+/** The places where the side bar can take Left at all: a page that shows it, not the player, a dialog or a menu. */
+function sidebarMayTakeLeft(current: HTMLElement) {
+  if (!document.querySelector(".tv-nav-side")) return false;
+  if (current.closest(".tv-nav, .player-shell, [data-modal='true'], .browse-panel-scrim, [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [aria-modal='true']")) return false;
+  return !document.querySelector("[data-modal='true'], .browse-panel-scrim");
 }
 
 /** For a screen that keeps its arrows to itself: a Left it has nowhere to send opens the side bar, if a fresh press. */
@@ -1483,7 +1505,13 @@ export function installSpatialNavigation() {
     // fields by geometry (below) instead of jumping to the nav or a card.
     if (current instanceof HTMLInputElement && current.closest(".profile-form") && (direction === "left" || direction === "right")) return;
     if (current instanceof HTMLInputElement && current.type !== "button" && !current.closest(".profile-form")) {
-      if (direction === "left" || direction === "right") return;
+      if (direction === "left" || direction === "right") {
+        if (direction === "left" && searchFieldTakesLeft(current, event.repeat)) {
+          focusSidebar();
+          event.preventDefault();
+        }
+        return;
+      }
       // A search-style field: Down goes to the first result and Up to the top bar (not the side bar, #623). On a form
       // with neither (sign-in, sign-up, server address) the fields are reached by geometry
       // below; swallowing the key there left the D-pad stuck in the first field.

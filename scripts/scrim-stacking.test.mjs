@@ -1,59 +1,83 @@
-// jsdom lays nothing out, so the stacking is read from the stylesheet. The real thing was also
-// checked in desktop Chrome with elementFromPoint (see the pull request for #623).
+// jsdom lays nothing out, so this reads src/styles.css: for an element with the given classes it
+// takes the z-index of the rule that wins (most classes in the selector, then the last in the
+// file). It checks the order of the fixed layers in the stylesheet, not what a browser paints;
+// the painting was checked in desktop Chrome with elementFromPoint (see the pull request for #623).
+// Selectors with a descendant or child part, and rules inside @media, are not read.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-const blocks = Array.from(styles.matchAll(/([^{}]+)\{([^{}]*)\}/g), match => ({ selector: match[1].trim(), body: match[2] }));
+const blocks = Array.from(styles.matchAll(/([^{}]+)\{([^{}]*)\}/g), (match, index) => ({ selector: match[1].trim(), body: match[2], index }));
 const declaration = (body, property) => body.match(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+)`))?.[1].trim();
-const blockOf = selector => blocks.filter(block => block.selector === selector).map(block => block.body).join(";");
 
-const BAR = Number(declaration(blockOf(".tv-nav"), "z-index"));
-const SIDE = blockOf('html[data-nav-layout="side"]');
+/** The z-index an element with exactly these classes gets. */
+function zOf(...classes) {
+  let best;
+  for (const { selector, body, index } of blocks) {
+    for (const part of selector.split(",").map(text => text.trim())) {
+      if (!/^(\.[\w-]+)+$/.test(part)) continue;
+      const wanted = part.slice(1).split(".");
+      if (!wanted.every(name => classes.includes(name))) continue;
+      const value = declaration(body, "z-index");
+      if (value === undefined) continue;
+      if (!best || wanted.length > best.specificity || (wanted.length === best.specificity && index > best.index)) best = { specificity: wanted.length, index, value };
+    }
+  }
+  return best ? Number(best.value) : NaN;
+}
 
-describe("dimming layers and the side bar (#623)", () => {
-  it("lifts them above the bar while a side bar is on the page", () => {
-    const lifted = Number(declaration(SIDE, "--scrim-z"));
-    expect(BAR).toBeGreaterThan(0);
-    expect(lifted).toBeGreaterThan(BAR);
-    // Below the channel list and the Devices picker, as they were, and below the phone approval,
-    // the PIN, the screensaver and the notices.
-    expect(lifted).toBeLessThan(Number(declaration(blockOf(".channel-list-scrim"), "z-index")));
-    expect(lifted).toBeLessThan(Number(declaration(blockOf(".screensaver"), "z-index")));
+describe("stacking of the dimming layers and the menu bars (#623)", () => {
+  const bar = zOf("tv-nav");
+  const dialog = zOf("details-more-scrim");
+
+  it("puts the dimming layers above the menu bar, whichever layout it is in", () => {
+    expect(bar).toBe(100);
+    expect(dialog).toBeGreaterThan(bar);
+    expect(zOf("card-play-starting")).toBeGreaterThan(bar);
   });
 
-  it("keeps a dialog's notice above it, and below the channel list, in the side bar layout", () => {
-    expect(declaration(blockOf(".connection-notice"), "z-index")).toBe("var(--notice-z, 80)");
-    const notice = Number(declaration(SIDE, "--notice-z"));
-    expect(notice).toBeGreaterThan(Number(declaration(SIDE, "--scrim-z")));
-    expect(notice).toBeLessThan(Number(declaration(blockOf(".channel-list-scrim"), "z-index")));
+  it("puts the connection notice above them, and both below the channel list and the Devices picker", () => {
+    expect(zOf("connection-notice")).toBeGreaterThan(dialog);
+    expect(zOf("connection-notice")).toBeGreaterThan(zOf("card-play-starting"));
+    expect(zOf("connection-notice")).toBeLessThan(zOf("channel-list-scrim"));
+    expect(zOf("channel-list-scrim")).toBeLessThan(zOf("remote-picker"));
   });
 
-  it("leaves the top bar's layers where they were", () => {
-    expect(declaration(blockOf(".details-more-scrim"), "z-index")).toBe("var(--scrim-z, 40)");
-    expect(declaration(blockOf(".card-play-starting"), "z-index")).toBe("var(--scrim-z, 40)");
-    expect(declaration(blockOf(".connection-notice"), "z-index")).toContain(", 80)");
+  it("puts Connection lost over the Devices picker (#526), under the phone question and the PIN", () => {
+    const lost = zOf("details-more-scrim", "connection-lost-scrim");
+    expect(lost).toBeGreaterThan(zOf("remote-picker"));
+    expect(lost).toBeLessThan(zOf("details-more-scrim", "phone-approval-scrim"));
+    expect(lost).toBeLessThan(zOf("household-pin"));
   });
 
-  it("keeps the layers that carry their own z-index above it", () => {
-    expect(declaration(blockOf(".details-more-scrim.phone-approval-scrim"), "z-index")).toBe("950");
-    expect(declaration(blockOf(".household-pin"), "z-index")).toBe("960");
-    expect(declaration(blockOf(".browse-panel-scrim"), "z-index")).toBe("1000");
+  it("keeps the layers that have their own value", () => {
+    expect(zOf("details-more-scrim", "phone-approval-scrim")).toBe(950);
+    expect(zOf("household-pin")).toBe(960);
+    expect(zOf("browse-panel-scrim")).toBe(1000);
+    expect(zOf("screensaver")).toBe(900);
+    expect(zOf("app-notice")).toBe(2000);
   });
 
-  // A new full-screen layer that dims the page and sits below the bar would leave the bar bright.
-  // Those that appear only where no side bar is shown (the player, Watch Party, Settings) are listed.
-  const NO_SIDE_BAR = new Set([".player-hud-picker-scrim", ".subtitle-search-scrim", ".home-sections-scrim.details-more-scrim, .home-sections-scrim .details-more-scrim"]);
+  it("keeps the Home sections dialogs above the editor and its row picker, which no bar is shown with", () => {
+    const over = zOf("home-sections-scrim", "details-more-scrim");
+    expect(over).toBeGreaterThan(zOf("add-row-picker"));
+    expect(zOf("add-row-picker")).toBeGreaterThan(zOf("home-sections-editor"));
+    expect(over).toBeLessThan(dialog);
+  });
 
-  it("has no other full-screen dimming layer under the bar", () => {
+  // A new full-screen layer that dims the page and sits at or below the bar would leave the bar
+  // bright. These appear only where no menu bar is shown (the player, Settings).
+  const NO_BAR = new Set([".player-hud-picker-scrim", ".subtitle-search-scrim", ".home-sections-scrim.details-more-scrim, .home-sections-scrim .details-more-scrim"]);
+
+  it("has no other full-screen dimming layer at or below the bar", () => {
     const low = [];
     for (const { selector, body } of blocks) {
       const fixed = declaration(body, "position") === "fixed";
       const whole = /inset:\s*0(?:[;\s]|$)/.test(body) || ["top", "right", "bottom", "left"].every(side => new RegExp(`${side}:\\s*0(?:px)?\\s*(?:;|$)`).test(body));
       const dims = /background(?:-color)?:\s*rgba\(0,\s*0,\s*0,\s*\.\d+\)/.test(body);
-      const z = declaration(body, "z-index");
-      if (fixed && whole && dims && z && !z.startsWith("var(") && Number(z) <= BAR && !NO_SIDE_BAR.has(selector)) low.push(`${selector} { z-index: ${z} }`);
+      const layer = Number(declaration(body, "z-index"));
+      if (fixed && whole && dims && layer <= bar && !NO_BAR.has(selector)) low.push(`${selector} { z-index: ${layer} }`);
     }
     expect(low).toEqual([]);
   });
