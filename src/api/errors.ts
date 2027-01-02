@@ -32,6 +32,7 @@ type ApiErrorFields = {
   status: number;
   code?: string;
   detail?: string;
+  fieldCode?: string;
   retryAfterSeconds?: number;
   /** Replaces the sentence for the status, where the request gives it another meaning (a wrong password). */
   message?: string;
@@ -45,6 +46,7 @@ export class ApiError extends PlainError {
   readonly code?: string;
   /** The server's own explanation. Shown only through `refusalText`, for actions whose refusals need it. */
   readonly detail?: string;
+  readonly fieldCode?: string;
   readonly retryAfterSeconds?: number;
 
   constructor(fields: ApiErrorFields) {
@@ -54,6 +56,7 @@ export class ApiError extends PlainError {
     this.status = fields.status;
     this.code = fields.code;
     this.detail = fields.detail;
+    this.fieldCode = fields.fieldCode;
     this.retryAfterSeconds = fields.retryAfterSeconds;
   }
 }
@@ -75,13 +78,13 @@ type ProblemBody = {
   message?: unknown;
   detail?: unknown;
   error?: unknown;
-  errors?: Array<{ detail?: unknown }>;
+  errors?: Array<{ detail?: unknown; code?: unknown }>;
 };
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 
 /** The code and explanation in an error body: a v2 problem document, or the older `{ error }` and `{ message }`. */
-function readProblem(body: string): { code?: string; detail?: string } {
+function readProblem(body: string): { code?: string; detail?: string; fieldCode?: string } {
   let problem: ProblemBody | null;
   try { problem = JSON.parse(body) as ProblemBody | null; } catch { return {}; }
   if (!problem || typeof problem !== "object") return {};
@@ -90,6 +93,7 @@ function readProblem(body: string): { code?: string; detail?: string } {
   const detail = text(problem.detail);
   const field = text(Array.isArray(problem.errors) ? problem.errors[0]?.detail : undefined);
   return {
+    fieldCode: text(Array.isArray(problem.errors) ? problem.errors[0]?.code : undefined),
     // The last segment of the problem's type; "about:blank" names none.
     code: (type && type !== "about:blank" ? type.split(/[/#]/).pop() : undefined) || text(problem.code) || text(nested?.code),
     detail: text(problem.message) ?? text(nested?.message) ?? text(problem.error)
@@ -104,10 +108,12 @@ const loggedPath = (path: string) => path.replace(/([?&](?:q|query|token|st)=)[^
 /** An ApiError from its parts, written to the client log with everything the server said. */
 export function apiError(path: string, status: number, body = "", extra: Pick<ApiErrorFields, "code" | "message" | "retryAfterSeconds"> = {}): ApiError {
   const problem = readProblem(body);
-  const error = new ApiError({ ...extra, path, status, code: extra.code ?? problem.code, detail: problem.detail });
+  const error = new ApiError({ ...extra, path, status, code: extra.code ?? problem.code, detail: problem.detail, fieldCode: problem.fieldCode });
   // "Not there" is an ordinary answer to many questions (is this a favorite?), so it is no warning.
   const log = status === 404 ? console.info : console.warn;
-  log("[Hopper] request failed", { path: loggedPath(path), status, code: error.code, detail: error.detail ?? (body.slice(0, 300) || undefined) });
+  const liveControl = /^\/tv\/(?:sessions(?:\/|$)|channels\/[^/]+\/session$)/.test(path);
+  log("[Hopper] request failed", { path: loggedPath(path), status, code: error.code,
+    detail: liveControl ? undefined : error.detail ?? (body.slice(0, 300) || undefined) });
   return error;
 }
 
@@ -125,8 +131,7 @@ export function retryAfter(response: Response): number | undefined {
 /** The ApiError for an answer that isn't a success. */
 export async function responseError(path: string, response: Response, message?: string): Promise<ApiError> {
   const body = await response.text().catch(() => "");
-  const wait = Number(response.headers.get("Retry-After"));
-  return apiError(path, response.status, body, { message, retryAfterSeconds: wait > 0 ? wait : undefined });
+  return apiError(path, response.status, body, { message, retryAfterSeconds: retryAfter(response) });
 }
 
 /** The server refused this sign-in for good. */

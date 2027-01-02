@@ -1,12 +1,11 @@
 /**
- * Live TV (Silo's `/tv` routes, #583): the channels the server builds from its own library.
- * Tuner and playlist channels are not asked for (`mode=scheduled`; #585).
+ * Live TV through Silo's native viewer routes.
  */
 import type { Session } from "../types";
 import { errorStatus } from "./errors";
 import { requestV2, serverImageUrl } from "./silo";
 
-export type TvChannel = { id: string; number?: string; name: string; logoUrl?: string };
+export type TvChannel = { id: string; number?: string; name: string; logoUrl?: string; live?: boolean };
 
 export type TvSummary = {
   type?: string;
@@ -54,7 +53,7 @@ export type TvGuidePage = {
   serverTime: number;
 };
 
-type NativeChannel = { id: string; number?: string; name: string; logo_url?: string };
+type NativeChannel = { id: string; number?: string; name: string; logo_url?: string; mode?: string };
 type NativeProgram = { id: string; start_at: string; end_at: string; title: string; subtitle?: string; season_number?: number; episode_number?: number; rating?: string; is_new?: boolean; media_item_id?: string };
 type NativeSummary = { type?: string; title?: string; series_title?: string; season_number?: number; episode_number?: number; year?: number; runtime?: number; content_rating?: string; genres?: string[]; overview?: string; backdrop_url?: string; poster_url?: string };
 type NativeCell = { start_at: string; end_at: string; status: string; program?: NativeProgram; block?: { start_at: string; end_at: string; program_count: number } };
@@ -70,13 +69,12 @@ type NativeGuide = {
 };
 
 /**
- * Whether this profile is offered Live TV: the server has it on, allows this profile, and builds
- * channels from its library. An older server has no such route (404) and shows no trace of it.
+ * Whether this profile is offered Live TV: the server has it on, allows this profile, and supports scheduled or live channels. An older server has no such route (404) and shows no trace of it.
  */
 export async function getTvAvailable(session: Session): Promise<boolean> {
   try {
     const capability = await requestV2<{ state: string; allowed: boolean; supported_modes?: string[] }>(session, "/tv/capabilities");
-    return capability.state === "available" && capability.allowed === true && (capability.supported_modes ?? []).includes("scheduled");
+    return capability.state === "available" && capability.allowed === true && (capability.supported_modes ?? []).some(mode => mode === "scheduled" || mode === "live");
   } catch (cause) {
     if (errorStatus(cause) === 404) return false;
     throw cause;
@@ -84,7 +82,7 @@ export async function getTvAvailable(session: Session): Promise<boolean> {
 }
 
 function toChannel(session: Session, channel: NativeChannel): TvChannel {
-  return { id: channel.id, number: channel.number, name: channel.name, logoUrl: serverImageUrl(session, channel.logo_url) };
+  return { id: channel.id, number: channel.number, name: channel.name, live: channel.mode === "live", logoUrl: serverImageUrl(session, channel.logo_url) };
 }
 
 function programCell(session: Session, program: NativeProgram, summary?: NativeSummary): TvCell {
@@ -124,7 +122,7 @@ export async function getTvGuide(session: Session, start: number, end: number, o
   let timezone = "UTC";
   let serverTime = 0;
   const query = (from: number, extra: string) =>
-    `/tv/guide?mode=scheduled&include=summary&backdrop_width=640&start=${new Date(from).toISOString()}&end=${new Date(end).toISOString()}${extra}`;
+    `/tv/guide?include=summary&backdrop_width=640&start=${new Date(from).toISOString()}&end=${new Date(end).toISOString()}${extra}`;
   let cursor = "";
   do {
     const place = cursor ? `&cursor=${encodeURIComponent(cursor)}` : `&offset=${offset}`;
@@ -160,43 +158,52 @@ export type TvOnNow = { channel: TvChannel; title?: string; end?: number; now?: 
 
 type NativeOnNowProgram = { program: NativeProgram; summary?: NativeSummary };
 type NativeOnNow = {
-  items: Array<{ channel: NativeChannel; now?: NativeOnNowProgram; next?: NativeOnNowProgram }>;
+  items: Array<{ channel: NativeChannel; now?: NativeOnNowProgram | null; next?: NativeOnNowProgram | null }>;
   page?: { has_more: boolean; next_cursor?: string };
+  position?: { offset: number; total: number; previous_cursor?: string };
+  lineup_revision?: string;
   server_time?: string;
-  timezone?: string;
 };
 
-export type TvOnNowPage = { items: TvOnNow[]; serverTime: number; timezone?: string };
+export type TvOnNowPage = {
+  items: TvOnNow[];
+  serverTime: number;
+  offset: number;
+  total: number;
+  revision?: string;
+  next?: string;
+  previous?: string;
+};
 
-/** Every channel in guide order, with its program now and next. `art` asks for the cards' pictures. */
-export async function readTvOnNow(session: Session, art = false): Promise<TvOnNowPage> {
-  const items: TvOnNow[] = [];
-  let cursor = "";
-  let serverTime = 0;
-  let timezone: string | undefined;
-  do {
-    const page = await requestV2<NativeOnNow>(session, `/tv/on-now?mode=scheduled&limit=100${art ? "&backdrop_width=640" : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
-    // Every page of one read is for the first page's instant.
-    if (!serverTime && page.server_time) serverTime = Date.parse(page.server_time);
-    timezone ??= page.timezone;
-    for (const item of page.items) {
+type OnNowPlace = { cursor: string } | { around: string } | { offset: number } | { channelId: string };
+
+/** One bounded page in lineup order, including live channels without programme data. */
+export async function readTvOnNow(session: Session, art: boolean, place: OnNowPlace): Promise<TvOnNowPage> {
+  const query = new URLSearchParams({ limit: art ? "48" : "50" });
+  if (art) query.set("backdrop_width", "640");
+  if ("cursor" in place) query.set("cursor", place.cursor);
+  else if ("around" in place) query.set("around", place.around);
+  else if ("channelId" in place) query.set("channel_id", place.channelId);
+  else query.set("offset", String(place.offset));
+  const page = await requestV2<NativeOnNow>(session, `/tv/on-now?${query}`);
+  return {
+    items: page.items.map(item => {
       const now = item.now ? programCell(session, item.now.program, item.now.summary) : undefined;
-      items.push({
+      return {
         channel: toChannel(session, item.channel),
         title: now ? now.summary?.seriesTitle || now.summary?.title || now.title : undefined,
         end: now?.end,
         now,
         next: item.next ? programCell(session, item.next.program, item.next.summary) : undefined
-      });
-    }
-    cursor = page.page?.has_more ? page.page.next_cursor ?? "" : "";
-  } while (cursor);
-  return { items, serverTime, timezone };
-}
-
-/** Every channel in guide order, with its program now. */
-export async function getTvOnNow(session: Session): Promise<TvOnNow[]> {
-  return (await readTvOnNow(session)).items;
+      };
+    }),
+    serverTime: Date.parse(page.server_time ?? ""),
+    offset: page.position?.offset ?? ("offset" in place ? place.offset : 0),
+    total: page.position?.total ?? page.items.length,
+    revision: page.lineup_revision,
+    next: page.page?.has_more ? page.page.next_cursor : undefined,
+    previous: page.position?.previous_cursor
+  };
 }
 
 export type TvTune =
@@ -213,13 +220,18 @@ export type TvTune =
     slotEndAt: number;
     serverTime: number;
   }
+  | { status: "session_required"; title?: string; checkAfterMs: number }
   | { status: "unavailable"; retryAfter: number };
 
-type NativeTune = { status: string; server_time: string; file_id?: string; media_item_id?: string; start_position_seconds?: number; slot_end_at?: string; program?: { id: string; title: string }; retry_after_seconds?: number };
+type NativeTune = { status: string; server_time: string; file_id?: string; media_item_id?: string; start_position_seconds?: number; slot_end_at?: string; program?: { id: string; title: string; end_at?: string }; retry_after_seconds?: number };
 
 /** What the profile gets on a channel now. It starts nothing. */
 export async function tuneTvChannel(session: Session, channelId: string): Promise<TvTune> {
   const tune = await requestV2<NativeTune>(session, `/tv/channels/${encodeURIComponent(channelId)}/tune`, { method: "POST" });
+  if (tune.status === "session_required") {
+    const endsIn = Date.parse(tune.program?.end_at ?? "") - Date.parse(tune.server_time);
+    return { status: "session_required", title: tune.program?.title, checkAfterMs: endsIn > 0 ? Math.min(300_000, endsIn + 400) : 300_000 };
+  }
   const fileId = Number(tune.file_id);
   if (tune.status !== "on_air" || !Number.isInteger(fileId) || fileId <= 0 || !tune.media_item_id || !tune.program || !tune.slot_end_at) {
     return { status: "unavailable", retryAfter: tune.retry_after_seconds ?? 300 };

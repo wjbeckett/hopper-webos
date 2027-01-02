@@ -48,7 +48,7 @@ import { RowReturn } from "./navigation/rowReturn";
 import { CardPlayStarting } from "./components/CardPlayStarting";
 import { firstEpisodeOfSeason, nextEpisodeAfter } from "./core/episodeNavigation";
 import { publishRailsChanged } from "./core/watchState";
-import { publishTvChange } from "./core/tvChanges";
+import { publishTvChange, publishTvSessionEnd } from "./core/tvChanges";
 import { leftForOnDeck, onDeckReturn, onDeckStart } from "./core/onDeckPick";
 import { keptWatching } from "./core/nextStart";
 import { loadCardOverlays } from "./core/cardOverlayStore";
@@ -292,6 +292,7 @@ export default function App() {
   const [signedOutOf, setSignedOutOf] = useState("");
   // Goes up when the server answers again after a screen failed to load; screens are keyed on it.
   const [connectionEpoch, setConnectionEpoch] = useState(0);
+  const stopLiveChannel = useRef<() => void>(undefined);
   const liveTvAvailable = useLiveTvAvailable(session, connectionEpoch);
   // On Now or the guide (#660): the view last chosen on this TV, as on Android TV.
   const liveTvView = useLiveTvView();
@@ -437,7 +438,7 @@ export default function App() {
 
   useEffect(() => {
     if (!session) return;
-    return connectEventsSocket(session, publishRailsChanged, publishTvChange);
+    return connectEventsSocket(session, publishRailsChanged, publishTvChange, publishTvSessionEnd);
   }, [session]);
 
   // Phone remote control (#155): a Silo phone app on the same network can control playback and
@@ -1203,6 +1204,7 @@ export default function App() {
    * background, its profiles' data on the TV is cleared and its session ended on the server.
    */
   function signOutAccount(signedIn: Session) {
+    if (session?.serverUrl === signedIn.serverUrl && session.userId === signedIn.userId) stopLiveChannel.current?.();
     // The registry's tokens (a refresh may have replaced the ones this screen holds), copied so a
     // request still running on the old session object can't change what the logout sends.
     const ended: Session = { ...(serverRegistry.sessionFor(signedIn.serverUrl, signedIn.userId) ?? signedIn), serverUrl: signedIn.serverUrl };
@@ -1627,6 +1629,7 @@ export default function App() {
 
   function activateProfile(profile: SiloProfile, profileToken?: string) {
     if (!session) return;
+    stopLiveChannel.current?.();
     forgetPlaces();
     const nextSession: Session = {
       ...session,
@@ -1916,7 +1919,7 @@ export default function App() {
   // key, full screen and in the corner of the guide (#662), so its player plays on between the two.
   const channelLayer = route.name === "channel" && (!route.corner || cornerKept(section)) ? (
     <SleepCarryScope key={`channel ${[session.serverUrl, session.userId, session.profileId].join(" ")}`}>
-      <LiveChannelScreen session={session} channel={route.channel} corner={route.corner === true} view={liveTvView === "on_now" ? "on_now" : "guide"}
+      <LiveChannelScreen session={session} stopRef={stopLiveChannel} channel={route.channel} corner={route.corner === true} view={liveTvView === "on_now" ? "on_now" : "guide"}
         onChannel={channel => setRoute({ name: "channel", channel })}
         onCorner={() => setRoute(current => current.name === "channel" ? { ...current, corner: true } : current)}
         onExpand={() => setRoute(current => current.name === "channel" ? { ...current, corner: false } : current)}

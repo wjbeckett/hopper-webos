@@ -4,7 +4,7 @@ import type { Session } from "../types";
 const PROTOCOL = "silo.events.v2";
 /** `tv` is Live TV's (#671). A server without it refuses that channel alone and keeps the others. */
 const CHANNELS = ["user_state", "catalog", "tv"];
-/** The `tv` events that say the guide may have changed. `tv.session_ended` is a live session's, which Hopper doesn't start. */
+/** The `tv` events that say the guide may have changed. */
 const TV_CHANGES = ["tv.guide_changed", "tv.collections_changed"];
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -16,11 +16,13 @@ const MAX_BACKOFF_MS = 30_000;
 export type SignalKind = "catch-up" | "change";
 export type RealtimeSignal = (kind: SignalKind) => void;
 
+export type TvSessionEnd = (id: string, reason?: string) => void;
+
 type SocketFrame = {
   type?: string;
   channel?: string;
   event?: string;
-  data?: { profile_id?: string } | null;
+  data?: { profile_id?: string; session_id?: string; reason?: string } | null;
 };
 
 /**
@@ -28,7 +30,7 @@ type SocketFrame = {
  * can't say whether a schedule changed while the socket was away, and each change to the guide.
  * None of it reaches `onSignal`, so Home doesn't reload for Live TV.
  */
-export function connectEventsSocket(session: Session, onSignal: RealtimeSignal, onTvChange?: () => void): () => void {
+export function connectEventsSocket(session: Session, onSignal: RealtimeSignal, onTvChange?: () => void, onTvSessionEnd?: TvSessionEnd): () => void {
   let disposed = false;
   let socket: WebSocket | undefined;
   let retryTimer: number | undefined;
@@ -112,6 +114,7 @@ export function connectEventsSocket(session: Session, onSignal: RealtimeSignal, 
       if (reconnect) signal("catch-up");
     };
     socket.onmessage = (event) => {
+      if (disposed) return;
       let frame: SocketFrame;
       try {
         frame = JSON.parse(String(event.data)) as SocketFrame;
@@ -120,6 +123,9 @@ export function connectEventsSocket(session: Session, onSignal: RealtimeSignal, 
       }
       if (frame.channel === "tv") {
         if (frame.type === "snapshot" || TV_CHANGES.includes(frame.event ?? "")) onTvChange?.();
+        else if (frame.event === "tv.session_ended" && typeof frame.data?.session_id === "string") {
+          onTvSessionEnd?.(frame.data.session_id, frame.data.reason);
+        }
         return;
       }
       if (frame.type === "subscribed" || frame.type === "snapshot") {
