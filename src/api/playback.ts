@@ -314,6 +314,10 @@ export type ElementAudioTrack = { language?: string | null; label?: string | nul
  * are matched by language (ISO 639-1 and 639-2 alike). Several tracks in one language are told
  * apart by the player's label against Silo's title, then by the codec (webOS 22 lists only the
  * tracks it can decode, so a TrueHD track is left out), then by their order within that language;
+ * a TrueHD track counts as listed when passthrough is on, unless the player's count only agrees
+ * without it: an LG C1 (webOS 6) listed three of a file's four tracks, TrueHD left out even with
+ * passthrough on (#761), so the tracks are also tried without their TrueHD ones, and a TrueHD
+ * track that the player doesn't list is matched to nothing;
  * tracks with no language (or "und") count as one language of their own. When that finds nothing,
  * the lists are matched by position (Silo's every track, else the ones the TV can decode) if the
  * counts agree and every language given on both sides agrees track for track, as with a player
@@ -327,14 +331,17 @@ export function elementAudioTrack(tracks: Array<Pick<AudioTrack, "index" | "code
   const playable = (track: Pick<AudioTrack, "codec">) => { const codec = (track.codec ?? "").toLowerCase(); return DIRECT_PLAY_AUDIO.includes(codec) || (codec === "dts" && dtsDirectPlay()) || (codec === "truehd" && truehdPassthrough()); };
   const all = tracks.map((track, i) => ({ track, i }));
   const decodable = all.filter(({ track }) => playable(track));
+  // The same, for a player that leaves TrueHD out although passthrough is on.
+  const listable = decodable.filter(({ track }) => (track.codec ?? "").toLowerCase() !== "truehd");
   if (element.length === 1) {
     if (tracks.length === 1) return 0;
-    return decodable.length === 1 && decodable[0].i === position ? 0 : null;
+    const only = decodable.length === 1 ? decodable : listable.length === 1 ? listable : null;
+    return only && only[0].i === position ? 0 : null;
   }
   const elementKeys = element.map(track => subtitleLanguageKey(track.language));
   const fileKeys = tracks.map(track => subtitleLanguageKey(track.language));
   const byPosition = () => {
-    for (const list of [all, decodable]) {
+    for (const list of [all, decodable, listable]) {
       if (list.length !== element.length) continue;
       if (!list.every(({ i }, at) => fileKeys[i] == null || elementKeys[at] == null || fileKeys[i] === elementKeys[at])) continue;
       const at = list.findIndex(({ i }) => i === position);
@@ -370,7 +377,9 @@ function byLanguage(tracks: Array<Pick<AudioTrack, "codec" | "title" | "embedded
   const open = candidates.filter(i => !taken.has(i));
   const unpaired = sameLanguage.filter(({ i }) => !paired.has(i));
   // By order within the language, among what labels left: of every track, else of the ones the TV can decode.
-  for (const list of [unpaired, unpaired.filter(({ track }) => playable(track))]) {
+  // The last list is the same without the TrueHD tracks, for a player that leaves them out with passthrough on.
+  const decodableHere = unpaired.filter(({ track }) => playable(track));
+  for (const list of [unpaired, decodableHere, decodableHere.filter(({ track }) => (track.codec ?? "").toLowerCase() !== "truehd")]) {
     if (list.length !== open.length) continue;
     const at = list.findIndex(({ i }) => i === position);
     return at >= 0 ? open[at] : null;
