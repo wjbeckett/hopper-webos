@@ -613,6 +613,33 @@ export function focusSidebar() {
   if (target) focusElement(target);
 }
 
+/**
+ * Side bar layout (#623): whether a Left that has nowhere to go from `current` may open the side
+ * bar. The top bar never takes Left from content, so without the side bar this is false. The player, dialogs,
+ * menus and the sort or filter panels keep Left, and so do controls that use it themselves: a text
+ * field moves its caret, a range or a select changes its value. The caller steps along the row
+ * first and asks only at its start, then opens the bar on a fresh press (`focusSidebar`); a held
+ * Left stops at the edge.
+ */
+function sidebarTakesLeft(current: HTMLElement) {
+  if (!document.querySelector(".tv-nav-side")) return false;
+  if (current.closest(".tv-nav, .player-shell, [data-modal='true'], .browse-panel-scrim, [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [aria-modal='true']")) return false;
+  if (document.querySelector("[data-modal='true'], .browse-panel-scrim")) return false;
+  if (current instanceof HTMLTextAreaElement || current instanceof HTMLSelectElement || current.isContentEditable) return false;
+  return !(current instanceof HTMLInputElement) || ["button", "submit", "reset", "checkbox", "radio", "image"].includes(current.type);
+}
+
+/** One step along a row of controls; from its first control, a fresh Left opens the side bar. */
+function stepAlong(current: HTMLElement, items: HTMLElement[], direction: Direction, repeat: boolean) {
+  if (focusAdjacent(current, items, direction) || direction !== "left" || !sidebarTakesLeft(current)) return;
+  if (!repeat) focusSidebar();
+}
+
+/** The other control is on `from`'s row: their heights overlap by a third of the shorter one. */
+function onSameRow(from: DOMRect, other: DOMRect) {
+  return Math.min(from.bottom, other.bottom) - Math.max(from.top, other.top) > Math.min(from.height, other.height) / 3;
+}
+
 function navigateSidebar(current: HTMLElement, direction: Direction, repeat: boolean) {
   const sidebar = current.closest(".tv-nav-side");
   if (!sidebar) return false;
@@ -774,7 +801,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
 
   if (current.matches(".browse-dropdown-trigger")) {
     if (direction === "left" || direction === "right") {
-      focusAdjacent(current, toolbarItems, direction);
+      stepAlong(current, toolbarItems, direction, repeat);
       return true;
     }
     if (direction === "up" && navItems.length) {
@@ -795,7 +822,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
 
   if (current.matches(".browse-shuffle")) {
     if (direction === "left" || direction === "right") {
-      focusAdjacent(current, toolbarItems, direction);
+      stepAlong(current, toolbarItems, direction, repeat);
       return true;
     }
     if (direction === "up" && navItems.length) {
@@ -808,7 +835,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
 
   if (current.matches(".library-filter-row [data-tv-focusable='true']")) {
     if (direction === "left" || direction === "right") {
-      focusAdjacent(current, filters, direction);
+      stepAlong(current, filters, direction, repeat);
       return true;
     }
     if (direction === "up") {
@@ -1262,8 +1289,10 @@ export function installSpatialNavigation() {
       const target = direction === "down"
         ? heroStops[at + 1] ?? heroEntry(hero)
         : direction === "up" && at > 0 ? heroStops[at - 1] : null;
-      // Left and Right stay put, as before.
+      // Right stays put, as before, and so does Left, but for a fresh one from the overview or the
+      // translate button in the side bar layout, which opens the bar. The stars use Left themselves.
       if (target) focusElement(target);
+      else if (direction === "left" && !event.repeat && !current.matches(".rating-stars") && sidebarTakesLeft(current)) focusSidebar();
       event.preventDefault();
       return;
     }
@@ -1292,7 +1321,7 @@ export function installSpatialNavigation() {
     // Left and Right stay on the season buttons and stop at the ends of the row.
     if (current.matches(".season-tab") && (direction === "left" || direction === "right")) {
       const row = current.closest<HTMLElement>(".season-tabs");
-      focusAdjacent(current, focusables(".season-tab").filter(tab => row?.contains(tab)), direction);
+      stepAlong(current, focusables(".season-tab").filter(tab => row?.contains(tab)), direction, event.repeat);
       event.preventDefault();
       return;
     }
@@ -1412,6 +1441,7 @@ export function installSpatialNavigation() {
           .map(candidate => ({ candidate, score: candidateScore(from, candidate.getBoundingClientRect(), direction) }))
           .sort((a, b) => a.score - b.score)[0];
         if (next && Number.isFinite(next.score)) focusElement(next.candidate);
+        else if (direction === "left" && !event.repeat && sidebarTakesLeft(current)) focusSidebar();
         event.preventDefault();
         return;
       }
@@ -1488,6 +1518,18 @@ export function installSpatialNavigation() {
       .filter(candidate => candidate !== current && !candidate.closest(".tv-nav-side"))
       .map(candidate => ({ candidate, score: candidateScore(from, candidate.getBoundingClientRect(), direction) }))
       .sort((a, b) => a.score - b.score)[0];
+    // Side bar layout: Left from the first control of a row opens the bar. The nearest control to
+    // the left counts only when it is on this row, not up or down the page (a grid's first card with
+    // a tab above and to its left) and not in a row of controls (below).
+    if (direction === "left" && sidebarTakesLeft(current)) {
+      const beside = target && Number.isFinite(target.score) && !target.candidate.closest("[data-nav-row='true']")
+        && onSameRow(from, target.candidate.getBoundingClientRect());
+      if (!beside) {
+        if (!event.repeat) focusSidebar();
+        event.preventDefault();
+        return;
+      }
+    }
     if (target && Number.isFinite(target.score)) {
       // Rows of controls (data-nav-row) are entered from above or below, never from the side: Left
       // from the first release card on Calendar stays put rather than jumping to the week's chevron.

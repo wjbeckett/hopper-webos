@@ -461,7 +461,7 @@ export function TopNav({
         if (!side) return;
         const previous = event.relatedTarget;
         exitArmed.current = false;
-        if (previous instanceof HTMLElement && previous.closest(".content-screen") && !event.currentTarget.contains(previous)) {
+        if (previous instanceof HTMLElement && previous.closest("main") && !event.currentTarget.contains(previous)) {
           origin.current = { control: previous, mediaId: previous.dataset.mediaId, row: previous.closest(".rail-track, .library-grid, .collection-grid") };
         }
       }}
