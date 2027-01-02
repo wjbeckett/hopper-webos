@@ -114,7 +114,7 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
 
   function selectTrailer(trailer: DetailTrailer, card: HTMLButtonElement, index: number) {
     if (trailer.kind !== "youtube") { onPlayLocal(trailer); return; }
-    if (child || selectedYoutube) return;
+    if (child || !trailer.youtubeKey || selectedYoutube) return;
     opener.current = card;
     openerIndex.current = index;
     setSelectedYoutube(trailer.youtubeKey);

@@ -72,7 +72,7 @@ describe("YouTube, which no limit reaches", () => {
     const row = sources["../components/DetailSections.tsx"];
     expect(row).not.toContain("openYoutube");
     expect(row).toContain("const trailers = child ? childTrailers(all) : all;");
-    expect(row).toContain("if (child || selectedYoutube) return;");
+    expect(row).toContain("if (child || !trailer.youtubeKey || selectedYoutube) return;");
     expect(sources["../components/YoutubeTrailerPlayer.tsx"]).toContain("if (child) return null;");
   });
 });
