@@ -7,13 +7,18 @@ import { HOLD_LIMIT_MS, remotePlayerPort, type PlayerSample, type RemoteStartOut
 import { PlayerScreen } from "./PlayerScreen";
 import { registerRemotePlayer } from "../control/hub";
 import { NetworkError } from "../api/connection";
+import * as connection from "../api/connection";
 import { invalidateWatchDetail, PlaybackRefused } from "../api/playback";
 import { createGroupControls, registerGroupControls } from "../core/remoteGroupControl";
 import type { RemoteOperationRequest, RemoteSnapshot } from "../api/remotePlayback";
+import type { RoomSnapshot } from "../api/watchParty";
+import { RoomPlaybackBinding, type RoomPlayerPort } from "../core/roomPlaybackBinding";
+import type { TransportCommand } from "../api/watchPartySocket";
+import type { PartyPlayback } from "./playerWatchParty";
 
 const server = vi.hoisted(() => ({
   starts: [] as unknown[][],
-  replans: [] as Array<{ position: number; tracks: unknown; answer: () => void; fail: () => void }>,
+  replans: [] as Array<{ operation: string; position: number; tracks: unknown; answer: (id?: string) => void; fail: () => void }>,
   stops: [] as string[],
   refuseStop: false,
   /** The next start's failure. */
@@ -28,6 +33,22 @@ const server = vi.hoisted(() => ({
 }));
 /** hls.js, as far as the player uses it: the test says when the manifest is parsed. */
 const hls = vi.hoisted(() => ({ parsed: [] as Array<() => void> }));
+const partyHarness = vi.hoisted(() => ({
+  room: null as Partial<RoomSnapshot> | null,
+  port: null as RoomPlayerPort | null
+}));
+
+vi.mock("../core/watchParty", async original => ({
+  ...await original<object>(),
+  currentParty: () => partyHarness.room ? { room: partyHarness.room } : null
+}));
+vi.mock("./playerWatchParty", async original => ({
+  ...await original<object>(),
+  usePartyBinding: (party: PartyPlayback | undefined, port: RoomPlayerPort) => {
+    if (party) partyHarness.port = port;
+    return { binding: { current: null }, lines: [] };
+  }
+}));
 
 function plan(id: string, position: number) {
   return { protocol_version: 3, plan_id: id, plan_attempt_key: `k${id}`, session_id: "S1", delivery: server.delivery, stream: { url: `/s/${id}.mp4`, protocol: server.protocol }, timeline: { source_start_seconds: position, player_start_seconds: 0, timeline_offset_seconds: position, can_seek_anywhere: false, seek_restoration: "source_position", seek_window_start_seconds: position, seek_window_end_seconds: null }, selected_tracks: { audio: { id: "file:1:audio:0", index: 0 } }, subtitle: { mode: "off", inventory: server.inventory }, available_qualities: [] };
@@ -63,8 +84,8 @@ vi.mock("../api/playback", async original => ({
     if (!server.holdStarts) return Promise.resolve(answer);
     return new Promise(resolve => { server.answerStart = () => resolve(answer); });
   }),
-  replanPlaybackV3: vi.fn((_session: unknown, _state: unknown, _operation: string, position: number, _quality: string, tracks: unknown) => new Promise((resolve, reject) => {
-    server.replans.push({ position, tracks, fail: () => reject(new Error("refused")), answer: () => resolve({ plan: plan("moved", position), playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
+  replanPlaybackV3: vi.fn((_session: unknown, state: { plan: { session_id: string } }, operation: string, position: number, _quality: string, tracks: unknown) => new Promise((resolve, reject) => {
+    server.replans.push({ operation, position, tracks, fail: () => reject(new Error("refused")), answer: (id = "moved") => resolve({ plan: { ...plan(id, position), session_id: state.plan.session_id }, playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
   })),
   stopPlayback: vi.fn((_session: unknown, id: string) => { server.stops.push(id); return server.refuseStop ? Promise.reject(new Error("refused")) : Promise.resolve(); })
 }));
@@ -93,7 +114,7 @@ const port = () => remotePlayerPort()!;
 const controls = () => host!.querySelector(".player-chrome")!.classList.contains("visible");
 const playButton = () => host!.querySelector(".player-chrome button.primary")?.getAttribute("aria-label");
 
-async function open(remote?: Partial<RemoteStartRequest>) {
+async function open(remote?: Partial<RemoteStartRequest>, party?: PartyPlayback) {
   localStorage.clear();
   invalidateWatchDetail();
   server.starts.length = server.replans.length = server.stops.length = 0;
@@ -122,7 +143,7 @@ async function open(remote?: Partial<RemoteStartRequest>) {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const request = remote ? { attemptId, contentId: "m1", fileId: 1, position: 600, paused: false, joining: false, outcome, ...remote } : undefined;
-  await act(async () => { root!.render(createElement(PlayerScreen, { session, item: { Id: "m1", Name: "A Film", Type: "Movie" } as SiloItem, onBack, remote: request })); });
+  await act(async () => { root!.render(createElement(PlayerScreen, { session, item: { Id: "m1", Name: "A Film", Type: "Movie" } as SiloItem, onBack, remote: request, party })); });
   await settle();
 }
 /** The TV's player reports the new stream. */
@@ -138,6 +159,241 @@ async function close() {
   root = host = undefined;
 }
 afterEach(async () => { await close(); vi.unstubAllGlobals(); onBack.mockClear(); outcome.mockClear(); });
+
+describe("a room-held native HLS reanchor (#624)", () => {
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("webOS");
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    partyHarness.room = { roomId: "room", phase: "playing", playbackState: "waiting", isPaused: true, selectionRevision: 1, selectedFileId: "1", members: [] };
+    setup = { protocol: "hls", delivery: "transcode" };
+    await open(undefined, { roomId: "room", revision: 1, fileId: 1 });
+    await load();
+    await run(() => partyHarness.port!.seekTo(60));
+    expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    await run(server.replans[0].answer);
+  });
+
+  afterEach(() => {
+    partyHarness.room = partyHarness.port = null;
+    vi.spyOn(navigator, "userAgent", "get").mockRestore();
+    vi.mocked(HTMLMediaElement.prototype.canPlayType).mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("keeps readiness pending and restarts the same file at the room's target", async () => {
+    await tick(19_750);
+    expect(server.starts).toHaveLength(1);
+    expect(partyHarness.port!.observe().seekPending).toBe(true);
+    await tick(500);
+    expect(server.starts).toHaveLength(2);
+    expect(server.starts[1][2]).toMatchObject({ file_id: 1 });
+    expect(server.starts[1][6]).toBe(60);
+    expect(media.paused).toBe(true);
+    expect(partyHarness.port!.observe().seekPending).toBe(true);
+    await settle();
+    expect(hls.parsed.length).toBeGreaterThan(0);
+    await tick(25_250);
+    expect(server.replans.map(replan => replan.position)).toEqual([60, 60]);
+  });
+
+  it("clears readiness once the replacement buffers at the target and stays paused", async () => {
+    await load();
+    vi.spyOn(video(), "buffered", "get").mockReturnValue({ length: 1, start: () => 0, end: () => 6 });
+    await tick(30_000);
+    expect(server.starts).toHaveLength(1);
+    expect(media.paused).toBe(true);
+    expect(partyHarness.port!.observe()).toMatchObject({ seekPending: false, sourcePositionSeconds: 60 });
+  });
+
+  it("accepts movement when a resumed stream has already passed the paused landing window", async () => {
+    await load();
+    vi.spyOn(video(), "buffered", "get").mockReturnValue({ length: 1, start: () => 0, end: () => 30 });
+    partyHarness.room!.playbackState = "playing";
+    partyHarness.room!.isPaused = false;
+    media.time = 4;
+    await run(() => partyHarness.port!.setPlaying(true));
+    const clock = setInterval(() => { if (!media.paused) media.time += 0.25; }, 250);
+    try {
+      await tick(13_000);
+      expect(server.starts).toHaveLength(1);
+      expect(partyHarness.port!.observe()).toMatchObject({ seekPending: false, sourcePositionSeconds: 77 });
+    } finally {
+      clearInterval(clock);
+    }
+  });
+
+  function holdReconnect() {
+    let reconnect: (() => void) | undefined;
+    const wait = vi.spyOn(connection, "onceReachable").mockImplementation(callback => {
+      reconnect = callback;
+      return () => { reconnect = undefined; };
+    });
+    server.startError = new NetworkError();
+    return { wait, reconnect: () => reconnect?.() };
+  }
+
+  function roomBinding() {
+    const ready = vi.fn(() => true);
+    const stateReport = vi.fn(() => true);
+    const binding = new RoomPlaybackBinding({
+      snapshot: () => partyHarness.room as RoomSnapshot | null,
+      connection: () => ({ epoch: 1, writable: true }),
+      attachEcho: () => ({ epoch: 1, sessionId: "S1" }),
+      clockOffsetMs: () => 0,
+      checkClockContinuity: () => undefined,
+      attachSession: () => true,
+      stateReport,
+      ready,
+      buffering: () => true,
+      transportRequest: () => false
+    }, partyHarness.port!, {
+      monotonicNowMs: () => performance.now(),
+      wallNowMs: () => performance.now(),
+      schedule: (callback, ms) => {
+        const timer = setInterval(() => { clearInterval(timer); callback(); }, Math.max(1, ms));
+        return () => clearInterval(timer);
+      }
+    });
+    binding.tick();
+    ready.mockClear();
+    stateReport.mockClear();
+    const seek = (positionSeconds: number, overrides: Partial<TransportCommand> = {}, epoch = 1) => {
+      const now = performance.now();
+      binding.accept({ connectionEpoch: epoch, command: {
+        action: "seek", commandId: String(positionSeconds), positionSeconds, sessionId: "S1",
+        executeAt: new Date(now + 500).toISOString(), issuedAt: new Date(now).toISOString(),
+        selectionRevision: 1, playbackState: "waiting", ...overrides
+      } });
+    };
+    return { binding, seek, ready, stateReport };
+  }
+
+  it("restarts at the latest room seek after a failed restart waits for reconnect", async () => {
+    const retry = holdReconnect();
+    const room = roomBinding();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      expect(partyHarness.port!.observe().sessionId).toBeNull();
+      await run(() => {
+        room.seek(80);
+        room.seek(100);
+        room.seek(120, { sessionId: "unrelated" });
+        room.seek(130, { selectionRevision: 2 });
+        room.seek(140, {}, 0);
+        room.seek(150, { issuedAt: new Date(20_000).toISOString() });
+      });
+      await tick(500);
+      expect(room.ready).not.toHaveBeenCalled();
+      expect(room.stateReport).not.toHaveBeenCalled();
+      await run(retry.reconnect);
+      expect(server.starts.map(args => args[6])).toEqual([0, 60, 100]);
+      expect(server.starts[2][2]).toMatchObject({ file_id: 1 });
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+      expect(partyHarness.port!.observe()).toMatchObject({ sessionId: "S3", seekPending: true });
+      expect(media.paused).toBe(true);
+    } finally {
+      room.binding.dispose();
+      retry.wait.mockRestore();
+    }
+  });
+
+  it.each(["play", "pause"] as const)("keeps a detached recovery seek queued when %s arrives before it executes", async action => {
+    const retry = holdReconnect();
+    const room = roomBinding();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      await run(() => room.seek(100));
+      await tick(250);
+      const playbackState = action === "play" ? "playing" : "paused";
+      partyHarness.room!.playbackState = playbackState;
+      partyHarness.room!.isPaused = action === "pause";
+      await run(() => room.seek(110, { action, playbackState }));
+      await tick(750);
+      expect(room.ready).not.toHaveBeenCalled();
+      expect(room.stateReport).not.toHaveBeenCalled();
+      await run(retry.reconnect);
+      expect(server.starts.map(args => args[6])).toEqual([0, 60, 100]);
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    } finally {
+      room.binding.dispose();
+      retry.wait.mockRestore();
+    }
+  });
+
+  it("uses the latest room target when leaving a detached player", async () => {
+    const retry = holdReconnect();
+    const room = roomBinding();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      await run(() => room.seek(100));
+      await tick(6_500);
+      expect(partyHarness.port!.observe()).toMatchObject({ sessionId: null, sourcePositionSeconds: 0 });
+      await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaStop", bubbles: true })));
+      expect(onBack).toHaveBeenCalledWith(100, expect.anything());
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    } finally {
+      room.binding.dispose();
+      retry.wait.mockRestore();
+    }
+  });
+
+  it.each([false, true])("hands a pending room reanchor to decoder recovery (selection changed: %s)", async selectionChanged => {
+    await tick(20_250);
+    expect(server.starts.map(args => args[6])).toEqual([0, 60]);
+    await settle();
+    expect(hls.parsed.length).toBeGreaterThan(0);
+    await run(() => partyHarness.port!.seekTo(100));
+    Object.defineProperty(video(), "error", { value: { code: 3, message: "decode failure" } });
+    await fire("error");
+    await settle();
+    expect(server.replans.map(({ operation, position }) => [operation, position])).toEqual([
+      ["seek_reanchor", 60], ["seek_reanchor", 100], ["failure_recovery", 100]
+    ]);
+    if (selectionChanged) partyHarness.room!.selectionRevision = 2;
+    hls.parsed.length = 0;
+    await run(() => server.replans[2].answer("recovered"));
+    await run(() => server.replans[1].answer("obsolete"));
+    expect(server.replans).toHaveLength(3);
+    expect(hls.parsed).toHaveLength(selectionChanged ? 0 : 2);
+    expect(partyHarness.port!.observe().sourcePositionSeconds).toBe(selectionChanged ? 60 : 100);
+  });
+
+  it.each(["lobby", "selection", "file", "another room"])("cancels a waiting restart if the room changes to %s", async change => {
+    const retry = holdReconnect();
+    const room = roomBinding();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      await run(() => room.seek(100));
+      if (change === "lobby") partyHarness.room!.phase = "lobby";
+      else if (change === "selection") partyHarness.room!.selectionRevision = 2;
+      else if (change === "file") partyHarness.room!.selectedFileId = "2";
+      else partyHarness.room!.roomId = "another-room";
+      await tick(500);
+      await run(retry.reconnect);
+      expect(server.starts.map(args => args[6])).toEqual([0, 60]);
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    } finally {
+      room.binding.dispose();
+      retry.wait.mockRestore();
+    }
+  });
+
+  it.each(["lobby", "selection", "new seek"])("abandons the old watchdog after %s", async change => {
+    if (change === "lobby") partyHarness.room!.phase = "lobby";
+    else if (change === "selection") partyHarness.room!.selectionRevision = 2;
+    else await run(() => partyHarness.port!.seekTo(100));
+    await tick(30_000);
+    expect(server.starts).toHaveLength(1);
+    expect(server.replans.map(replan => replan.position)).toEqual(change === "new seek" ? [60, 100] : [60]);
+  });
+});
 
 describe("a remote start (#526)", () => {
   it.each([["while its group plays", false], ["that opens paused beside the group", true]])("starts paused after a sleep timer that ran out, %s", async (_name, paused) => {

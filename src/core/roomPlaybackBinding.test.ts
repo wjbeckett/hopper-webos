@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "../api/watchParty";
 import type { TransportCommand } from "../api/watchPartySocket";
-import { IDLE_OBSERVATION, preparationReady, titleFinished, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+import { IDLE_OBSERVATION, preparationReady, seekRecoveryMarker, titleFinished, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+import { roomReanchorLanded } from "./skipWatch";
 
 const SERVER_AHEAD_MS = 10_000;
 
@@ -132,6 +133,56 @@ describe("RoomPlaybackBinding", () => {
     expect(h.state.obs.playWhenReady).toBe(false);
   });
 
+  it("retargets a detached restart at execute_at and accepts the waiting command again after reattach", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    h.state.obs = { ...h.state.obs, sessionId: null, seekRecoverySessionId: "s1" };
+    const command = h.command({
+      commandId: "seek1", sessionId: "s1", action: "seek", positionSeconds: 600, playbackState: "waiting",
+      issuedAt: new Date(h.now() + SERVER_AHEAD_MS).toISOString()
+    });
+    h.binding.accept({ command, connectionEpoch: 1 });
+    h.advance(450);
+    expect(h.seeks).toEqual([]);
+    h.advance(100);
+    expect(h.seeks).toEqual([600]);
+    expect(h.sent.some(message => message.type === "ready")).toBe(false);
+
+    h.state.obs = { ...h.state.obs, sessionId: "s2", seekRecoverySessionId: undefined };
+    h.state.echo = { epoch: 1, sessionId: "s2" };
+    h.binding.accept({ command: { ...command, sessionId: "s2" }, connectionEpoch: 1 });
+    h.advance(500);
+    expect(h.seeks).toEqual([600, 600]);
+    expect(h.sent).toContainEqual({ type: "ready", position: 600, isPaused: true, commandId: "seek1" });
+  });
+
+  it("keeps the recovery marker while a restart waits for the server and while its request is pending", () => {
+    expect(seekRecoveryMarker("s1", true, false, true)).toBe("s1");
+    expect(seekRecoveryMarker("s1", false, true, true)).toBe("s1");
+    expect(seekRecoveryMarker("s1", false, false, true)).toBeUndefined();
+    expect(seekRecoveryMarker("s1", true, true, false)).toBeUndefined();
+  });
+
+  it("carries a seek accepted before reconnect into the restart request that is pending at execute_at", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    const closed = (waiting: boolean, restarting: boolean): RoomPlayerObservation =>
+      ({ ...h.state.obs, sessionId: null, seekRecoverySessionId: seekRecoveryMarker("s1", waiting, restarting, true) });
+    h.state.obs = closed(true, false);
+    h.binding.accept({
+      command: h.command({
+        commandId: "seek1", sessionId: "s1", action: "seek", positionSeconds: 600, playbackState: "waiting",
+        issuedAt: new Date(h.now() + SERVER_AHEAD_MS).toISOString()
+      }),
+      connectionEpoch: 1
+    });
+    // Reachability returns before the seek runs: the wait ends and the replacement request is pending.
+    h.advance(250);
+    h.state.obs = closed(false, true);
+    h.advance(300);
+    expect(h.seeks).toEqual([600]);
+  });
+
   it("seeks to a waiting seek and acknowledges it with the command id", () => {
     const h = harness({ playbackState: "waiting" });
     h.attach();
@@ -151,6 +202,28 @@ describe("RoomPlaybackBinding", () => {
     h.state.obs = { ...h.state.obs, seekPending: true };
     h.advance(1_000);
     expect(h.sent.filter(s => s.type === "ready").length).toBe(before);
+  });
+
+  it("waits for a room-held replacement to buffer before acknowledging the seek", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    h.binding.accept({ command: h.command({ commandId: "seek1", action: "seek", positionSeconds: 600, playbackState: "waiting" }), connectionEpoch: 1 });
+    const video = { currentTime: 0, readyState: 4, seeking: false, buffered: { length: 0, start: () => 0, end: () => 4 } };
+    const observeReplacement = () => {
+      h.state.obs = {
+        ...h.state.obs,
+        sourcePositionSeconds: 598,
+        seekPending: !roomReanchorLanded(video, false, 598, 600, 3.05)
+      };
+    };
+    observeReplacement();
+    h.advance(8_000);
+    expect(h.sent.some(s => s.type === "ready")).toBe(false);
+    video.buffered.length = 1;
+    observeReplacement();
+    h.advance(600);
+    expect(h.sent).toContainEqual({ type: "ready", position: 598, isPaused: true, commandId: "seek1" });
+    expect(h.sent.some(s => s.type === "transport_request")).toBe(false);
   });
 
   it("nudges a member that runs behind the room, then returns to 1x", () => {
