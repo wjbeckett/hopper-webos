@@ -3,6 +3,7 @@ import type { Session } from "../types";
 import { responseError } from "./errors";
 import { ensureAccessToken, refreshSession, v2Url } from "./silo";
 import { summariesSettled } from "./playback";
+import { CUT_FLOOR_WINDOWS, FIRST_BYTE_DEADLINE_MS, MAX_KBPS, MIN_KBPS, SPEED_MODES, SpeedMeter, type SpeedMeasurement, type SpeedMode } from "./speedMeter";
 
 export type PlaybackLearnedLimit = { kbps: number; observed_at: string; expires_at: string };
 export type PlaybackSample = { kbps: number; measured_at: string };
@@ -63,58 +64,122 @@ export async function resetLearnedLimit(session: Session): Promise<void> {
   if (!response.ok && response.status !== 204) throw await responseError("/playback/connection/learned-limit", response);
 }
 
-const PROBE_BYTES = 16_000_000;
-const PROBE_MAX_MS = 10_000;
-
-export type SpeedTestResult = { kbps: number; saved: boolean };
+export type SpeedTestResult = SpeedMeasurement & { saved: boolean };
 
 /**
- * Lets a playback start cut a running test short (#352, core/bandwidthProbe): `started` is when the
- * download began, and `cut()` ends it, keeping what was measured.
+ * Lets the caller end a running test (core/bandwidthProbe): `started` is when the request went out;
+ * `cut()` ends it, keeping what it measured, as a playback start does (a test that has not filled
+ * two windows after the ramp-up is cut once it has, and gives up after CUT_GRACE_MS); `cancel()`
+ * ends it with nothing, so it throws SpeedTestCancelled and no reading is made of it.
  */
-export type SpeedTestControl = { started?: number; cut?: () => void; wasCut?: boolean };
+export type SpeedTestControl = { started?: number; cut?: () => void; cancel?: () => void; wasCut?: boolean; cancelled?: boolean };
+
+export class SpeedTestCancelled extends Error {
+  constructor() { super("The speed test was cancelled."); this.name = "SpeedTestCancelled"; }
+}
+
+/** How long a cut test may run on to fill the windows it needs before it gives up. */
+const CUT_GRACE_MS = 1_500;
+/** How often the clock closes windows in which no bytes arrived. */
+const TICK_MS = 100;
 
 /**
- * Downloads the server's probe payload, times it, and reports the result. `manual` is false for
- * the automatic test the app runs in the background (core/bandwidthProbe).
+ * Downloads the server's probe payload and times it as Silo's speed test defines (api/speedMeter):
+ * the clock starts at the first byte, 500 ms windows count and the first never does, and the quick
+ * test (automatic) stops at its target or after 3 s, the accurate one (Test speed) after 10 s.
+ * Nothing is reported here (reportSpeed). A download that fails, is cancelled or measures nothing
+ * throws, so no caller keeps a reading from it.
  */
-export async function runSpeedTest(session: Session, manual = true, control?: SpeedTestControl): Promise<SpeedTestResult> {
+export async function measureSpeed(session: Session, mode: SpeedMode, targetKbps: number | null, control?: SpeedTestControl): Promise<SpeedMeasurement> {
+  if (control?.cancelled) throw new SpeedTestCancelled();
   const started = performance.now();
   if (control) control.started = started;
-  const response = await exchange(session, `/playback/bandwidth-probe?size=${PROBE_BYTES}`, {});
-  if (!response.ok || !response.body) throw await responseError("/playback/bandwidth-probe", response);
-  const reader = response.body.getReader();
-  let bytes = 0;
-  const timer = setTimeout(() => { void reader.cancel().catch(() => {}); }, PROBE_MAX_MS);
-  if (control) control.cut = () => { control.wasCut = true; void reader.cancel().catch(() => {}); };
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done || !value) break;
-      bytes += value.byteLength;
-      if (performance.now() - started >= PROBE_MAX_MS) { void reader.cancel().catch(() => {}); break; }
-    }
-  } finally {
-    clearTimeout(timer);
+  const meter = new SpeedMeter(mode, targetKbps);
+  const abort = new AbortController();
+  let origin: number | null = null;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let cancelled = false;
+  let missedFirstByte = false;
+  let cutRequested = false;
+  let graceTimer: number | undefined;
+  const elapsed = () => performance.now() - (origin ?? started);
+  const stopReading = () => { void reader?.cancel().catch(() => {}); };
+  const cutIfReady = () => {
+    if (!cutRequested || origin == null || meter.stopped) return;
+    meter.advanceTo(elapsed());
+    if (meter.stopped || meter.countedWindows < CUT_FLOOR_WINDOWS) return;
+    if (control) control.wasCut = true;
+    meter.cut(elapsed());
+    stopReading();
+  };
+  const deadline = window.setTimeout(() => { missedFirstByte = true; abort.abort(); }, FIRST_BYTE_DEADLINE_MS);
+  let ticker: number | undefined;
+  if (control) {
+    control.cut = () => {
+      cutRequested = true;
+      cutIfReady();
+      if (!meter.stopped) graceTimer = window.setTimeout(() => { cancelled = true; abort.abort(); stopReading(); }, CUT_GRACE_MS);
+    };
+    control.cancel = () => { control.cancelled = true; cancelled = true; abort.abort(); stopReading(); };
   }
-  const durationMs = Math.max(1, performance.now() - started);
-  if (!bytes) throw new Error("bandwidth-probe: no bytes");
-  const kbps = Math.round((bytes * 8) / (durationMs / 1000) / 1000);
+  try {
+    const response = await exchange(session, `/playback/bandwidth-probe?size=${SPEED_MODES[mode].requestBytes}`, { signal: abort.signal });
+    if (!response.ok || !response.body) throw await responseError("/playback/bandwidth-probe", response);
+    reader = response.body.getReader();
+    let first = await reader.read();
+    while (!first.done && (!first.value || first.value.byteLength === 0)) first = await reader.read();
+    if (first.done) throw new Error("bandwidth-probe: no bytes");
+    window.clearTimeout(deadline);
+    origin = performance.now();
+    meter.onBytes(0, first.value.byteLength);
+    ticker = window.setInterval(() => {
+      meter.advanceTo(elapsed());
+      cutIfReady();
+      if (meter.stopped) stopReading();
+    }, TICK_MS);
+    while (!meter.stopped) {
+      const chunk = await reader.read();
+      if (chunk.done) { meter.onEnd(elapsed()); break; }
+      meter.onBytes(elapsed(), chunk.value.byteLength);
+      cutIfReady();
+    }
+  } catch (error) {
+    if (cancelled) throw new SpeedTestCancelled();
+    if (missedFirstByte) throw new Error("bandwidth-probe: no byte arrived in time");
+    throw error;
+  } finally {
+    window.clearTimeout(deadline);
+    window.clearTimeout(graceTimer);
+    window.clearInterval(ticker);
+    stopReading();
+  }
+  if (cancelled) throw new SpeedTestCancelled();
+  const measurement = meter.result();
+  if (!measurement) throw new Error("bandwidth-probe: too little data");
+  return measurement;
+}
+
+/**
+ * Tells Silo a measurement (`manual` for the viewer's Test speed). True when the server stored it.
+ * A failed report is not a failed test: the reading stands for the next start either way.
+ */
+export async function reportSpeed(session: Session, measurement: SpeedMeasurement, manual: boolean): Promise<boolean> {
   const report = {
-    kbps: Math.min(1_000_000, Math.max(100, kbps)),
-    bytes,
-    duration_ms: Math.round(durationMs),
+    kbps: Math.min(MAX_KBPS, Math.max(MIN_KBPS, measurement.kbps)),
+    bytes: measurement.bytes,
+    duration_ms: Math.round(measurement.durationMs),
     transport: "other",
     manual,
-    // A test cut short by a playback start stopped early, as one that ran out of time does.
-    lower_bound: control?.wasCut ? bytes < PROBE_BYTES : bytes < PROBE_BYTES && durationMs < PROBE_MAX_MS ? false : bytes < PROBE_BYTES
+    lower_bound: measurement.lowerBound
   };
-  let saved = true;
-  const posted = await exchange(session, "/playback/bandwidth-probe/results", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(report)
-  });
-  if (!posted.ok && posted.status !== 204) saved = false;
-  return { kbps, saved };
+  try {
+    const posted = await exchange(session, "/playback/bandwidth-probe/results", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(report)
+    });
+    return posted.ok || posted.status === 204;
+  } catch {
+    return false;
+  }
 }

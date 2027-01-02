@@ -1,5 +1,6 @@
 import { bandwidthProbeSettings, recoveryFeatureOn } from "../api/playback";
-import { getPlaybackConnection, onConnectionRead, runSpeedTest, type PlaybackConnection, type SpeedTestControl } from "../api/playbackConnection";
+import { getPlaybackConnection, measureSpeed, onConnectionRead, reportSpeed, type PlaybackConnection, type SpeedTestControl, type SpeedTestResult } from "../api/playbackConnection";
+import type { SpeedMeasurement } from "../api/speedMeter";
 import type { Session } from "../types";
 
 /**
@@ -13,6 +14,13 @@ import type { Session } from "../types";
  *   off (`bandwidth_probe_automatic`).
  * - A reading stands for the server's `bandwidth_probe_max_age_seconds`, or a week, per server.
  *   It is kept in localStorage so a relaunch does not test again.
+ * - A test is Silo's quick test (api/speedMeter): the clock starts at the first byte, the first
+ *   500 ms window never counts, and the rate is the last second, or the server's target when a
+ *   window reaches it. One test reads one stretch of the link, and a C1 on wired 100 Mbps read 35 to
+ *   87 Mbps from one run to the next (#792). So a reading that is not proven by the target and is
+ *   well below the last one kept (or has none to compare with) is measured once more after a pause,
+ *   and the higher of the two is kept: a slow link reads the same twice, and a slow stretch does not
+ *   decide the next week of starts. Test speed (the accurate test, 10 s) keeps its reading too.
  */
 const PROBE_START_DELAY_MS = 5_000;
 const PLAYBACK_START_QUIET_MS = 60_000;
@@ -20,6 +28,11 @@ const DEFAULT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const STORAGE_KEY = "hopper-bandwidth-probe-v1";
 
 type Reading = { kbps: number; at: number; lifetimeMs: number; targetKbps?: number | null };
+
+/** A reading below this share of the last one kept is measured again before it stands (#792). */
+const CONFIRM_BELOW = 0.75;
+/** The pause before that second measurement, longer than the 5 s slow stretches seen on a C1. */
+const CONFIRM_GAP_MS = 10_000;
 
 let lastPlaybackStart = Number.NEGATIVE_INFINITY;
 let timer: number | undefined;
@@ -75,21 +88,102 @@ export function notePlaybackStarted() { lastPlaybackStart = performance.now(); }
 
 const playing = () => document.querySelector(".player-shell") != null;
 
+/** What a kept reading stands for: the server's lifetime for one, or a week. */
+function lifetimeFor(settings: { maxAgeSeconds: number | null }): number {
+  return settings.maxAgeSeconds != null && settings.maxAgeSeconds > 0 ? settings.maxAgeSeconds * 1000 : DEFAULT_LIFETIME_MS;
+}
+
+/** Keeps a measurement as the reading this server's starts send, under the server the test ran against. */
+function keepReading(session: Session, measurement: SpeedMeasurement, settings: { maxAgeSeconds: number | null; targetKbps: number | null }) {
+  store(session.serverUrl, { kbps: measurement.kbps, at: Date.now(), lifetimeMs: lifetimeFor(settings), targetKbps: settings.targetKbps });
+}
+
+/**
+ * Whether an automatic reading is measured once more before it stands: not when a window reached
+ * the server's target (that proves the link), else when nothing was kept before or it is well below
+ * what was kept. The last reading counts however old it is.
+ */
+export function needsConfirmation(first: SpeedMeasurement, targetKbps: number | null, lastKbps: number | null): boolean {
+  if (first.lowerBound && targetKbps != null && first.kbps >= targetKbps) return false;
+  return lastKbps == null || first.kbps < lastKbps * CONFIRM_BELOW;
+}
+
+/** Whether a Test speed is running, so no automatic test joins it, and when the last one ended. */
+let manualRunning = false;
+let manualEndedAt = Number.NEGATIVE_INFINITY;
+
+/**
+ * Downloads one quick test, where a playback start can cut it short (speedTestSettled). `keep` runs
+ * as it finishes and before `done` resolves, so a start that cut it finds its reading kept.
+ */
+async function quickTest(session: Session, targetKbps: number | null, keep: (measurement: SpeedMeasurement) => void): Promise<SpeedMeasurement> {
+  const control: SpeedTestControl = {};
+  const download = measureSpeed(session, "quick", targetKbps, control).then(measurement => { keep(measurement); return measurement; });
+  const test = { control, done: download.catch(() => undefined) };
+  inFlight = test;
+  try { return await download; } finally { if (inFlight === test) inFlight = null; }
+}
+
 /** Runs the automatic test now and keeps its reading. Resolves false when the server turned it off. */
 async function runAutomaticTest(session: Session): Promise<boolean> {
   const settings = await bandwidthProbeSettings(session);
   if (!settings.automatic) return false;
-  testStarted.set(session.serverUrl, Date.now());
-  const control: SpeedTestControl = {};
-  const download = runSpeedTest(session, false, control);
-  const test = { control, done: download.catch(() => undefined) };
-  inFlight = test;
-  let result;
-  try { result = await download; } finally { if (inFlight === test) inFlight = null; }
-  const lifetimeMs = settings.maxAgeSeconds != null && settings.maxAgeSeconds > 0 ? settings.maxAgeSeconds * 1000 : DEFAULT_LIFETIME_MS;
-  store(session.serverUrl, { kbps: result.kbps, at: Date.now(), lifetimeMs, targetKbps: settings.targetKbps });
-  console.info("[Hopper] automatic speed test", { kbps: result.kbps, saved: result.saved, cut: control.wasCut === true });
+  const startedAt = Date.now();
+  testStarted.set(session.serverUrl, startedAt);
+  const last = readAll()[session.serverUrl]?.kbps ?? null;
+  // Kept as soon as it is measured, so a start during the pause below plans from it.
+  let best = await quickTest(session, settings.targetKbps, measurement => keepReading(session, measurement, settings));
+  let confirmed = false;
+  if (needsConfirmation(best, settings.targetKbps, last)) {
+    await wait(CONFIRM_GAP_MS);
+    // Never while a title plays or loads, or when a Test speed has run since: the first reading stands.
+    if (quietFor() === 0 && !manualRunning && manualEndedAt < startedAt) {
+      try {
+        const first = best;
+        const again = await quickTest(session, settings.targetKbps, measurement => { if (measurement.kbps > first.kbps) keepReading(session, measurement, settings); });
+        confirmed = true;
+        if (again.kbps > best.kbps) best = again;
+      } catch (error) {
+        console.warn("[Hopper] speed test confirmation failed", error);
+      }
+    }
+  }
+  // A Test speed ran meanwhile: its result is the server's latest, and this one does not replace it.
+  if (manualRunning || manualEndedAt >= startedAt) {
+    console.info("[Hopper] automatic speed test not reported, a Test speed ran beside it", { kbps: best.kbps });
+    return true;
+  }
+  const saved = await reportSpeed(session, best, false);
+  console.info("[Hopper] automatic speed test", { kbps: best.kbps, lowerBound: best.lowerBound, confirmed, saved });
   return true;
+}
+
+/**
+ * Settings → Test speed: the accurate test (10 s, the rate of its last 3 s), which replaces the
+ * reading the next start sends, for the server it ran against. A test that fails or is cancelled
+ * (`control.cancel`) throws and keeps nothing. A test of the automatic kind still running is cut
+ * first, keeping what it measured.
+ */
+export async function runManualSpeedTest(session: Session, control?: SpeedTestControl): Promise<SpeedTestResult> {
+  // A cancel before the download starts still stops it (measureSpeed looks at `cancelled`).
+  if (control && !control.cancel) control.cancel = () => { control.cancelled = true; };
+  const settings = await bandwidthProbeSettings(session);
+  const test = inFlight;
+  if (test) {
+    test.control.cut?.();
+    await Promise.race([test.done, wait(CUT_SETTLE_MS)]);
+  }
+  manualRunning = true;
+  try {
+    const measurement = await measureSpeed(session, "accurate", null, control);
+    keepReading(session, measurement, settings);
+    const saved = await reportSpeed(session, measurement, true);
+    console.info("[Hopper] manual speed test", { kbps: measurement.kbps, lowerBound: measurement.lowerBound, saved });
+    return { ...measurement, saved };
+  } finally {
+    manualRunning = false;
+    manualEndedAt = Date.now();
+  }
 }
 
 /** While media plays, or just after a start, the test waits: the time it should wait, else 0. */

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../types";
 
-const runSpeedTest = vi.fn(async () => ({ kbps: 30_000, saved: true }));
+const runSpeedTest = vi.fn(async () => ({ kbps: 50_000, lowerBound: true, bytes: 1, durationMs: 500 }));
 const getPlaybackConnection = vi.fn(async () => ({ connection: "regular", learned_limit: null }));
 
 vi.mock("../api/playback", () => ({
@@ -9,7 +9,8 @@ vi.mock("../api/playback", () => ({
   bandwidthProbeSettings: async () => ({ automatic: true, maxAgeSeconds: 600, targetKbps: 50_000 })
 }));
 vi.mock("../api/playbackConnection", () => ({
-  runSpeedTest: (...args: unknown[]) => runSpeedTest(...(args as [])),
+  measureSpeed: (...args: unknown[]) => runSpeedTest(...(args as [])),
+  reportSpeed: async () => true,
   getPlaybackConnection: (...args: unknown[]) => getPlaybackConnection(...(args as [])),
   onConnectionRead: () => undefined
 }));
@@ -33,7 +34,7 @@ describe("retest_after (#317)", () => {
     expect(runSpeedTest).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(runSpeedTest).toHaveBeenCalledTimes(1);
-    expect(runSpeedTest).toHaveBeenCalledWith(session, false, expect.any(Object));
+    expect(runSpeedTest).toHaveBeenCalledWith(session, "quick", 50_000, expect.any(Object));
     expect(getPlaybackConnection).toHaveBeenCalledTimes(1);
 
     // The same deadline read again never tests twice.

@@ -18,7 +18,8 @@ import { brightnessChoices, dimmedRgba, isDefaultBrightness, DEFAULT_SUBTITLE_BR
 import { invalidateWatchDetail, setPreferredResolution, setSavedBitrateCap } from "../api/playback";
 import { isSubtitlePreferenceKey, loadSubtitlePreferences } from "../api/subtitlePreference";
 import { audioLanguageLeadChoices, audioLanguagePickerValue, audioLanguageSpecialLabel, isOriginalLanguage } from "../api/audioLanguage";
-import { getPlaybackConnection, resetLearnedLimit, runSpeedTest } from "../api/playbackConnection";
+import { getPlaybackConnection, resetLearnedLimit, type SpeedTestControl } from "../api/playbackConnection";
+import { runManualSpeedTest } from "../core/bandwidthProbe";
 import type { PlaybackConnection } from "../api/playbackConnection";
 import { getDeviceId } from "../platform/device";
 import { getLibraries, getLibraryCollectionSections, requestV2 } from "../api/silo";
@@ -483,6 +484,13 @@ export function SettingsScreen({
   const [testing, setTesting] = useState(false);
   const [testMessage, setTestMessage] = useState("");
   const [localSpeed, setLocalSpeed] = useState("");
+  /** The Test speed running, ended (nothing kept) when Settings closes (#792). */
+  const speedTest = useRef<SpeedTestControl | null>(null);
+  useEffect(() => () => {
+    const running = speedTest.current;
+    speedTest.current = null;
+    running?.cancel?.();
+  }, []);
   const [learnedResetFailed, setLearnedResetFailed] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   /** Playback → Advanced is open in the pane (#334). */
@@ -951,17 +959,23 @@ export function SettingsScreen({
 
   async function testSpeed() {
     if (!canTestSpeed || testing) return;
+    const control: SpeedTestControl = {};
+    speedTest.current = control;
     setTesting(true);
     setTestMessage("");
     setLocalSpeed("");
     try {
-      const result = await runSpeedTest(session);
-      setLocalSpeed(`${rateLabel(result.kbps)} · measured just now on this connection`);
-      if (!result.saved) setTestMessage("Couldn't save the speed test. Try again.");
+      const result = await runManualSpeedTest(session, control);
+      if (speedTest.current !== control) return;
+      setLocalSpeed(`${result.lowerBound ? "Faster than " : ""}${rateLabel(result.kbps)} · measured just now on this connection`);
+      if (!result.saved) setTestMessage("Couldn't save the speed test to the server. The next start still uses it.");
       try { setConnection(await getPlaybackConnection(session)); } catch { /* keep the last reading */ }
     } catch {
+      // Settings closed while it ran: nothing to show, and nothing was kept.
+      if (speedTest.current !== control) return;
       setTestMessage("Couldn't measure the connection speed. Try again.");
     }
+    if (speedTest.current === control) speedTest.current = null;
     setTesting(false);
   }
 

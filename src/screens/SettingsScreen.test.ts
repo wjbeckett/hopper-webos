@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_SUBTITLE_APPEARANCE, type SettingDefinition } from "../api/settings";
 import { requestV2 } from "../api/silo";
-import { runSpeedTest } from "../api/playbackConnection";
+import { runManualSpeedTest } from "../core/bandwidthProbe";
 import { allowPhone, forgetPhone } from "../core/allowedPhones";
 import { localPassOutThreshold, localResumeRewindSeconds } from "../core/playerSettings";
 import { SettingsScreen } from "./SettingsScreen";
@@ -16,8 +16,10 @@ vi.mock("../api/silo", async importOriginal => ({
 vi.mock("../api/playbackConnection", () => ({
   onConnectionRead: vi.fn(),
   getPlaybackConnection: vi.fn(async () => ({ connection: "test", learned_limit: null })),
-  resetLearnedLimit: vi.fn(),
-  runSpeedTest: vi.fn(async () => ({ kbps: 1000, saved: true }))
+  resetLearnedLimit: vi.fn()
+}));
+vi.mock("../core/bandwidthProbe", () => ({
+  runManualSpeedTest: vi.fn(async () => ({ kbps: 1000, lowerBound: false, bytes: 1, durationMs: 1000, saved: true }))
 }));
 vi.mock("../platform/remoteControl", async importOriginal => ({
   ...await importOriginal<typeof import("../platform/remoteControl")>(),
@@ -123,12 +125,31 @@ it.each([false, true])("offers Test speed only with an advertised probe (%s)", a
   if (advertised) {
     expect(action?.textContent).toContain("Test speed");
     await act(async () => action!.click());
-    expect(runSpeedTest).toHaveBeenCalledTimes(1);
+    expect(runManualSpeedTest).toHaveBeenCalledTimes(1);
   } else {
     expect(action).toBeNull();
     expect(host.querySelector(".settings-static")?.textContent).toContain("Test unavailable");
-    expect(runSpeedTest).not.toHaveBeenCalled();
+    expect(runManualSpeedTest).not.toHaveBeenCalled();
   }
+});
+
+it("ends a Test speed still running when Settings closes, so it keeps nothing (#792)", async () => {
+  let control: { cancel?: () => void } | undefined;
+  const cancel = vi.fn();
+  vi.mocked(runManualSpeedTest).mockImplementationOnce((_session, given) => {
+    control = given;
+    if (given) given.cancel = cancel;
+    return new Promise(() => undefined);
+  });
+  await show([], { probe: "https://silo.example/api/v2/playback/bandwidth-probe", connectionSpeed: true });
+  await category("playback");
+  await act(async () => row("playback-connection-speed")!.click());
+  expect(control).toBeDefined();
+  expect(cancel).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+  expect(cancel).toHaveBeenCalledTimes(1);
+  // afterEach unmounts again: give it a root to unmount.
+  root = createRoot(host);
 });
 
 it("shows Outline Color only when the Text Outline effect is enabled", async () => {
