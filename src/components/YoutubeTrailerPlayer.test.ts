@@ -10,10 +10,8 @@ import { suspendThemeMusic } from "../core/themeMusic";
 import { openYoutube } from "../platform/youtube";
 import {
   buildTrailerUrl,
-  inAppTrailersEnabled,
   isValidTrailerPath,
   isValidTrailerPort,
-  openTrailerService,
   readTrailerEvent,
   TRAILER_PLAY_START_TIMEOUT_MS,
   TRAILER_PLAYER_TIMEOUT_MS,
@@ -137,8 +135,6 @@ describe("in-app YouTube trailer loopback player (#772)", () => {
   beforeEach(() => {
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
-    vi.stubGlobal("__APP_DEV_BUILD__", true);
-    vi.stubEnv("VITE_TRAILER_WRAPPER", "");
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => { cb(0); return 1; });
     vi.clearAllMocks();
@@ -191,20 +187,22 @@ describe("in-app YouTube trailer loopback player (#772)", () => {
     expect(readTrailerEvent(msg({ type: "ready" }, VALID_ORIGIN, {} as Window), fakeSource, VALID_ORIGIN)).toBeNull();
   });
 
-  it("never enables the loopback path in release builds even with VITE_TRAILER_WRAPPER set", () => {
+  it("plays in-app in every build: no development flag, wrapper setting or helper switch gates the loopback path", () => {
+    // The release build defines __APP_DEV_BUILD__ as false; the trailer path must not look at it.
     vi.stubGlobal("__APP_DEV_BUILD__", false);
-    vi.stubEnv("VITE_TRAILER_WRAPPER", "https://example.com/wrapper");
-    expect(inAppTrailersEnabled()).toBe(false);
-    const onClosed = vi.fn();
-    openTrailerService({ onOpen: vi.fn(), onClosed });
-    expect(onClosed).toHaveBeenCalledWith("disabled");
-    expect(bridges).toHaveLength(0);
-
+    for (const file of ["src/platform/youtubeTrailer.ts", "src/components/DetailSections.tsx", "src/components/YoutubeTrailerPlayer.tsx", "services/pairing/service.js"]) {
+      const source = readFileSync(file, "utf8");
+      expect(source, file).not.toContain("__APP_DEV_BUILD__");
+      expect(source, file).not.toContain("hopperRelease");
+      expect(source, file).not.toContain("VITE_TRAILER_WRAPPER");
+    }
     render(false);
     click(card("youtube"));
-    expect(frame()).toBeNull();
-    expect(bridges).toHaveLength(0);
-    expect(openYoutube).toHaveBeenCalledExactlyOnceWith(VALID_ID);
+    expect(bridges).toHaveLength(1);
+    expect(bridges[0].uri).toBe("luna://com.hopperapp.hopper.service/trailerOpen");
+    openService(0);
+    expect(frame()).not.toBeNull();
+    expect(openYoutube).not.toHaveBeenCalled();
   });
 
   it("filters YouTube out for child profiles and keeps local trailers on onPlayLocal", () => {

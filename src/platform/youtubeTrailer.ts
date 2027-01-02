@@ -1,11 +1,11 @@
 /**
- * Development-only loopback trailer helper (#772). While the trailer modal is open, the bundled
- * service serves one static player page (`services/pairing/trailer.html`) on `127.0.0.1` with an
- * ephemeral port and random per-session path. No video ID is sent through Luna or in HTTP paths;
- * the ID goes only in the iframe URL fragment.
+ * Loopback trailer helper (#772). While the trailer modal is open, the bundled service serves one
+ * static player page (`services/pairing/trailer.html`) on `127.0.0.1` with an ephemeral port and
+ * random per-session path. No video ID is sent through Luna or in HTTP paths; the ID goes only in
+ * the iframe URL fragment.
  *
- * Release builds (`__APP_DEV_BUILD__ === false`) never enable this path and keep the external
- * YouTube launcher until distribution eligibility and hardware acceptance are resolved.
+ * Every build uses this path. When the helper can't start, the modal says so and offers an explicit
+ * Open in YouTube; Hopper never launches the YouTube app on a failure alone.
  */
 import { lunaAvailable, lunaSubscribe } from "./luna";
 
@@ -36,11 +36,6 @@ export function isValidTrailerPath(path: unknown): path is string {
   return typeof path === "string" && /^\/[0-9a-f]{32}$/.test(path);
 }
 
-/** True only in development builds; release builds ignore any environment variables. */
-export function inAppTrailersEnabled(): boolean {
-  return Boolean(__APP_DEV_BUILD__);
-}
-
 /** Builds the iframe URL with the fixed loopback host and the video ID in the fragment only. */
 export function buildTrailerUrl(port: unknown, path: unknown, videoId: unknown): TrailerTarget | null {
   if (!isValidTrailerPort(port) || !isValidTrailerPath(path) || !validYoutubeId(videoId)) return null;
@@ -53,10 +48,6 @@ export function buildTrailerUrl(port: unknown, path: unknown, videoId: unknown):
  * Returns an idempotent cancel function.
  */
 export function openTrailerService(handlers: TrailerServiceHandlers): () => void {
-  if (!__APP_DEV_BUILD__) {
-    handlers.onClosed("disabled");
-    return () => undefined;
-  }
   if (!lunaAvailable()) {
     handlers.onClosed("no_bridge");
     return () => undefined;
@@ -138,7 +129,6 @@ export function trailerServiceError(reason: string): string {
   if (reason === "expired") return "This trailer session expired.";
   if (reason === "requests") return "This trailer session was stopped after too many requests.";
   if (reason === "superseded") return "Another trailer session replaced this one.";
-  if (reason === "disabled") return "In-app trailer playback is disabled in this build.";
   return "Could not start the local trailer player.";
 }
 
@@ -147,5 +137,5 @@ export function isRecoverableYoutubeError(code: number): boolean {
 }
 
 export function isRecoverableServiceError(reason: string): boolean {
-  return reason !== "no_bridge" && reason !== "disabled" && reason !== "page_missing";
+  return reason !== "no_bridge" && reason !== "page_missing";
 }

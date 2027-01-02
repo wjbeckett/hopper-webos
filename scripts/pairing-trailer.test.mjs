@@ -249,6 +249,17 @@ describe("in-app trailer loopback service (#772)", () => {
     expect(trailer2.isOpen()).toBe(false);
   });
 
+  it("ships the trailer helper in release packages: package-webos.sh strips nothing and no release switch exists", () => {
+    const script = fs.readFileSync(new URL("./package-webos.sh", import.meta.url), "utf8");
+    expect(script).not.toMatch(/trailer/i);
+    expect(script).not.toContain("hopperRelease");
+    expect(script).not.toMatch(/rm "\$PAIRING_DIR/);
+    expect(script).toContain('ares-package -o release dist "$PAIRING_DIR"');
+    expect(fs.existsSync(new URL("../services/pairing/trailer.js", import.meta.url))).toBe(true);
+    expect(fs.existsSync(new URL("../services/pairing/trailer.html", import.meta.url))).toBe(true);
+    expect(fs.readFileSync(new URL("../services/pairing/service.js", import.meta.url), "utf8")).not.toContain("hopperRelease");
+  });
+
   it("registers trailerOpen as subscription-only and protects new sessions from stale cancels", async () => {
     const methods = {};
     const servicePath = require.resolve("../services/pairing/service.js");

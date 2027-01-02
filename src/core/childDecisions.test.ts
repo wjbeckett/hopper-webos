@@ -66,12 +66,11 @@ describe("YouTube, which no limit reaches", () => {
     const sources = import.meta.glob<string>(["../**/*.ts", "../**/*.tsx", "!../**/*.test.ts"], { query: "?raw", import: "default", eager: true });
     const opens = Object.keys(sources).filter(file => /openYoutube|youtube\.com|applicationManager\/launch|window\.open\(/.test(sources[file]));
     expect(opens.sort()).toEqual([
-      "../components/DetailSections.tsx",
       "../components/YoutubeTrailerPlayer.tsx",
       "../platform/youtube.ts"
     ]);
     const row = sources["../components/DetailSections.tsx"];
-    expect(all(row, /(openYoutube)\(/g)).toHaveLength(1);
+    expect(row).not.toContain("openYoutube");
     expect(row).toContain("const trailers = child ? childTrailers(all) : all;");
     expect(row).toContain("if (child || !validYoutubeId(trailer.youtubeKey) || selectedYoutube) return;");
     expect(sources["../components/YoutubeTrailerPlayer.tsx"]).toContain("if (child || !validYoutubeId(id)) return null;");

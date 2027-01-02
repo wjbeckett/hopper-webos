@@ -251,62 +251,60 @@ svc.register("logShareOpen", function (message) {
 
 // ---- In-app YouTube trailer loopback page (trailer.js, #772)
 
-if (!require("./package.json").hopperRelease) {
-  var trailer = require("./trailer");
-  var trailerSubscriber = null;
-  var trailerSeq = 0;
-  var trailerId = null;
-  var trailerServer = trailer.createTrailerServer({
-    onClosed: function (reason, sessionId) {
-      if (trailerId !== sessionId) return;
-      var subscriber = trailerSubscriber;
+var trailer = require("./trailer");
+var trailerSubscriber = null;
+var trailerSeq = 0;
+var trailerId = null;
+var trailerServer = trailer.createTrailerServer({
+  onClosed: function (reason, sessionId) {
+    if (trailerId !== sessionId) return;
+    var subscriber = trailerSubscriber;
+    trailerSubscriber = null;
+    trailerId = null;
+    if (subscriber) {
+      try { subscriber.respond({ returnValue: true, closed: reason }); } catch (e) { /* cancelled */ }
+    }
+  }
+});
+
+// trailerOpen({ subscribe: true }) -> { port, path }, later { closed: reason }.
+// Subscription-only, never takes a video ID, and independent of pairing, control and log share.
+svc.register("trailerOpen", function (message) {
+  if (!message.isSubscription) {
+    message.respond({ returnValue: false, errorText: "subscribe is required" });
+    return;
+  }
+  trailerSeq += 1;
+  var sessionId = trailerSeq;
+  var token = message.uniqueToken;
+  var previous = trailerSubscriber;
+  trailerSubscriber = message;
+  trailerId = sessionId;
+  if (previous && previous.uniqueToken !== token) {
+    try { previous.respond({ returnValue: true, closed: "superseded" }); } catch (e) { /* cancelled */ }
+  }
+  trailerServer.open(sessionId, function (err, opened) {
+    if (trailerId !== sessionId || trailerSubscriber !== message) return;
+    if (err) {
       trailerSubscriber = null;
       trailerId = null;
-      if (subscriber) {
-        try { subscriber.respond({ returnValue: true, closed: reason }); } catch (e) { /* cancelled */ }
-      }
-    }
-  });
-
-  // trailerOpen({ subscribe: true }) -> { port, path }, later { closed: reason }.
-  // Subscription-only, never takes a video ID, and independent of pairing, control and log share.
-  svc.register("trailerOpen", function (message) {
-    if (!message.isSubscription) {
-      message.respond({ returnValue: false, errorText: "subscribe is required" });
+      try { message.respond({ returnValue: false, errorText: String(err.message || "bind_failed") }); } catch (e) { /* cancelled */ }
       return;
     }
-    trailerSeq += 1;
-    var sessionId = trailerSeq;
-    var token = message.uniqueToken;
-    var previous = trailerSubscriber;
-    trailerSubscriber = message;
-    trailerId = sessionId;
-    if (previous && previous.uniqueToken !== token) {
-      try { previous.respond({ returnValue: true, closed: "superseded" }); } catch (e) { /* cancelled */ }
-    }
-    trailerServer.open(sessionId, function (err, opened) {
-      if (trailerId !== sessionId || trailerSubscriber !== message) return;
-      if (err) {
-        trailerSubscriber = null;
-        trailerId = null;
-        try { message.respond({ returnValue: false, errorText: String(err.message || "bind_failed") }); } catch (e) { /* cancelled */ }
-        return;
-      }
-      try { message.respond({ returnValue: true, port: opened.port, path: opened.path }); } catch (e) {
-        trailerSubscriber = null;
-        trailerId = null;
-        trailerServer.close(sessionId);
-      }
-    });
-  }, function (message) {
-    if (trailerSubscriber && trailerSubscriber.uniqueToken === message.uniqueToken) {
-      var closingId = trailerId;
+    try { message.respond({ returnValue: true, port: opened.port, path: opened.path }); } catch (e) {
       trailerSubscriber = null;
       trailerId = null;
-      trailerServer.close(closingId);
+      trailerServer.close(sessionId);
     }
   });
-}
+}, function (message) {
+  if (trailerSubscriber && trailerSubscriber.uniqueToken === message.uniqueToken) {
+    var closingId = trailerId;
+    trailerSubscriber = null;
+    trailerId = null;
+    trailerServer.close(closingId);
+  }
+});
 
 svc.register("logShareClose", function (message) {
   shareSubscriber = null;

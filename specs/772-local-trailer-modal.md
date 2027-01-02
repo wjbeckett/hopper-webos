@@ -67,3 +67,8 @@ Use bounded startup timers for the service and player separately, for example 5 
 - Child profile and local extras, normal film playback, phone pairing and log sharing. Record gaps on webOS 5 and 6 if unavailable. Do not claim the Kids-only case from a sample fixture.
 
 **Deliver.** Update Settings disclosures, privacy, navigation, platform, app shell and screen architecture guides and the rationale for #450. Keep public release claims accurate. Update README when enabled for viewers. Run build and tests before each verified commit, push the feature branch and open a ready PR using the repository template. Include hardware evidence, limitations, release gate and docs changed. Use `Part of #772` and release note `None` while development-only. Update the issue with remaining work. Use `Fixes #772` only if the production feature and acceptance criteria are complete. Leave merging to the maintainer. Return the PR URL, branch, head SHA and test results.
+
+
+## Update, 2 January 2027: enabled in release builds
+
+After the BedroomTV checks passed in person, the maintainer decided to ship this path in release builds. The `__APP_DEV_BUILD__` gate, the packaging step that removed `trailer.js` and `trailer.html`, and the `hopperRelease` switch that disabled `trailerOpen` are gone. The release-build paragraphs above describe the earlier development-only plan. YouTube's client-identification question stays open as an accepted risk, recorded in `docs/DECISIONS.md` with the explicit Open in YouTube fallback as the mitigation.
