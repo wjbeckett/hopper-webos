@@ -6,7 +6,8 @@ import { LoadError } from "../components/LoadError";
 import { LoadingState } from "../components/LoadingState";
 import { childsApp } from "../core/childProfile";
 import { guideSpot, rememberWatchedRow, useGuideZone } from "../core/guidePlaces";
-import { cardSlots, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
+import { cardSlots, ON_NOW_STALE_MS, onNowColumns, onNowRefreshAt, playingCard, slotProgress, stepCard, timeLeft } from "../core/onNow";
+import { lineupItem, lineupRow, useTvLineup, type Lineup } from "../core/useTvLineup";
 import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime, topRowFor } from "../core/tvGuide";
 import { contentMayTakeFocus, focusSidebar, focusTopNavigation, PAGE_REENTERED } from "../navigation/spatial";
@@ -14,10 +15,8 @@ import type { Session } from "../types";
 
 const RETRY_MS = 30_000;
 
-type Read = { items: TvOnNow[]; offset: number; readAt: number };
-
 /** The last profile's cards, so Back from a channel shows them at once. */
-let kept: { session: Session; read: Read } | null = null;
+let kept: { session: Session; lineup: Lineup } | null = null;
 
 const isPlayKey = (event: { key: string; keyCode: number }) => event.key === "MediaPlay" || event.key === "MediaPlayPause" || event.keyCode === 415 || event.keyCode === 179;
 const isOk = (key: string) => key === "Enter" || key === "OK" || key === " ";
@@ -33,52 +32,6 @@ function useNow() {
   return now;
 }
 
-/** The cards' data: every channel with what is on now and next, read again as programs end. */
-function useOnNow(session: Session) {
-  const [read, setRead] = useState<Read | null>(() => kept?.session === session ? kept.read : null);
-  const [failure, setFailure] = useState<unknown>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [due, setDue] = useState(0);
-
-  useEffect(() => {
-    let alive = true;
-    let timer: number | undefined;
-    readTvOnNow(session, true).then(page => {
-      const next = { items: page.items, offset: page.serverTime ? page.serverTime - Date.now() : 0, readAt: Date.now() };
-      kept = { session, read: next };
-      if (!alive) return;
-      setFailure(null);
-      setRead(next);
-    }, cause => {
-      if (!alive) return;
-      setFailure(cause);
-      // Cards already on screen stay; the read is tried again.
-      timer = window.setTimeout(() => setDue(value => value + 1), RETRY_MS);
-    });
-    return () => { alive = false; window.clearTimeout(timer); };
-  }, [session, attempt, due]);
-
-  // Read again when the first program on screen ends, and when the app comes back to the front.
-  // Nothing is read while the app is hidden: a read that fell due then is made on its return.
-  useEffect(() => {
-    if (!read) return;
-    let missed = false;
-    const at = onNowRefreshAt(read.items, Date.now() + read.offset) - read.offset;
-    const timer = window.setTimeout(() => {
-      if (document.hidden) missed = true;
-      else setDue(value => value + 1);
-    }, Math.min(at - Date.now(), 2 ** 31 - 1));
-    const onVisible = () => { if (!document.hidden && (missed || Date.now() - read.readAt > 60_000)) setDue(value => value + 1); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [read]);
-
-  // The server changed the guide (#671): a channel added or edited, or a schedule rebuilt.
-  useEffect(() => subscribeTvChanges(() => setDue(value => value + 1)), []);
-
-  return { read, failure: read ? null : failure, retry: () => { setFailure(null); setAttempt(value => value + 1); } };
-}
-
 /**
  * Live TV's On Now (#660), as Android TV's TvOnNowGrid: a card for each channel with what is on now
  * and what comes next. OK watches the channel, holding OK shows the program's details, and Up from
@@ -90,21 +43,63 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
   docked?: string;
   onWatch: (channel: TvChannel) => void;
 }) {
-  const { read, failure, retry } = useOnNow(session);
-  const items = read?.items ?? [];
-  const total = items.length;
+  const [index, setIndex] = useState(() => guideSpot(session).row);
+  const focusedId = useRef<string>(undefined);
+  const { lineup, failure, failureAt, refresh, load } = useTvLineup(session, true, "", () => focusedId.current
+    ? { around: focusedId.current }
+    : { offset: Math.max(0, guideSpot(session).row - 12) }, kept?.session === session && lineupItem(kept.lineup, index) ? kept.lineup : null);
+  const currentRefresh = useRef(refresh);
+  currentRefresh.current = refresh;
+  const total = lineup?.total ?? 0;
+  const at = lineup?.end ? Math.max(lineup.start, Math.min(lineupRow(lineup, focusedId.current) ?? index, lineup.end - 1)) : 0;
+  const clockOffset = lineup?.serverTime ? lineup.serverTime - lineup.readAt : 0;
+  useEffect(() => {
+    if (lineup) kept = { session, lineup };
+  }, [session, lineup]);
+  useEffect(() => {
+    const now = Date.now();
+    const near = lineup?.pages.filter(page => at >= page.offset - 8 && at < page.offset + page.items.length + 8);
+    const staleAt = lineup ? lineup.readAt + ON_NOW_STALE_MS : now + RETRY_MS;
+    const programDue = near && lineup ? onNowRefreshAt(near.flatMap(page => page.items), now + clockOffset) - clockOffset : staleAt;
+    const due = failure ? (failureAt ?? now) + RETRY_MS : Math.min(staleAt, programDue);
+    const delay = Math.max(1000, due - now);
+    const refreshNow = () => {
+      if (document.hidden) return;
+      window.clearTimeout(timer);
+      void currentRefresh.current();
+    };
+    const timer = window.setTimeout(refreshNow, delay);
+    const visible = () => {
+      if (!lineup || Date.now() >= due || Date.now() - lineup.readAt > 60_000) refreshNow();
+    };
+    document.addEventListener("visibilitychange", visible);
+    const unsubscribe = subscribeTvChanges(refreshNow);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+      unsubscribe();
+    };
+  }, [at, lineup, clockOffset, failure, failureAt]);
+  const [dockedCard, setDockedCard] = useState<TvOnNow>();
+  const readAt = lineup?.readAt;
+  useEffect(() => {
+    if (!docked) return;
+    let alive = true;
+    readTvOnNow(session, true, { channelId: docked }).then(page => {
+      if (alive) setDockedCard(page.items[0]);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [session, docked, readAt]);
   // A channel in the corner (#662) takes the right of the page, and a column's room, as on tvOS.
   const columns = onNowColumns(document.documentElement.dataset.textScale, docked != null);
   const totalRows = Math.ceil(total / columns);
-  const [index, setIndex] = useState(() => guideSpot(session).row);
-  const at = total ? Math.max(0, Math.min(index, total - 1)) : 0;
   const [visible, setVisible] = useState(2);
   const top = useRef(0);
   top.current = topRowFor(Math.floor(at / columns), top.current, visible, totalRows);
   const [details, setDetails] = useState<TvOnNow | null>(null);
   const child = childsApp(session);
   const zone = useGuideZone(session);
-  const now = useNow() + (read?.offset ?? 0);
+  const now = useNow() + clockOffset;
   const grid = useRef<HTMLDivElement>(null);
   const ownsFocus = useRef(false);
   const pressed = useRef(false);
@@ -153,27 +148,39 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
     return () => document.removeEventListener("focusin", onFocusIn);
   }, []);
 
+  useEffect(() => {
+    if (!lineup || failure || document.hidden) return;
+    if (lineup.end - at <= columns * visible && lineup.end < total) void load("next");
+    else if (at - lineup.start < columns && lineup.start > 0) void load("previous");
+  }, [at, columns, visible, lineup, failure, total]);
+
   function goTo(next: number) {
+    const item = lineupItem(lineup, next);
+    if (!item) {
+      void load(next < at ? "previous" : "next");
+      return;
+    }
+    focusedId.current = item.channel.id;
     setIndex(next);
     // The guide opens on the same channel, as on Android TV and tvOS.
     rememberWatchedRow(session, next);
   }
 
   function watch(card: number) {
-    const item = items[card];
+    const item = lineupItem(lineup, card);
     if (!item) return;
     rememberWatchedRow(session, card);
     onWatch(item.channel);
   }
 
   function watchChannel(channel: TvChannel) {
-    const card = items.findIndex(item => item.channel.id === channel.id);
-    if (card >= 0) watch(card);
+    const card = lineupRow(lineup, channel.id);
+    if (card != null) watch(card);
     else onWatch(channel);
   }
 
   function openDetails(card: number) {
-    const item = items[card];
+    const item = lineupItem(lineup, card);
     if (item?.now) setDetails(item);
   }
 
@@ -223,16 +230,17 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
     requestAnimationFrame(focusCard);
   }
 
-  if (failure && errorStatus(failure) === 409) {
+  if (!lineup && failure && errorStatus(failure) === 409) {
     return <main className="content-screen"><div className="empty-state"><h2>Live TV is turned off</h2><p>Turn it on in the server's settings to see its channels here.</p></div></main>;
   }
-  if (failure) return <main className="content-screen"><LoadError title="Couldn't load what's on" cause={failure} onRetry={retry} placesFocus /></main>;
-  if (!read) return <main className="content-screen"><LoadingState label="Loading what's on" /></main>;
+  if (!lineup && failure) return <main className="content-screen"><LoadError title="Couldn't load what's on" cause={failure} onRetry={() => void refresh()} placesFocus /></main>;
+  if (!lineup) return <main className="content-screen"><LoadingState label="Loading what's on" /></main>;
   if (!total) {
     return <main className="content-screen"><div className="empty-state"><h2>No channels yet</h2><p>Channels made on the server show up here.</p></div></main>;
   }
 
-  const playing = playingCard(items, docked);
+  const playing = docked ? playingCard(lineup.pages.flatMap(page => page.items), docked)
+    ?? (dockedCard?.channel.id === docked ? dockedCard : undefined) : undefined;
   const rows = Array.from({ length: Math.max(0, Math.min(visible, totalRows - top.current)) }, (_, offset) => top.current + offset);
   return (
     <main className={docked ? "content-screen live-screen live-onnow docked" : "content-screen live-screen live-onnow"}>
@@ -240,10 +248,12 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
         style={{ ["--onnow-columns" as string]: columns }}>
         {rows.map(row => (
           <div className="live-onnow-row" role="row" key={row}>
-            {items.slice(row * columns, row * columns + columns).map((item, offset) => {
+            {Array.from({ length: columns }, (_, offset) => {
               const card = row * columns + offset;
+              const item = lineupItem(lineup, card);
+              if (!item) return card < total ? <span key={card} /> : null;
               return <OnNowCard key={item.channel.id} item={item} index={card} focused={card === at} now={now} zone={zone}
-                onFocus={() => { ownsFocus.current = true; if (card !== at) goTo(card); }} onClick={() => watch(card)} />;
+                onFocus={() => { ownsFocus.current = true; goTo(card); }} onClick={() => watch(card)} />;
             })}
           </div>
         ))}
@@ -271,7 +281,7 @@ function OnNowCard(props: CardProps & ({ playing: true; child: boolean } | {
   const { item, now, zone } = props;
   const { program, next } = cardSlots(item, now);
   const station = channelName(item.channel);
-  const title = program ? programTitle(program) : "Nothing is on right now";
+  const title = program ? programTitle(program) : item.channel.live ? "No program information" : "Nothing is on right now";
   const times = program ? `${guideTime(program.start, zone)} – ${guideTime(program.end, zone)}` : "";
   const upNext = next ? <small>{`Up next · ${guideTime(next.start, zone)} · ${programTitle(next)}`}</small> : null;
   const channelLine = <span className="live-onnow-channel"><ChannelMark channel={item.channel} /><span>{station}</span>{props.playing && times ? <time>{times}</time> : null}</span>;
@@ -282,7 +292,7 @@ function OnNowCard(props: CardProps & ({ playing: true; child: boolean } | {
     const facts = program ? programFacts(program, props.child) : "";
     const overview = program?.summary?.overview;
     return (
-      <div className={`live-onnow-card live-onnow-playing${program ? "" : " off-air"}`}>
+      <div className={`live-onnow-card live-onnow-playing${program || item.channel.live ? "" : " off-air"}`}>
         <span className="live-onnow-text">
           {channelLine}
           <strong>{title}</strong>
@@ -302,11 +312,11 @@ function OnNowCard(props: CardProps & ({ playing: true; child: boolean } | {
     ? `${station}. ${[title, episodeLine(program)].filter(Boolean).join(", ")}, on now, ${guideTime(program.start, zone)} to ${guideTime(program.end, zone)}`
     : `${station}. ${title}`;
   return (
-    <button type="button" role="gridcell" className={`live-onnow-card${program ? "" : " off-air"}`} data-tv-focusable="true" data-card={index}
+    <button type="button" role="gridcell" className={`live-onnow-card${program || item.channel.live ? "" : " off-air"}`} data-tv-focusable="true" data-card={index}
       data-nav-primary={focused ? "" : undefined} aria-label={spoken} onFocus={onFocus} onClick={onClick}>
       <span className="live-onnow-art">
         {art ? <img src={art} alt="" onError={event => { event.currentTarget.hidden = true; }} /> : null}
-        <span className="live-onnow-badge">{program ? left : "Off air"}</span>
+        <span className="live-onnow-badge">{program ? left : item.channel.live ? "Live" : "Off air"}</span>
         {progress}
       </span>
       <span className="live-onnow-text">

@@ -295,6 +295,10 @@ So the start is now planned from a fresh reading, and the safety net is hls.js. 
 | Hour-old 64 Mbps reading, Play as soon as Details took focus | the test was cut at the start and read 299 kbps; transcode to about 160 kbps, TV's player | 22.2 s | none |
 | Wrong 64 Mbps reading a minute old (no test runs: the link dropped after the last one) | 8.5 Mbps remux on the TV's player; lowered at 17 s and handed to hls.js, three more lowerings to 696 kbps | 26.8 s | a few while lowering |
 
+### Tuner and playlist HLS (#585)
+
+Hopper loads hls.js for a live session so it can recover when Silo retires a media playlist. It asks for a five-minute rewind window, roughly 150 segments at the server's two-second target, and keeps up to 30 seconds behind the playhead in the media buffer. The rest of the rewind window stays on Silo and is fetched when needed. These limits are from the contract and the player configuration. Start and tune times, main-thread stalls and memory over a long channel session still need to be measured on a TV with a real source.
+
 ## Slow connections (#63)
 
 LG tests playback at 512 kbps, 1 Mbps, 7 Mbps and 17.5 Mbps. Measured on the LG 50UQ9000PSD (webOS 22) with the inspector's network throttling (30 ms latency), on a 1080p HEVC film whose source is 1.7 Mbps. The server offers it as one stream, so hls.js has no lower level to switch to: only a replan lowers it.

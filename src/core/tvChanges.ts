@@ -21,3 +21,16 @@ export function subscribeTvChanges(listener: Listener): () => void {
 }
 
 export const tvChanges = () => count;
+
+
+type EndListener = (id: string, reason?: string) => void;
+const endListeners = new Set<EndListener>();
+
+export function publishTvSessionEnd(id: string, reason?: string) {
+  for (const listener of endListeners) listener(id, reason);
+}
+
+export function subscribeTvSessionEnds(listener: EndListener): () => void {
+  endListeners.add(listener);
+  return () => { endListeners.delete(listener); };
+}

@@ -6754,6 +6754,15 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 .live-waiting-actions { display: flex; }
 .live-waiting-actions .tv-button { margin: 32px 10px 0; }
 
+.live-stream-status { position: absolute; top: 42%; width: 100%; text-align: center; font-size: 1.5rem; pointer-events: none; }
+.live-stream-controls { position: absolute; right: 0; bottom: 0; left: 0; padding: 36px var(--edge); background: linear-gradient(transparent, rgba(0,0,0,.92) 35%); color: var(--white); }
+.live-stream-controls h1 { margin: 16px 0 4px; font-size: 2.4rem; }
+.live-stream-controls p { margin: 0 0 12px; font-size: 1.25rem; }
+.live-stream-controls input { width: 100%; margin: 16px 0; }
+.live-stream-controls input:focus { outline: 2px solid var(--white); outline-offset: 6px; }
+.live-stream-actions { display: flex; }
+.live-stream-actions > button + button { margin-left: 12px; }
+
 /* A channel in the corner of the guide (#662), as tvOS's LiveTVDock: in Full Guide where the hero's
    art goes, in On Now a column at the right. The player keeps playing in its own shell, made the
    corner's size; the video is a hardware layer on webOS, so it is sized, never transformed, and
