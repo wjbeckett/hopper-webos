@@ -208,6 +208,23 @@ describe("a room-held native HLS reanchor (#624)", () => {
     expect(partyHarness.port!.observe()).toMatchObject({ seekPending: false, sourcePositionSeconds: 60 });
   });
 
+  it("accepts movement when a resumed stream has already passed the paused landing window", async () => {
+    await load();
+    vi.spyOn(video(), "buffered", "get").mockReturnValue({ length: 1, start: () => 0, end: () => 30 });
+    partyHarness.room!.playbackState = "playing";
+    partyHarness.room!.isPaused = false;
+    media.time = 4;
+    await run(() => partyHarness.port!.setPlaying(true));
+    const clock = setInterval(() => { if (!media.paused) media.time += 0.25; }, 250);
+    try {
+      await tick(13_000);
+      expect(server.starts).toHaveLength(1);
+      expect(partyHarness.port!.observe()).toMatchObject({ seekPending: false, sourcePositionSeconds: 77 });
+    } finally {
+      clearInterval(clock);
+    }
+  });
+
   function holdReconnect() {
     let reconnect: (() => void) | undefined;
     const wait = vi.spyOn(connection, "onceReachable").mockImplementation(callback => {
@@ -278,6 +295,30 @@ describe("a room-held native HLS reanchor (#624)", () => {
       expect(server.replans.map(replan => replan.position)).toEqual([60]);
       expect(partyHarness.port!.observe()).toMatchObject({ sessionId: "S3", seekPending: true });
       expect(media.paused).toBe(true);
+    } finally {
+      room.binding.dispose();
+      retry.wait.mockRestore();
+    }
+  });
+
+  it.each(["play", "pause"] as const)("keeps a detached recovery seek queued when %s arrives before it executes", async action => {
+    const retry = holdReconnect();
+    const room = roomBinding();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      await run(() => room.seek(100));
+      await tick(250);
+      const playbackState = action === "play" ? "playing" : "paused";
+      partyHarness.room!.playbackState = playbackState;
+      partyHarness.room!.isPaused = action === "pause";
+      await run(() => room.seek(110, { action, playbackState }));
+      await tick(750);
+      expect(room.ready).not.toHaveBeenCalled();
+      expect(room.stateReport).not.toHaveBeenCalled();
+      await run(retry.reconnect);
+      expect(server.starts.map(args => args[6])).toEqual([0, 60, 100]);
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
     } finally {
       room.binding.dispose();
       retry.wait.mockRestore();

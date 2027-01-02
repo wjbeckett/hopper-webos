@@ -399,8 +399,9 @@ export class RoomPlaybackBinding {
     if (!command.commandId || (previous?.commandId === command.commandId && previous.sessionId === command.sessionId)) return;
     const obs = this.player.observe();
     if (obs.seekRecoverySessionId) {
-      // Keep unrelated or older commands from replacing a queued seek during this restart wait.
-      if (command.sessionId !== obs.seekRecoverySessionId || command.selectionRevision !== obs.selectionRevision) return;
+      // Only seeks update the restart target. The new session gets its own transport sync.
+      if (command.action !== "seek" || command.sessionId !== obs.seekRecoverySessionId
+        || command.selectionRevision !== obs.selectionRevision) return;
       const issuedAt = Date.parse(command.issuedAt);
       if (!Number.isFinite(issuedAt) || (previous?.sessionId === command.sessionId
         && previous.selectionRevision === command.selectionRevision && issuedAt < Date.parse(previous.issuedAt))) return;

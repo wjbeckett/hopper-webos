@@ -4242,8 +4242,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const now = performance.now();
     if (skip.metadataAt == null && !awaitingStart.current) skip.metadataAt = now;
     const partyHolds = playback != null && !(room?.playbackState === "playing" && !room.isPaused);
-    const landedInRoom = roomSeek != null && reanchorLanded(roomSeek, video);
-    if (landedInRoom && partyHolds) {
+    const landedWhileHeld = partyHolds && roomSeek != null && reanchorLanded(roomSeek, video);
+    if (landedWhileHeld) {
       partyReanchor.current = null;
       clearPendingSeek();
       // Keep the usual watch for when it plays, but leave the room free to release it.
@@ -4256,8 +4256,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       // A party seeks its members while they wait, paused: one stuck on the way there still counts.
       expected: (!viewerPaused() && !remotePort.holding() && !partyHolds
         || playback != null && skip.inPlace != null && video.seeking
-        || partyHolds && roomSeek != null && !landedInRoom) && !outageWait.current && connectionStatus() !== "unreachable",
-      expectMovement: roomSeek == null || !partyHolds && landedInRoom
+        || partyHolds && roomSeek != null && !landedWhileHeld) && !outageWait.current && connectionStatus() !== "unreachable",
+      // Once playback resumes, the clock may already be past the paused landing window.
+      expectMovement: roomSeek == null || !partyHolds
     });
     if (!outcome) return;
     skipWatch.current = null;
