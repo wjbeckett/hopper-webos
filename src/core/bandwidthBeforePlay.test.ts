@@ -4,18 +4,21 @@ import type { SpeedTestControl } from "../api/playbackConnection";
 
 /** The test's download: resolves when cut, or when `finish` is called. */
 let finish: (() => void) | null = null;
-const runSpeedTest = vi.fn((_session: Session, _manual: boolean, control: SpeedTestControl) => new Promise<{ kbps: number; saved: boolean }>(resolve => {
+const measure = (kbps: number, lowerBound = false) => ({ kbps, lowerBound, bytes: 1, durationMs: 1_000 });
+const measureSpeed = vi.fn((_session: Session, _mode: string, _target: number | null, control: SpeedTestControl) => new Promise<ReturnType<typeof measure>>(resolve => {
   control.started = performance.now();
-  control.cut = () => { control.wasCut = true; resolve({ kbps: 400, saved: true }); };
-  finish = () => resolve({ kbps: 30_000, saved: true });
+  control.cut = () => resolve(measure(400, true));
+  finish = () => resolve(measure(30_000));
 }));
+const reportSpeed = vi.fn(async () => "accepted");
 
 vi.mock("../api/playback", () => ({
   recoveryFeatureOn: () => true,
   bandwidthProbeSettings: async () => ({ automatic: true, maxAgeSeconds: null, targetKbps: null })
 }));
 vi.mock("../api/playbackConnection", () => ({
-  runSpeedTest: (...args: unknown[]) => runSpeedTest(...(args as [Session, boolean, SpeedTestControl])),
+  measureSpeed: (...args: unknown[]) => measureSpeed(...(args as [Session, string, number | null, SpeedTestControl])),
+  reportSpeed: () => reportSpeed(),
   getPlaybackConnection: async () => ({ connection: "regular", learned_limit: null }),
   onConnectionRead: () => undefined
 }));
@@ -29,7 +32,8 @@ describe("the speed check before play (#352)", () => {
     vi.resetModules();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(new Date("2026-12-20T10:00:00Z"));
-    runSpeedTest.mockClear();
+    measureSpeed.mockClear();
+    reportSpeed.mockClear();
     finish = null;
     localStorage.clear();
   });
@@ -40,7 +44,7 @@ describe("the speed check before play (#352)", () => {
     keep(14 * 60_000);
     checkSpeedBeforePlay(session);
     await vi.advanceTimersByTimeAsync(0);
-    expect(runSpeedTest).not.toHaveBeenCalled();
+    expect(measureSpeed).not.toHaveBeenCalled();
   });
 
   it("tests again when the reading is older, and keeps the new one", async () => {
@@ -48,7 +52,7 @@ describe("the speed check before play (#352)", () => {
     keep(16 * 60_000);
     checkSpeedBeforePlay(session);
     await vi.advanceTimersByTimeAsync(0);
-    expect(runSpeedTest).toHaveBeenCalledTimes(1);
+    expect(measureSpeed).toHaveBeenCalledTimes(1);
     finish?.();
     await vi.advanceTimersByTimeAsync(0);
     expect(freshProbeKbps(session)).toBe(30_000);
@@ -58,7 +62,7 @@ describe("the speed check before play (#352)", () => {
     const { checkSpeedBeforePlay } = await import("./bandwidthProbe");
     checkSpeedBeforePlay({ ...session, temporary: {} } as unknown as Session);
     await vi.advanceTimersByTimeAsync(0);
-    expect(runSpeedTest).not.toHaveBeenCalled();
+    expect(measureSpeed).not.toHaveBeenCalled();
   });
 
   it("cuts a running test short at a start, once it has run 2 s, and keeps what it measured", async () => {

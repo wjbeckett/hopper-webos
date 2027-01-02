@@ -149,8 +149,8 @@ export function pinMediaFile(pin: boolean, preparation?: { roomId: string; trans
 }
 
 /** The server's speed-test settings for this sign-in, reading the capabilities once. */
-export async function bandwidthProbeSettings(session: Session): Promise<BandwidthProbeSettings> {
-  await playbackInstallationId(session);
+export async function bandwidthProbeSettings(session: Session, signal?: AbortSignal): Promise<BandwidthProbeSettings> {
+  await playbackInstallationId(session, signal);
   return probeSettings.get(profileScope(session)) ?? { automatic: true, maxAgeSeconds: null, targetKbps: null };
 }
 
