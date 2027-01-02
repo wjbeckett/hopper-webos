@@ -4037,6 +4037,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (file !== version) setVersion(file);
       if (channelFiles.current) channelFiles.current.requested = file;
       qualityRef.current = started.quality;
+      // Every restart's stream is a recovery's, whoever asked for it (Try Again, an outage, a renewed
+      // session), so an HLS stream that never plays is caught like the rest (#633). Set here and not
+      // at the top so a restart that fails or waits leaves no mark behind; installPlan clears it.
+      recoveryInstall.current = true;
       installReplacement(replacement, { ...started, attemptedKeys: [] }, false, roomSeek);
       setOutage(false);
     } catch (reason) {
