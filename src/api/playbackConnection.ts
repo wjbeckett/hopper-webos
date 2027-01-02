@@ -47,10 +47,10 @@ async function exchange(session: Session, path: string, init: RequestInit): Prom
   return response;
 }
 
-export async function getPlaybackConnection(session: Session): Promise<PlaybackConnection> {
+export async function getPlaybackConnection(session: Session, signal?: AbortSignal): Promise<PlaybackConnection> {
   // The ending plan's summary can change what the server holds for this connection (#317).
   await summariesSettled();
-  const response = await exchange(session, "/playback/connection", {});
+  const response = await exchange(session, "/playback/connection", { signal });
   if (!response.ok) throw await responseError("/playback/connection", response);
   const connection = await response.json() as PlaybackConnection;
   for (const listener of connectionListeners) {
@@ -166,7 +166,10 @@ export async function measureSpeed(session: Session, mode: SpeedMode, targetKbps
   return measurement;
 }
 
-/** Tells Silo a measurement (`manual` for the viewer's Test speed). */
+/** How long a report may take before it counts as unsent: other tests wait for it. */
+const REPORT_TIMEOUT_MS = 10_000;
+
+/** Tells Silo a measurement (`manual` for the viewer's Test speed). A report with no answer in REPORT_TIMEOUT_MS is `unsent`. */
 export async function reportSpeed(session: Session, measurement: SpeedMeasurement, manual: boolean): Promise<SpeedReport> {
   const report = {
     kbps: Math.min(MAX_KBPS, Math.max(MIN_KBPS, measurement.kbps)),
@@ -176,14 +179,19 @@ export async function reportSpeed(session: Session, measurement: SpeedMeasuremen
     manual,
     lower_bound: measurement.lowerBound
   };
+  const abort = new AbortController();
+  const timeout = window.setTimeout(() => abort.abort(), REPORT_TIMEOUT_MS);
   try {
     const posted = await exchange(session, "/playback/bandwidth-probe/results", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(report)
+      body: JSON.stringify(report),
+      signal: abort.signal
     });
     return posted.ok || posted.status === 204 ? "accepted" : "refused";
   } catch {
     return "unsent";
+  } finally {
+    window.clearTimeout(timeout);
   }
 }

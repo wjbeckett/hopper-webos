@@ -21,17 +21,19 @@ const measureSpeed = vi.fn(async (_session: Session, _mode: string, _target: num
 const reportSpeed = vi.fn(async (_session: Session, _measurement: SpeedMeasurement, _manual: boolean): Promise<"accepted" | "refused" | "unsent"> => "accepted");
 /** What a read of the connection answers: a learned limit and `retest_after`, or a failed read. */
 let connection: { learned_limit: object | null; retest_after?: string } | Error = { learned_limit: null };
-const getPlaybackConnection = vi.fn(async () => { if (connection instanceof Error) throw connection; return { connection: "regular", ...connection }; });
+const getPlaybackConnection = vi.fn(async (_session?: Session, _signal?: AbortSignal) => { if (connection instanceof Error) throw connection; return { connection: "regular", ...connection }; });
 let settings = { automatic: true, maxAgeSeconds: 600 as number | null, targetKbps: 50_000 as number | null };
+/** What a read of the server's speed-test settings does: answers at once, or whatever a test sets up. */
+let settingsRead: (signal?: AbortSignal) => Promise<typeof settings> = async () => settings;
 
 vi.mock("../api/playback", () => ({
   recoveryFeatureOn: () => false,
-  bandwidthProbeSettings: async () => settings
+  bandwidthProbeSettings: (_session: Session, signal?: AbortSignal) => settingsRead(signal)
 }));
 vi.mock("../api/playbackConnection", () => ({
   measureSpeed: (...args: unknown[]) => measureSpeed(...(args as [Session, string, number | null, SpeedTestControl?])),
   reportSpeed: (...args: unknown[]) => reportSpeed(...(args as [Session, SpeedMeasurement, boolean])),
-  getPlaybackConnection: () => getPlaybackConnection(),
+  getPlaybackConnection: (...args: unknown[]) => getPlaybackConnection(...(args as [Session?, AbortSignal?])),
   onConnectionRead: () => undefined
 }));
 
@@ -81,6 +83,7 @@ describe("the automatic test", () => {
     getPlaybackConnection.mockClear();
     connection = { learned_limit: null };
     settings = { automatic: true, maxAgeSeconds: 600, targetKbps: 50_000 };
+    settingsRead = async () => settings;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -210,6 +213,7 @@ describe("Test speed", () => {
     getPlaybackConnection.mockClear();
     connection = { learned_limit: null };
     settings = { automatic: true, maxAgeSeconds: 600, targetKbps: 50_000 };
+    settingsRead = async () => settings;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -317,6 +321,7 @@ describe("what Silo refuses, a limit held, a Test speed beside it, and a quiet a
     getPlaybackConnection.mockClear();
     connection = { learned_limit: null };
     settings = { automatic: true, maxAgeSeconds: 600, targetKbps: 50_000 };
+    settingsRead = async () => settings;
   });
   afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); vi.restoreAllMocks(); });
 
@@ -586,3 +591,346 @@ describe("what Silo refuses, a limit held, a Test speed beside it, and a quiet a
     });
   });
 });
+
+describe("reads that stall, a cancel while reporting, two Test speeds, and what begins during a read (#792)", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date("2027-01-02T10:00:00Z"));
+    localStorage.clear();
+    steps = [];
+    measureSpeed.mockClear();
+    reportSpeed.mockReset();
+    reportSpeed.mockResolvedValue("accepted");
+    getPlaybackConnection.mockReset();
+    getPlaybackConnection.mockImplementation(async () => ({ connection: "regular", learned_limit: null }));
+    connection = { learned_limit: null };
+    settings = { automatic: true, maxAgeSeconds: 600, targetKbps: 50_000 };
+    settingsRead = async () => settings;
+  });
+  afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); vi.restoreAllMocks(); });
+
+  /** A read that answers when its gate is opened, or fails when it is aborted. */
+  function gated() {
+    const gates: Array<() => void> = [];
+    settingsRead = signal => new Promise((resolve, reject) => {
+      gates.push(() => resolve(settings));
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+    return gates;
+  }
+
+  const trailer = () => { const el = document.createElement("section"); el.className = "youtube-trailer-player"; document.body.append(el); return el; };
+
+  describe("a read that stalls", () => {
+    it("lets the confirmation's connection read be aborted after 10 s, and counts it as a held limit", async () => {
+      getPlaybackConnection.mockImplementation((_session, signal) => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")))));
+      steps = [m(40_000), m(90_000)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(reportSpeed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      // The read was aborted: the first reading is reported, and no second test runs.
+      expect(reportSpeed).toHaveBeenCalledTimes(1);
+      expect(reportSpeed).toHaveBeenCalledWith(session, m(40_000), false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+    });
+
+    it("frees the test slot, so another server's test is not held behind it", async () => {
+      getPlaybackConnection.mockImplementation((_session, signal) => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")))));
+      steps = [m(40_000), m(50_000, true)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      probe.checkSpeedBeforePlay(other);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      probe.checkSpeedBeforePlay(other);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(2);
+      expect(measureSpeed).toHaveBeenLastCalledWith(other, "quick", 50_000, expect.any(Object));
+    });
+
+    it("aborts a settings read that stalls, so the launch test ends and the slot is free", async () => {
+      settingsRead = signal => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      steps = [m(50_000, true)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000 + 10_000);
+      expect(measureSpeed).not.toHaveBeenCalled();
+      settingsRead = async () => settings;
+      probe.checkSpeedBeforePlay(other);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a Test speed cancelled while its report is on its way", () => {
+    it("keeps nothing, and rejects", async () => {
+      const { runManualSpeedTest, freshProbeKbps } = await import("./bandwidthProbe");
+      keep(session, 90_000);
+      let answer: (() => void) | null = null;
+      reportSpeed.mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve("accepted"); }));
+      steps = [m(61_790)];
+      const control: SpeedTestControl = {};
+      const result = runManualSpeedTest(session, control);
+      const settled = result.catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reportSpeed).toHaveBeenCalledTimes(1);
+      // Settings closes.
+      control.cancel?.();
+      answer!();
+      expect(await settled).toBeInstanceOf(Error);
+      expect(freshProbeKbps(session)).toBe(90_000);
+    });
+
+    it("lets the automatic test report afterwards: no Test speed's reading was kept", async () => {
+      const probe = await import("./bandwidthProbe");
+      let answer: (() => void) | null = null;
+      reportSpeed.mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve("accepted"); }));
+      steps = [m(61_790), m(50_000, true)];
+      const control: SpeedTestControl = {};
+      const settled = probe.runManualSpeedTest(session, control).catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      control.cancel?.();
+      answer!();
+      await settled;
+      probe.checkSpeedBeforePlay(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reportSpeed).toHaveBeenLastCalledWith(session, m(50_000, true), false);
+      expect(probe.freshProbeKbps(session)).toBe(50_000);
+    });
+  });
+
+  describe("two Test speeds, the older one ending last", () => {
+    it("keeps automatic tests held until the newer one is over", async () => {
+      const probe = await import("./bandwidthProbe");
+      let answerFirst: (() => void) | null = null;
+      reportSpeed.mockImplementationOnce(() => new Promise(resolve => { answerFirst = () => resolve("accepted"); }));
+      let finishSecond: (() => void) | null = null;
+      steps = [m(61_790), () => new Promise<SpeedMeasurement>(resolve => { finishSecond = () => resolve(m(70_000)); }), m(50_000, true)];
+      const firstControl: SpeedTestControl = {};
+      const first = probe.runManualSpeedTest(session, firstControl).catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      // Settings closed and reopened: the first test is cancelled and a second one starts.
+      firstControl.cancel?.();
+      const second = probe.runManualSpeedTest(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(2);
+      answerFirst!();
+      await first;
+      // The first one's end does not free the reservation: no quick test starts beside the second.
+      probe.scheduleBandwidthProbe(session);
+      probe.checkSpeedBeforePlay(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(2);
+      finishSecond!();
+      await second;
+      expect(probe.freshProbeKbps(session)).toBe(70_000);
+    });
+  });
+
+  describe("something begins while the settings are read", () => {
+    it("does not run the launch test beside a Test speed that started meanwhile, and runs it when that is over", async () => {
+      const gates = gated();
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(gates.length).toBe(1);
+      let finishManual: (() => void) | null = null;
+      steps = [() => new Promise<SpeedMeasurement>(resolve => { finishManual = () => resolve(m(85_000)); }), m(85_000)];
+      const manual = probe.runManualSpeedTest(session);
+      await vi.advanceTimersByTimeAsync(0);
+      gates[1]!();
+      await vi.advanceTimersByTimeAsync(0);
+      gates[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      expect(measureSpeed).toHaveBeenCalledWith(session, "accurate", null, undefined);
+      finishManual!();
+      await manual;
+      await vi.advanceTimersByTimeAsync(10_000);
+      // Test speed's reading is kept, so the launch test finds nothing to do.
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      expect(probe.freshProbeKbps(session)).toBe(85_000);
+    });
+
+    it("does not run the launch test under a trailer that opened meanwhile, and runs it once it closes", async () => {
+      const gates = gated();
+      steps = [m(50_000, true)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const open = trailer();
+      gates[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).not.toHaveBeenCalled();
+      // It retries: the next settings read is gate 1.
+      await vi.advanceTimersByTimeAsync(5_000 + 60_000);
+      open.remove();
+      await vi.advanceTimersByTimeAsync(60_000);
+      gates.forEach(open => open());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      expect(probe.freshProbeKbps(session)).toBe(50_000);
+    });
+
+    it("does not run the launch test in a hidden app that hid meanwhile", async () => {
+      const gates = gated();
+      const hide = (state: string) => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      steps = [m(50_000, true)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      hide("hidden");
+      try {
+        gates[0]!();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(measureSpeed).not.toHaveBeenCalled();
+      } finally { hide("visible"); }
+    });
+
+    it("does not re-arm over a newer schedule, and does not run for a server that is no longer signed in", async () => {
+      const gates = gated();
+      steps = [m(50_000, true), m(50_000, true)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(gates.length).toBe(1);
+      // The signed-in server changes while the first one's settings are read.
+      probe.scheduleBandwidthProbe(other);
+      gates[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      gates.slice(1).forEach(open => open());
+      await vi.advanceTimersByTimeAsync(0);
+      // One test, for the new server: the old attempt did not re-arm a timer of its own.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      expect(measureSpeed).toHaveBeenCalledWith(other, "quick", 50_000, expect.any(Object));
+    });
+
+    it("retries the launch test after a Test speed that failed", async () => {
+      const probe = await import("./bandwidthProbe");
+      let failManual: (() => void) | null = null;
+      steps = [() => new Promise<SpeedMeasurement>((_, reject) => { failManual = () => reject(new Error("network down")); }), m(50_000, true)];
+      probe.scheduleBandwidthProbe(session);
+      const manual = probe.runManualSpeedTest(session).catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      failManual!();
+      await manual;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(2);
+      expect(probe.freshProbeKbps(session)).toBe(50_000);
+    });
+
+    it("retries the launch test after a Test speed that Silo refused, and reports it", async () => {
+      const probe = await import("./bandwidthProbe");
+      reportSpeed.mockResolvedValueOnce("refused");
+      let finishManual: (() => void) | null = null;
+      steps = [() => new Promise<SpeedMeasurement>(resolve => { finishManual = () => resolve(m(85_000)); }), m(50_000, true)];
+      probe.scheduleBandwidthProbe(session);
+      const manual = probe.runManualSpeedTest(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      finishManual!();
+      await manual;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(measureSpeed).toHaveBeenCalledTimes(2);
+      expect(reportSpeed).toHaveBeenLastCalledWith(session, m(50_000, true), false);
+      expect(probe.freshProbeKbps(session)).toBe(50_000);
+    });
+  });
+
+  describe("the title page's check", () => {
+    it("is held by a Test speed that has only just started, with nothing awaited in between", async () => {
+      const probe = await import("./bandwidthProbe");
+      steps = [() => new Promise<SpeedMeasurement>(() => undefined)];
+      void probe.runManualSpeedTest(session);
+      probe.checkSpeedBeforePlay(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+      expect(measureSpeed).toHaveBeenCalledWith(session, "accurate", null, undefined);
+    });
+
+    it.each([
+      ["a title playing", () => { const el = document.createElement("div"); el.className = "player-shell"; document.body.append(el); }],
+      ["a trailer open", trailer]
+    ])("is held by %s", async (_name, open) => {
+      const probe = await import("./bandwidthProbe");
+      open();
+      probe.checkSpeedBeforePlay(session);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(measureSpeed).not.toHaveBeenCalled();
+    });
+
+    it("gives up, and frees the slot, when something begins while its settings are read", async () => {
+      const gates = gated();
+      const probe = await import("./bandwidthProbe");
+      probe.checkSpeedBeforePlay(session);
+      await vi.advanceTimersByTimeAsync(0);
+      trailer();
+      gates[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).not.toHaveBeenCalled();
+      document.body.replaceChildren();
+      settingsRead = async () => settings;
+      steps = [m(50_000, true)];
+      probe.checkSpeedBeforePlay(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(measureSpeed).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a second test", () => {
+    it("is not taken from another server by a launch test that needs none", async () => {
+      steps = [m(40_000), m(90_000)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      // The other server already has a fresh reading: scheduling it tests nothing and leaves the pause be.
+      keep(other, 60_000);
+      probe.scheduleBandwidthProbe(other);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reportSpeed).not.toHaveBeenCalled();
+    });
+
+    it("is dropped when another server is signed in to by the time the limit read answers", async () => {
+      let answer: (() => void) | null = null;
+      getPlaybackConnection.mockImplementation(() => new Promise(resolve => { answer = () => resolve({ connection: "regular", learned_limit: null }); }));
+      steps = [m(40_000), m(90_000), m(50_000, true)];
+      const probe = await import("./bandwidthProbe");
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      probe.scheduleBandwidthProbe(other);
+      answer!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reportSpeed).toHaveBeenCalledWith(session, m(40_000), false);
+      await vi.advanceTimersByTimeAsync(30_000);
+      // The first server's second test never ran: only its first test and the new server's.
+      expect(measureSpeed.mock.calls.map(call => call[0].serverUrl)).toEqual([session.serverUrl, other.serverUrl]);
+    });
+
+    it("lets the automatic reading stand and report when a Test speed that ran beside it was refused", async () => {
+      const probe = await import("./bandwidthProbe");
+      reportSpeed.mockImplementation(async (_s, _measurement, manual) => manual ? "refused" : "accepted");
+      steps = [m(50_000, true), m(85_000)];
+      let finishAutomatic: (() => void) | null = null;
+      steps = [() => new Promise<SpeedMeasurement>(resolve => { finishAutomatic = () => resolve(m(50_000, true)); }), m(85_000)];
+      probe.scheduleBandwidthProbe(session);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const manual = probe.runManualSpeedTest(session);
+      await vi.advanceTimersByTimeAsync(1_500);
+      finishAutomatic!();
+      await manual;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(reportSpeed).toHaveBeenCalledWith(session, m(85_000), true);
+      expect(reportSpeed).toHaveBeenCalledWith(session, m(50_000, true), false);
+      expect(probe.freshProbeKbps(session)).toBe(50_000);
+    });
+  });
+});
+

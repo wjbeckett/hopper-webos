@@ -231,6 +231,22 @@ describe("reportSpeed", () => {
     await expect(reportSpeed(session, measurement, false)).resolves.toBe("refused");
   });
 
+  it("says unsent when Silo does not answer within 10 s, and aborts the request", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let aborted = false;
+      vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => { aborted = true; reject(Object.assign(new Error("aborted"), { name: "AbortError" })); });
+      })));
+      const reported = reportSpeed(session, measurement, true);
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(aborted).toBe(true);
+      await expect(reported).resolves.toBe("unsent");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("says unsent, not refused, when the request gets no answer", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     await expect(reportSpeed(session, measurement, false)).resolves.toBe("unsent");
