@@ -238,6 +238,35 @@ function keepInViewVertically(element: HTMLElement, anchorTop = false) {
   if (delta) slideScrollTop(scroller, delta);
 }
 
+/**
+ * Where the top bar ends, as far as the page is concerned: it is sticky, and what the page scrolls
+ * behind it is hidden. 0 with the side bar, which lies beside the page, and with no bar.
+ */
+function topBarBottom() {
+  const bar = document.querySelector<HTMLElement>(".tv-nav:not(.tv-nav-side)");
+  return bar ? bar.getBoundingClientRect().bottom : 0;
+}
+
+/**
+ * A control the page has scrolled up behind the top bar comes back out (#797). `scrollIntoView`
+ * brings a control above the window to the window's top (0), not to the bar's bottom (96), so a
+ * tab row scrolled past stopped at top=0 with its row hidden, and Up, which wants a centre above
+ * the control's, found nothing in the bar. With the control inside the first screen the page goes
+ * back to its top, as it does for a data-nav-row; otherwise the control lands just below the bar.
+ * Returns whether it scrolled; a control the bar doesn't cover is left to the caller.
+ */
+function bringOutFromTopBar(element: HTMLElement) {
+  const view = scrollerOf(element);
+  if (!view || view.scroller !== document.scrollingElement || view.scroller.scrollTop <= 0) return false;
+  const barBottom = topBarBottom();
+  if (barBottom <= 0) return false;
+  const rect = element.getBoundingClientRect();
+  if (rect.top >= barBottom) return false;
+  if (view.scroller.scrollTop + rect.bottom <= view.height - 24) slideScrollTop(view.scroller, -view.scroller.scrollTop);
+  else slideScrollTop(view.scroller, rect.top - barBottom - 24);
+  return true;
+}
+
 /** What scrolls `element` up and down (the nearest container that can, else the page), and the part of the screen it shows. */
 function scrollerOf(element: HTMLElement) {
   let container: HTMLElement | null = element.parentElement;
@@ -422,6 +451,8 @@ function focusElement(element: HTMLElement) {
   // In Home Sections' list the whole card comes into view: bringing only the button left the card's
   // own padding cut off at the edge.
   const shown = element.closest<HTMLElement>(".home-sections-list > .home-sections-card") ?? element;
+  // Anything else on a page that scrolls under the top bar (Requests' tabs and cards): never left behind it (#797).
+  if (bringOutFromTopBar(shown)) return;
   shown.scrollIntoView({ behavior: scrollBehavior(), block: "nearest", inline: "nearest" });
 }
 
@@ -1630,6 +1661,13 @@ export function installSpatialNavigation() {
         ? focusables(".tv-nav [data-nav-primary][aria-current='page']")[0]
         : undefined;
       focusElement(activeNav ?? target.candidate);
+      event.preventDefault();
+      return;
+    }
+    // A control that has ended up behind the top bar (the pointer's wheel scrolled the page, #797) has
+    // no centre above it for geometry to find in the bar, which is centred lower. Up is the bar's.
+    const barBottom = direction === "up" && !current.closest(".tv-nav") ? topBarBottom() : 0;
+    if (barBottom > 0 && current.getBoundingClientRect().top < barBottom && focusTopMenuAbove()) {
       event.preventDefault();
       return;
     }

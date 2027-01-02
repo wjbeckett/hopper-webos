@@ -550,3 +550,104 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
     expect(document.activeElement).toBe(by("movies"));
   });
 });
+
+describe("a page scrolled under the top bar (#797)", () => {
+  let uninstall = () => {};
+  let scrollTop = 0;
+  afterEach(() => {
+    uninstall();
+    document.body.innerHTML = "";
+    delete document.documentElement.dataset.reduceMotion;
+    scrollTop = 0;
+  });
+
+  /**
+   * jsdom lays nothing out, so this models what matters: the page scrolls, the bar is sticky, and
+   * `scrollIntoView` does what Chrome's "nearest" does (a control above the window goes to its top,
+   * 0, not to the bar's bottom). `data-box="x,y,w,h"` is a place in the page; the bar's stays.
+   */
+  const model = () => {
+    vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const [x, y, w, h] = (this.dataset.box ?? "0,0,0,0").split(",").map(Number);
+      return box(x, this.closest(".tv-nav") ? y : y - scrollTop, w, h);
+    });
+    Element.prototype.scrollIntoView = function (this: Element) {
+      const rect = this.getBoundingClientRect();
+      if (rect.top < 0) scrollTop = Math.max(0, scrollTop + rect.top);
+      else if (rect.bottom > 1080) scrollTop += rect.bottom - 1080;
+    };
+    Element.prototype.scrollBy ??= () => undefined;
+    Element.prototype.scrollTo ??= () => undefined;
+    vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 1080 });
+    Object.defineProperty(document, "scrollingElement", { configurable: true, get: () => document.documentElement });
+    Object.defineProperty(document.documentElement, "scrollTop", { configurable: true, get: () => scrollTop, set: value => { scrollTop = value; } });
+    Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: 3000 });
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 1080 });
+    document.documentElement.dataset.reduceMotion = "true";
+  };
+  const show = (bar: "tv-nav" | "tv-nav tv-nav-side", screen: string) => {
+    model();
+    document.body.innerHTML = `<header class="${bar}"${bar === "tv-nav" ? ` data-box="0,0,1920,96"` : ""}><button id="home" data-tv-focusable="true" data-nav-primary="home" aria-current="page" data-box="100,23,100,50">Home</button></header>${screen}`;
+    uninstall = installSpatialNavigation();
+  };
+  const by = (id: string) => document.getElementById(id) as HTMLElement;
+  const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const inMenu = () => document.activeElement?.closest(".tv-nav") != null;
+  const btn = (id: string, at: string, extra = "") => `<button id="${id}" data-tv-focusable="true" data-box="${at}" ${extra}>${id}</button>`;
+
+  /** Requests as the page lays out: the tabs start 34 px under the bar, then rows of tall cards. */
+  const requests = `<main class="content-screen requests-screen">
+    <div class="requests-tabs">${btn("discover", "300,130,150,48")}${btn("mine", "470,130,150,48")}</div>
+    <div class="request-grid">
+      ${[0, 1, 2].map(i => btn(`a${i}`, `${300 + i * 280},260,260,460`, 'class="request-card"')).join("")}
+      ${[0, 1, 2].map(i => btn(`b${i}`, `${300 + i * 280},744,260,460`, 'class="request-card"')).join("")}
+    </div></main>`;
+
+  it("Down into the second row and Up again returns the page to the tabs, and Up reaches the top bar", () => {
+    show("tv-nav", requests);
+    by("discover").focus();
+    press("ArrowDown");
+    press("ArrowDown");
+    expect(document.activeElement).toBe(by("b0"));
+    expect(scrollTop).toBeGreaterThan(0);
+    press("ArrowUp");
+    expect(document.activeElement).toBe(by("a0"));
+    // The first row is clear of the bar: the page stays where it is.
+    expect(scrollTop).toBeGreaterThan(0);
+    press("ArrowUp");
+    expect(document.activeElement).toBe(by("discover"));
+    expect(scrollTop).toBe(0);
+    expect(by("discover").getBoundingClientRect().top).toBeGreaterThanOrEqual(96);
+    press("ArrowUp");
+    expect(inMenu()).toBe(true);
+  });
+
+  it("a control scrolled out of reach of the bar's entries (the wheel) still takes Up to the bar", () => {
+    show("tv-nav", requests);
+    scrollTop = 200;
+    by("mine").focus();
+    expect(by("mine").getBoundingClientRect().top).toBeLessThan(0);
+    press("ArrowUp");
+    expect(inMenu()).toBe(true);
+  });
+
+  it("a control past the first screen comes back just below the bar", () => {
+    show("tv-nav", `<main class="content-screen">${btn("a", "300,1500,300,100")}${btn("b", "300,1620,300,100")}</main>`);
+    scrollTop = 1560;
+    by("b").focus();
+    press("ArrowUp");
+    expect(document.activeElement).toBe(by("a"));
+    expect(by("a").getBoundingClientRect().top).toBe(96 + 24);
+  });
+
+  it("with the side bar, Up from a control behind the page's top still doesn't open it (#788)", () => {
+    show("tv-nav tv-nav-side", requests);
+    scrollTop = 200;
+    by("mine").focus();
+    press("ArrowUp");
+    expect(inMenu()).toBe(false);
+    expect(document.activeElement).toBe(by("mine"));
+  });
+});
