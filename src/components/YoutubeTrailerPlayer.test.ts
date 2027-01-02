@@ -205,6 +205,22 @@ describe("in-app YouTube trailer loopback player (#772)", () => {
     expect(openYoutube).not.toHaveBeenCalled();
   });
 
+  it("says so when an adult selects a card with a malformed video ID, without the helper or a fallback", () => {
+    render(false);
+    click(card("invalid"));
+    expect(bridges).toHaveLength(0);
+    expect(frame()).toBeNull();
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("isn't valid");
+    expect(modalButton("Back")).toBeTruthy();
+    expect(modalButton("Open in YouTube")).toBeUndefined();
+    expect(modalButton("Retry")).toBeUndefined();
+    expect(document.activeElement).toBe(modalButton("Back"));
+    key("Escape", "keydown");
+    expect(document.querySelector(".youtube-trailer-player")).toBeNull();
+    expect(document.activeElement).toBe(card("invalid"));
+    expect(openYoutube).not.toHaveBeenCalled();
+  });
+
   it("filters YouTube out for child profiles and keeps local trailers on onPlayLocal", () => {
     const { onPlayLocal } = render(true);
     expect(card("youtube")).toBeNull();

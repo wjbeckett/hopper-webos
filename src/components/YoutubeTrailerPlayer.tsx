@@ -57,8 +57,68 @@ export function YoutubeTrailerPlayer({ id, child, onClose }: {
   child: boolean;
   onClose: () => void;
 }) {
-  if (child || !validYoutubeId(id)) return null;
+  if (child) return null;
+  if (!validYoutubeId(id)) return <InvalidTrailer onClose={onClose} />;
   return <Player id={id} onClose={onClose} />;
+}
+
+/** A card whose video ID is malformed: say so and offer Back. No helper, no YouTube, no fallback. */
+function InvalidTrailer({ onClose }: { onClose: () => void }) {
+  const back = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef(onClose);
+  const closing = useRef(false);
+  const enterPressed = useRef(false);
+  useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useLayoutEffect(() => () => { resetScreensaverIdle(); }, []);
+  useLayoutEffect(() => {
+    back.current?.focus({ preventScroll: true });
+    const leave = () => {
+      if (closing.current) return;
+      closing.current = true;
+      closeRef.current();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (higherOverlayPresent()) return;
+      if (isEnterKey(event)) {
+        if (event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+        enterPressed.current = true;
+      } else if (isBackKey(event) || isMediaStop(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          if (isBackKey(event)) takeBackRepeats();
+          leave();
+        }
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (higherOverlayPresent() || !isEnterKey(event)) return;
+      if (!enterPressed.current) {
+        // The release of the OK press that opened this message.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      enterPressed.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, []);
+  return createPortal(
+    <section className="youtube-trailer-player" data-modal="true" role="dialog" aria-modal="true" aria-label="YouTube trailer">
+      <p className="youtube-trailer-error" role="alert">This trailer's video ID isn't valid, so it can't play.</p>
+      <div className="youtube-trailer-actions">
+        <button className="tv-button secondary compact" type="button" ref={back} data-tv-focusable="true" onClick={() => { if (!closing.current) { closing.current = true; closeRef.current(); } }}>
+          Back
+        </button>
+      </div>
+    </section>,
+    document.body
+  );
 }
 
 function Player({ id, onClose }: { id: string; onClose: () => void }) {

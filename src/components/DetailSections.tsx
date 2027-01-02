@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { heroEntry, placeRailItem } from "../navigation/spatial";
 import { getDetailExtras } from "../api/silo";
 import type { DetailExtras, DetailPerson, DetailTrailer } from "../api/silo";
-import { validYoutubeId } from "../platform/youtubeTrailer";
 import { YoutubeTrailerPlayer } from "./YoutubeTrailerPlayer";
 import { childTrailers } from "../core/childProfile";
 import type { Session } from "../types";
@@ -115,7 +114,7 @@ export function TrailersSection({ trailers: all, child, restoreKey, onPlayLocal 
 
   function selectTrailer(trailer: DetailTrailer, card: HTMLButtonElement, index: number) {
     if (trailer.kind !== "youtube") { onPlayLocal(trailer); return; }
-    if (child || !validYoutubeId(trailer.youtubeKey) || selectedYoutube) return;
+    if (child || selectedYoutube) return;
     opener.current = card;
     openerIndex.current = index;
     setSelectedYoutube(trailer.youtubeKey);
