@@ -613,6 +613,38 @@ export function focusSidebar() {
   if (target) focusElement(target);
 }
 
+/**
+ * Side bar layout (#623): whether a Left that has nowhere to go from `current` may open the side
+ * bar. The top bar never takes Left from content, so without the side bar this is false. The player, dialogs,
+ * menus and the sort or filter panels keep Left, and so do controls that use it themselves: a text
+ * field moves its caret, a range or a select changes its value. The caller steps along the row
+ * first and asks only at its start, then opens the bar on a fresh press (`focusSidebar`); a held
+ * Left stops at the edge.
+ */
+function sidebarTakesLeft(current: HTMLElement) {
+  if (!document.querySelector(".tv-nav-side")) return false;
+  if (current.closest(".tv-nav, .player-shell, [data-modal='true'], .browse-panel-scrim, [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [aria-modal='true']")) return false;
+  if (document.querySelector("[data-modal='true'], .browse-panel-scrim")) return false;
+  if (current instanceof HTMLTextAreaElement || current instanceof HTMLSelectElement || current.isContentEditable) return false;
+  return !(current instanceof HTMLInputElement) || ["button", "submit", "reset", "checkbox", "radio", "image"].includes(current.type);
+}
+
+/** For a screen that keeps its arrows to itself: a Left it has nowhere to send opens the side bar, if a fresh press. */
+export function leftIntoSidebar(current: HTMLElement, repeat: boolean) {
+  if (!repeat && sidebarTakesLeft(current)) focusSidebar();
+}
+
+/** One step along a row of controls; from its first control, a fresh Left opens the side bar. */
+function stepAlong(current: HTMLElement, items: HTMLElement[], direction: Direction, repeat: boolean) {
+  if (focusAdjacent(current, items, direction) || direction !== "left" || !sidebarTakesLeft(current)) return;
+  if (!repeat) focusSidebar();
+}
+
+/** The other control is on `from`'s row: their heights overlap by a third of the shorter one. */
+function onSameRow(from: DOMRect, other: DOMRect) {
+  return Math.min(from.bottom, other.bottom) - Math.max(from.top, other.top) > Math.min(from.height, other.height) / 3;
+}
+
 function navigateSidebar(current: HTMLElement, direction: Direction, repeat: boolean) {
   const sidebar = current.closest(".tv-nav-side");
   if (!sidebar) return false;
@@ -774,7 +806,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
 
   if (current.matches(".browse-dropdown-trigger")) {
     if (direction === "left" || direction === "right") {
-      focusAdjacent(current, toolbarItems, direction);
+      stepAlong(current, toolbarItems, direction, repeat);
       return true;
     }
     if (direction === "up" && navItems.length) {
@@ -795,7 +827,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
 
   if (current.matches(".browse-shuffle")) {
     if (direction === "left" || direction === "right") {
-      focusAdjacent(current, toolbarItems, direction);
+      stepAlong(current, toolbarItems, direction, repeat);
       return true;
     }
     if (direction === "up" && navItems.length) {
@@ -808,7 +840,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
 
   if (current.matches(".library-filter-row [data-tv-focusable='true']")) {
     if (direction === "left" || direction === "right") {
-      focusAdjacent(current, filters, direction);
+      stepAlong(current, filters, direction, repeat);
       return true;
     }
     if (direction === "up") {
@@ -1412,6 +1444,7 @@ export function installSpatialNavigation() {
           .map(candidate => ({ candidate, score: candidateScore(from, candidate.getBoundingClientRect(), direction) }))
           .sort((a, b) => a.score - b.score)[0];
         if (next && Number.isFinite(next.score)) focusElement(next.candidate);
+        else if (direction === "left" && !event.repeat && sidebarTakesLeft(current)) focusSidebar();
         event.preventDefault();
         return;
       }
@@ -1484,10 +1517,21 @@ export function installSpatialNavigation() {
     }
 
     const from = current.getBoundingClientRect();
+    // Side bar layout: Left from the first control of a row opens the bar. Only a control on this
+    // row can be the one to its left: scored by distance, a nearer one up or down the page (the
+    // row's title far to its left, a tab above it) would beat it and open the bar from mid-row. A
+    // row of controls (data-nav-row) is not entered from the side either.
+    const sideLeft = direction === "left" && sidebarTakesLeft(current);
     const target = allFocusables
       .filter(candidate => candidate !== current && !candidate.closest(".tv-nav-side"))
+      .filter(candidate => !sideLeft || (!candidate.closest("[data-nav-row='true']") && onSameRow(from, candidate.getBoundingClientRect())))
       .map(candidate => ({ candidate, score: candidateScore(from, candidate.getBoundingClientRect(), direction) }))
       .sort((a, b) => a.score - b.score)[0];
+    if (sideLeft && !(target && Number.isFinite(target.score))) {
+      if (!event.repeat) focusSidebar();
+      event.preventDefault();
+      return;
+    }
     if (target && Number.isFinite(target.score)) {
       // Rows of controls (data-nav-row) are entered from above or below, never from the side: Left
       // from the first release card on Calendar stays put rather than jumping to the week's chevron.

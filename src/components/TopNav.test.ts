@@ -108,3 +108,67 @@ it("shares the profile avatar and restores focus through both sidebar flyout lev
     host.remove();
   }
 });
+
+// A fresh Left at the start of a row opens the side bar on Home, and Right or Back returns to the
+// control it came from, (#623). The keys go through the real spatial handler.
+it("returns from the side bar to the control Left came from", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const removeSpatial = installSpatialNavigation();
+  const boxes = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const [x, y, width, height] = (this.dataset.box ?? "0,0,0,0").split(",").map(Number);
+    return { left: x, top: y, width, height, right: x + width, bottom: y + height, x, y, toJSON: () => ({}) } as DOMRect;
+  });
+  vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+  Element.prototype.scrollIntoView ??= () => undefined;
+  Element.prototype.scrollBy ??= () => undefined;
+  const noop = () => undefined;
+  const session = { serverUrl: "https://silo.test", accessToken: "fixture", userId: "user", profileId: "profile", username: "Sam" };
+  const tile = (id: string, at: string) => createElement("button", { id, "data-tv-focusable": "true", "data-box": at }, id);
+  const render = (side: boolean) => act(async () => root.render(createElement("div", null,
+    createElement(TopNav, {
+      side, active: "requests", username: session.username, session, libraries: [],
+      onSelect: noop, onProfile: noop, onRequests: noop, onHistory: noop, onPickForUs: noop,
+      onProfiles: noop, onAddProfile: noop, onSignOut: noop, onChangeAccount: noop
+    }),
+    createElement("main", { className: "content-screen requests-screen" },
+      tile("tab", "300,100,150,60"),
+      createElement("div", { className: "request-grid" }, tile("first", "300,300,180,260"), tile("second", "500,300,180,260"))))));
+  const key = (key: string, repeat = false) => act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }));
+  });
+  const find = (selector: string) => host.querySelector<HTMLElement>(selector)!;
+  const home = () => find("[data-nav-primary='home']");
+
+  try {
+    await render(true);
+    await act(async () => find("#second").focus());
+    await key("ArrowLeft");
+    expect(document.activeElement).toBe(find("#first"));
+    await key("ArrowLeft", true);
+    expect(document.activeElement).toBe(find("#first"));
+    await key("ArrowLeft");
+    expect(document.activeElement).toBe(home());
+    await key("ArrowRight");
+    expect(document.activeElement).toBe(find("#first"));
+
+    for (const id of ["#first", "#tab"]) {
+      await act(async () => find(id).focus());
+      await key("ArrowLeft");
+      expect(document.activeElement).toBe(home());
+      await act(async () => { window.dispatchEvent(new CustomEvent("silo:sidebar-back", { cancelable: true })); });
+      expect(document.activeElement).toBe(find(id));
+    }
+
+    // The top bar never takes Left from content.
+    await render(false);
+    await act(async () => find("#first").focus());
+    await key("ArrowLeft");
+    expect(document.activeElement?.closest(".tv-nav")).toBeNull();
+  } finally {
+    boxes.mockRestore();
+    removeSpatial();
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

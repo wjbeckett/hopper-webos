@@ -5,7 +5,7 @@ import { LoadError } from "../components/LoadError";
 import { MediaCard } from "../components/MediaCard";
 import { SEARCH_SETTLED_MS, forgetRecentSearches, recentSearches, rememberSearch, removeRecentSearch } from "../core/recentSearches";
 import { forgetPlace, rememberedPlace, rememberPlace } from "../core/returnPlace";
-import { focusNavigationTarget } from "../navigation/spatial";
+import { focusNavigationTarget, leftIntoSidebar } from "../navigation/spatial";
 import type { OpenItem, Session, SiloItem } from "../types";
 
 /**
@@ -101,6 +101,8 @@ export function SearchScreen({
           : event.key === "ArrowUp" ? (row ? rows[row - 1][column] : field.current)
             : rows[row + 1]?.[column] ?? clearAll;
     if (target) focusNavigationTarget(target);
+    // The start of a row, or Clear All: in the side bar layout a fresh Left opens the bar (#623).
+    else if (event.key === "ArrowLeft") leftIntoSidebar(at, event.repeat);
   }
 
   function clearRecent() {

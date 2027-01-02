@@ -168,3 +168,221 @@ it.each([
     document.body.innerHTML = "";
   }
 });
+
+describe("Left at the start of a row opens the side bar, and only there (#623)", () => {
+  type Layout = "side" | "top";
+  let uninstall = () => {};
+  afterEach(() => { uninstall(); document.body.innerHTML = ""; });
+
+  /** jsdom lays nothing out: a `data-box="x,y,w,h"` places an element. */
+  const place = () => {
+    vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const [x, y, w, h] = (this.dataset.box ?? "0,0,0,0").split(",").map(Number);
+      return box(x, y, w, h);
+    });
+    Element.prototype.scrollIntoView ??= () => undefined;
+    Element.prototype.scrollBy ??= () => undefined;
+  };
+  const menu = (layout: Layout) => layout === "side"
+    ? `<header class="tv-nav tv-nav-side"><button data-tv-focusable="true" data-nav-primary="home" aria-current="page">Home</button></header>`
+    : `<header class="tv-nav"><button data-tv-focusable="true" data-nav-primary="home" aria-current="page" data-box="100,20,100,50">Home</button></header>`;
+  const show = (layout: Layout, screen: string) => {
+    place();
+    document.body.innerHTML = menu(layout) + screen;
+    uninstall = installSpatialNavigation();
+  };
+  const by = (id: string) => document.getElementById(id) as HTMLElement;
+  const press = (key: string, repeat = false) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }));
+  const sideBar = () => document.querySelector("[data-nav-primary=home]");
+  const inMenu = () => document.activeElement?.closest(".tv-nav") != null;
+  const btn = (id: string, at: string, extra = "") => `<button id="${id}" data-tv-focusable="true" data-box="${at}" ${extra}>${id}</button>`;
+
+  /** Requests: two tabs over a grid of six cards a row, as in RequestsScreen. */
+  const requests = `<main class="content-screen requests-screen">
+    <div class="requests-tabs">${btn("discover", "300,100,150,60")}${btn("mine", "470,100,150,60")}</div>
+    <div class="request-grid">
+      ${[0, 1, 2, 3].map(i => btn(`r${i}`, `${300 + i * 200},300,180,260`, 'class="request-card"')).join("")}
+      ${[4, 5].map(i => btn(`r${i}`, `${300 + (i - 4) * 200},620,180,260`, 'class="request-card"')).join("")}
+    </div></main>`;
+
+  it("Requests cards: a fresh Left from the first column opens the side bar, a held one stops", () => {
+    show("side", requests);
+    by("r4").focus();
+    press("ArrowLeft", true);
+    expect(document.activeElement).toBe(by("r4"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+    by("r5").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("r4"));
+  });
+
+  it("Requests cards: the top bar never takes Left from a card", () => {
+    show("top", requests);
+    by("r4").focus();
+    press("ArrowLeft");
+    expect(inMenu()).toBe(false);
+    by("r5").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("r4"));
+  });
+
+  it("Requests' first tab opens the side bar and its second tab steps back to the first", () => {
+    show("side", requests);
+    by("mine").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("discover"));
+    press("ArrowLeft", true);
+    expect(document.activeElement).toBe(by("discover"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+  });
+
+  /** Calendar's rows of controls (data-nav-row), with no releases in the week. */
+  const calendar = `<main class="content-screen calendar-screen">
+    <div class="calendar-filters" data-nav-row="true" data-box="300,100,900,60">${btn("all", "300,100,100,60")}${btn("movies", "420,100,100,60")}</div>
+    <div class="calendar-week-row" data-nav-row="true" data-box="300,200,900,60">${btn("prev", "300,200,80,60")}${btn("mon", "400,200,100,60")}${btn("tue", "520,200,100,60")}</div>
+  </main>`;
+
+  it.each(["side", "top"] as Layout[])("Calendar's control rows, %s layout", layout => {
+    show(layout, calendar);
+    by("tue").focus();
+    press("ArrowLeft");
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("prev"));
+    press("ArrowLeft", true);
+    expect(document.activeElement).toBe(by("prev"));
+    press("ArrowLeft");
+    if (layout === "side") expect(document.activeElement).toBe(sideBar());
+    else expect(document.activeElement).toBe(by("prev"));
+    by("movies").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("all"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(layout === "side" ? sideBar() : by("all"));
+  });
+
+  it("keeps Calendar's first release card from jumping to the week's chevron", () => {
+    show("side", `${calendar.replace("</main>", "")}
+      <div class="calendar-releases"><div class="library-grid" style="grid-template-columns: 100px 100px">
+        <div><div class="media-card-wrap">${btn("c0", "300,320,200,300", 'class="media-card"')}</div></div>
+        <div><div class="media-card-wrap">${btn("c1", "520,320,200,300", 'class="media-card"')}</div></div>
+      </div></div></main>`);
+    by("c1").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("c0"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+  });
+
+  /** A library's toolbar over its filters and grid. */
+  const library = `<main class="content-screen library-screen">
+    <div class="browse-toolbar">${btn("sort", "300,100,160,60", 'class="browse-dropdown-trigger" data-browse-dropdown-trigger="sort"')}${btn("filter", "480,100,160,60", 'class="browse-dropdown-trigger" data-browse-dropdown-trigger="filter"')}${btn("shuffle", "660,100,160,60", 'class="browse-shuffle"')}</div>
+    <div class="library-filter-row">${btn("f0", "300,180,120,50")}${btn("f1", "440,180,120,50")}</div>
+    <div class="library-results"><div class="library-grid" style="grid-template-columns: 100px 100px">
+      ${[0, 1].map(i => btn(`g${i}`, `${300 + i * 220},260,200,300`, 'class="media-card"')).join("")}
+    </div></div></main>`;
+
+  it.each(["side", "top"] as Layout[])("a library's toolbar and filter row, %s layout", layout => {
+    show(layout, library);
+    for (const [first, second] of [["sort", "filter"], ["f0", "f1"]]) {
+      by(second).focus();
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by(first));
+      press("ArrowLeft", true);
+      expect(document.activeElement).toBe(by(first));
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(layout === "side" ? sideBar() : by(first));
+    }
+    by("shuffle").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("filter"));
+  });
+
+  /** The Live TV guide's Now, Earlier and Later row, and the On Now grid: On Now and the guide's rows keep their own Left. */
+  it.each(["side", "top"] as Layout[])("the guide's time row, %s layout", layout => {
+    show(layout, `<main class="content-screen live-screen"><div class="live-tools" data-nav-row="true" data-box="300,100,600,60">${btn("now", "300,100,100,60", "data-live-now")}${btn("earlier", "420,100,100,60")}</div></main>`);
+    by("earlier").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("now"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(layout === "side" ? sideBar() : by("now"));
+  });
+
+  /** Requests' tab, search box and type select. */
+  it("opens from a button but not from a text field, a select or an open dialog", () => {
+    show("side", `<main class="content-screen requests-screen"><div>${btn("host", "300,200,400,80")}<input id="name" data-tv-focusable="true" data-box="300,320,400,60"><select id="kind" data-tv-focusable="true" data-box="300,420,400,60"></select></div></main>`);
+    by("host").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+    for (const id of ["name", "kind"]) {
+      by(id).focus();
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by(id));
+    }
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.innerHTML = btn("ok", "900,500,100,50");
+    document.body.append(dialog);
+    by("ok").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).not.toBe(sideBar());
+  });
+
+  /** My Requests: a row's title, far left, and its Cancel button, with a row above that has a nearer button up and to the left. */
+  const myRequests = `<main class="content-screen requests-screen">
+    <article>${btn("title1", "300,300,500,60")}${btn("cancel1", "1000,300,250,60")}${btn("remove1", "1270,300,250,60")}</article>
+    <article>${btn("title2", "300,400,500,60")}${btn("cancel2", "1300,400,250,60")}</article></main>`;
+
+  it("Left from a row's button goes to the row's own title, not to a nearer button on the row above", () => {
+    show("side", myRequests);
+    by("cancel2").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("title2"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+  });
+
+  it("keeps the top bar's Left as it was in My Requests", () => {
+    show("top", myRequests);
+    by("cancel2").focus();
+    press("ArrowLeft");
+    // The geometric nearest, as before: the nearer button up the page.
+    expect(document.activeElement).toBe(by("remove1"));
+  });
+
+  // Two controls are on one row when their heights overlap by more than a third of the shorter one.
+  it.each([
+    ["exactly a third", 140, false],
+    ["just over a third", 139, true],
+    ["level", 100, true],
+    ["a third from above", 60, false],
+    ["just over a third from above", 61, true],
+    ["none, below", 160, false]
+  ])("counts a control to the left as on the row when its height overlaps %s", (_name, top, beside) => {
+    show("side", `<main class="content-screen">${btn("left", `300,${top},100,60`)}${btn("here", "500,100,100,60")}</main>`);
+    by("here").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(beside ? by("left") : sideBar());
+  });
+
+  it("compares with the shorter control: a short one beside a tall one", () => {
+    // Overlap is 10 of the short control's 30: exactly a third, so not beside. A pixel more is.
+    show("side", `<main class="content-screen">${btn("tall", "300,100,100,300")}${btn("short", "500,390,100,30")}</main>`);
+    by("short").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+    document.getElementById("short")!.dataset.box = "500,389,100,30";
+    by("short").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("tall"));
+  });
+
+  it("leaves the player's own controls alone", () => {
+    show("side", `<div class="player-shell player-corner">${btn("expand", "1500,40,100,50")}</div>`);
+    by("expand").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("expand"));
+  });
+});
