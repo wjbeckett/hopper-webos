@@ -556,6 +556,7 @@ describe("a page scrolled under the top bar (#797)", () => {
   let scrollTop = 0;
   afterEach(() => {
     uninstall();
+    vi.useRealTimers();
     document.body.innerHTML = "";
     delete document.documentElement.dataset.reduceMotion;
     scrollTop = 0;
@@ -589,7 +590,7 @@ describe("a page scrolled under the top bar (#797)", () => {
   };
   const show = (bar: "tv-nav" | "tv-nav tv-nav-side", screen: string) => {
     model();
-    document.body.innerHTML = `<header class="${bar}"${bar === "tv-nav" ? ` data-box="0,0,1920,96"` : ""}><button id="home" data-tv-focusable="true" data-nav-primary="home" aria-current="page" data-box="100,23,100,50">Home</button></header>${screen}`;
+    document.body.innerHTML = `<header class="${bar}"${bar === "tv-nav" ? ` data-box="0,0,1920,96"` : ""}><button id="home" data-tv-focusable="true" data-nav-primary="home" data-box="100,23,100,50">Home</button><button id="profile" class="profile-pill" data-tv-focusable="true" data-box="1700,23,100,50">Profile</button></header>${screen}`;
     uninstall = installSpatialNavigation();
   };
   const by = (id: string) => document.getElementById(id) as HTMLElement;
@@ -629,8 +630,28 @@ describe("a page scrolled under the top bar (#797)", () => {
     scrollTop = 200;
     by("mine").focus();
     expect(by("mine").getBoundingClientRect().top).toBeLessThan(0);
+    const activate = vi.fn();
+    by("profile").addEventListener("click", activate);
     press("ArrowUp");
-    expect(inMenu()).toBe(true);
+    expect(document.activeElement).toBe(by("profile"));
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it("rapid Down presses keep the second card row visible while a tab reveal is pending", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+    show("tv-nav", requests);
+    delete document.documentElement.dataset.reduceMotion;
+    scrollTop = 150;
+    by("a0").focus();
+    press("ArrowUp");
+    expect(document.activeElement).toBe(by("discover"));
+    expect(scrollTop).toBe(150);
+
+    press("ArrowDown");
+    press("ArrowDown");
+    expect(document.activeElement).toBe(by("b0"));
+    vi.advanceTimersByTime(160);
+    expect(by("b0").getBoundingClientRect().bottom).toBeLessThanOrEqual(1080);
   });
 
   it("a control past the first screen comes back just below the bar", () => {

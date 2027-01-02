@@ -184,25 +184,29 @@ export function endKeyRepeat() {
 }
 const verticalSlides = new WeakMap<HTMLElement, { frame: number; goal: number }>();
 
-function slideScrollTop(container: HTMLElement, delta: number, jump = false) {
+function cancelVerticalSlide(container: Element | null) {
+  if (!(container instanceof HTMLElement)) return false;
   const running = verticalSlides.get(container);
-  if (running) cancelAnimationFrame(running.frame);
+  if (!running) return false;
+  cancelAnimationFrame(running.frame);
+  verticalSlides.delete(container);
+  return true;
+}
+
+function slideScrollTop(container: HTMLElement, delta: number, jump = false) {
+  const running = cancelVerticalSlide(container);
   const maxScroll = container.scrollHeight - container.clientHeight;
   // `delta` is measured against the current (mid-slide) position, so the goal is absolute
   // and always lands the newly focused card in view, however fast the presses come.
   const start = container.scrollTop;
   const goal = Math.max(0, Math.min(maxScroll, start + delta));
   const distance = goal - start;
-  if (Math.abs(distance) < 1) {
-    verticalSlides.delete(container);
-    return;
-  }
+  if (Math.abs(distance) < 1) return;
   container.style.scrollBehavior = "auto";
   if (running || keyHeld || jump || motionReduced()) {
     // A press arrived mid-slide (key held or rapid presses): jump straight to the goal so the
     // selector never trails off screen. Single presses still get the eased slide.
     container.scrollTop = goal;
-    verticalSlides.delete(container);
     return;
   }
   const began = performance.now();
@@ -257,11 +261,16 @@ function topBarBottom() {
  */
 function bringOutFromTopBar(element: HTMLElement) {
   const view = scrollerOf(element);
-  if (!view || view.scroller !== document.scrollingElement || view.scroller.scrollTop <= 0) return false;
+  if (!view || view.scroller !== document.scrollingElement) return false;
   const barBottom = topBarBottom();
   if (barBottom <= 0) return false;
   const rect = element.getBoundingClientRect();
-  if (rect.top >= barBottom) return false;
+  if (rect.top >= barBottom || view.scroller.scrollTop <= 0) {
+    // The new target may be in view only at the current scroll position. Stop the previous
+    // reveal before scrollIntoView checks it, or that slide can carry it off the bottom.
+    cancelVerticalSlide(view.scroller);
+    return false;
+  }
   if (view.scroller.scrollTop + rect.bottom <= view.height - 24) slideScrollTop(view.scroller, -view.scroller.scrollTop);
   else slideScrollTop(view.scroller, rect.top - barBottom - 24);
   return true;
@@ -401,13 +410,8 @@ function focusElement(element: HTMLElement) {
     const page = element.closest<HTMLElement>(".details-shell, .series-screen, .person-screen");
     // A slide down that is still running would carry on after this scroll up and leave the
     // buttons off screen.
-    for (const scroller of [page, document.scrollingElement as HTMLElement | null]) {
-      const running = scroller ? verticalSlides.get(scroller) : undefined;
-      if (scroller && running) {
-        cancelAnimationFrame(running.frame);
-        verticalSlides.delete(scroller);
-      }
-    }
+    cancelVerticalSlide(page ?? null);
+    cancelVerticalSlide(document.scrollingElement);
     page?.scrollTo({ top: 0, behavior: scrollBehavior() });
     window.scrollTo({ top: 0, behavior: scrollBehavior() });
     return;
@@ -433,6 +437,7 @@ function focusElement(element: HTMLElement) {
   }
   if (element.closest(".tv-nav-side")) return;
   if (element.closest(".tv-nav")) {
+    cancelVerticalSlide(document.scrollingElement);
     window.scrollTo({ top: 0, behavior: scrollBehavior() });
     document.querySelector<HTMLElement>(".library-results")?.scrollTo({ top: 0, behavior: scrollBehavior() });
     return;
@@ -559,8 +564,14 @@ export function sideBarShown() {
  */
 export function focusTopMenuAbove(target?: HTMLElement | null) {
   if (sideBarShown()) return false;
-  focusTopNavigation(target);
-  return true;
+  const entry = target
+    ?? focusables(".tv-nav [data-nav-primary][aria-current='page']")[0]
+    // Requests and History are opened from the profile menu and have no current primary item.
+    ?? focusables(".tv-nav .profile-pill")[0]
+    ?? focusables(".tv-nav [data-nav-primary]")[0];
+  if (!entry) return false;
+  focusElement(entry);
+  return document.activeElement === entry;
 }
 
 /**
