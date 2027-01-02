@@ -28,6 +28,7 @@ const TRUEHD_TYPE = 'audio/mp4; codecs="mlpa"';
 
 const forced = import.meta.env.VITE_DTS_DIRECT_PLAY === "force";
 const truehdForced = import.meta.env.VITE_TRUEHD_PASSTHROUGH === "force";
+const truehdUnlisted = import.meta.env.VITE_TRUEHD_UNLISTED === "assume";
 
 let canPlay: Record<string, string> = {};
 let fileDecode: boolean | null = null;
@@ -47,6 +48,15 @@ export function dtsDirectPlay() {
 /** Whether a test build forces TrueHD pass-through (#756). */
 export function truehdPassthroughForced() {
   return truehdForced;
+}
+
+/**
+ * Whether a test build matches a direct-played file's audio tracks as if the player left TrueHD out of
+ * `audioTracks` (`VITE_TRUEHD_UNLISTED=assume`, #761). An LG C1 listed three of a file's four tracks and
+ * which one it left out is not known yet, so a normal build makes no such match.
+ */
+export function assumeTrueHdUnlisted() {
+  return truehdUnlisted;
 }
 
 /** TrueHD pass-through for direct play (#756): where the soundbar on eARC lists TrueHD and Digital Sound Output is Pass Through or Auto, or in a test build. */
