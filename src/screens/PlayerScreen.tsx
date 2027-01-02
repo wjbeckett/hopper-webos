@@ -2558,7 +2558,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const video = videoRef.current;
     const active = stateRef.current;
     const revision = partyRef.current?.revision ?? -1;
-    if (!video || !active || closedSessions.current.has(active.plan.session_id)) return { ...IDLE_OBSERVATION, selectionRevision: revision };
+    if (!video || !active) return { ...IDLE_OBSERVATION, selectionRevision: revision };
+    if (closedSessions.current.has(active.plan.session_id)) {
+      const seek = partyReanchor.current;
+      const seekRecoverySessionId = outageWait.current && seek && currentReanchor(seek) ? active.plan.session_id : undefined;
+      return { ...IDLE_OBSERVATION, selectionRevision: revision, seekRecoverySessionId };
+    }
     const playWhenReady = awaitingStart.current ? !pausedBeforeStart.current : !video.paused;
     // The TV's own player reads readyState 4 while it stands still after a seek; progress says more.
     const frozen = partyProgress.current.frozen(video.currentTime, playWhenReady && !video.paused && !video.seeking && video.playbackRate > 0, performance.now());

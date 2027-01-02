@@ -133,6 +133,29 @@ describe("RoomPlaybackBinding", () => {
     expect(h.state.obs.playWhenReady).toBe(false);
   });
 
+  it("retargets a detached restart at execute_at and accepts the waiting command again after reattach", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    h.state.obs = { ...h.state.obs, sessionId: null, seekRecoverySessionId: "s1" };
+    const command = h.command({
+      commandId: "seek1", sessionId: "s1", action: "seek", positionSeconds: 600, playbackState: "waiting",
+      issuedAt: new Date(h.now() + SERVER_AHEAD_MS).toISOString()
+    });
+    h.binding.accept({ command, connectionEpoch: 1 });
+    h.advance(450);
+    expect(h.seeks).toEqual([]);
+    h.advance(100);
+    expect(h.seeks).toEqual([600]);
+    expect(h.sent.some(message => message.type === "ready")).toBe(false);
+
+    h.state.obs = { ...h.state.obs, sessionId: "s2", seekRecoverySessionId: undefined };
+    h.state.echo = { epoch: 1, sessionId: "s2" };
+    h.binding.accept({ command: { ...command, sessionId: "s2" }, connectionEpoch: 1 });
+    h.advance(500);
+    expect(h.seeks).toEqual([600, 600]);
+    expect(h.sent).toContainEqual({ type: "ready", position: 600, isPaused: true, commandId: "seek1" });
+  });
+
   it("seeks to a waiting seek and acknowledges it with the command id", () => {
     const h = harness({ playbackState: "waiting" });
     h.attach();

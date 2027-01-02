@@ -39,6 +39,8 @@ export type RoomPlayerState = "idle" | "buffering" | "ready" | "ended";
 export type RoomPlayerObservation = {
   /** The committed playback session, or null while none is. */
   sessionId: string | null;
+  /** The closed session whose Watch Party seek is waiting for a local restart. */
+  seekRecoverySessionId?: string;
   /** The room selection revision this player was started for. */
   selectionRevision: number;
   sourcePositionSeconds: number;
@@ -232,7 +234,7 @@ export class RoomPlaybackBinding {
   private attachedKey: { epoch: number; sessionId: string } | null = null;
   private lastAttachAttemptMs = NEVER_MS;
   private lastReportMs = NEVER_MS;
-  private lastSeenCommand: { id: string; epoch: number } | null = null;
+  private lastSeenCommand: { command: TransportCommand; epoch: number } | null = null;
   private pending: PendingCommand | null = null;
   private cancelExecution: (() => void) | null = null;
   private nextToken = 0;
@@ -392,8 +394,18 @@ export class RoomPlaybackBinding {
     const { command } = scheduled;
     const connection = this.room.connection();
     if (scheduled.connectionEpoch !== connection.epoch) return;
-    if (!command.commandId || (this.lastSeenCommand?.id === command.commandId && this.lastSeenCommand.epoch === connection.epoch)) return;
-    this.lastSeenCommand = { id: command.commandId, epoch: connection.epoch };
+    const previous = this.lastSeenCommand?.epoch === connection.epoch ? this.lastSeenCommand.command : null;
+    // The server can resend the waiting command under the new session after reattachment.
+    if (!command.commandId || (previous?.commandId === command.commandId && previous.sessionId === command.sessionId)) return;
+    const obs = this.player.observe();
+    if (obs.seekRecoverySessionId) {
+      // Keep unrelated or older commands from replacing a queued seek during this restart wait.
+      if (command.sessionId !== obs.seekRecoverySessionId || command.selectionRevision !== obs.selectionRevision) return;
+      const issuedAt = Date.parse(command.issuedAt);
+      if (!Number.isFinite(issuedAt) || (previous?.sessionId === command.sessionId
+        && previous.selectionRevision === command.selectionRevision && issuedAt < Date.parse(previous.issuedAt))) return;
+    }
+    this.lastSeenCommand = { command, epoch: connection.epoch };
     // Rate and play state change only when the command executes. A held or running reload gives way.
     this.reloadDeferred = false;
     if (this.reloads.inFlight) this.reloads.abandon(this.clocks.monotonicNowMs());
@@ -412,7 +424,7 @@ export class RoomPlaybackBinding {
     const offset = this.room.clockOffsetMs();
     if (offset == null) {
       // A device clock is never a substitute: hold the player and keep the command until a pong supplies one.
-      this.player.setPlaying(false);
+      if (!this.player.observe().seekRecoverySessionId) this.player.setPlaying(false);
       this.cancelExecution = this.clocks.schedule(() => this.waitForClock(command, this.clocks.monotonicNowMs()), EXECUTE_RETRY_MS);
       return;
     }
@@ -455,11 +467,13 @@ export class RoomPlaybackBinding {
     if (!snapshot) return;
     const connection = this.room.connection();
     const obs = this.player.observe();
+    const retargetRecovery = command.action === "seek" && connection.writable && obs.sessionId == null
+      && command.sessionId !== "" && command.sessionId === obs.seekRecoverySessionId;
     if (
       snapshot.phase !== "playing" ||
       command.selectionRevision !== snapshot.selectionRevision ||
       obs.selectionRevision !== snapshot.selectionRevision ||
-      (command.sessionId && command.sessionId !== obs.sessionId) ||
+      (command.sessionId && command.sessionId !== obs.sessionId && !retargetRecovery) ||
       // A command from a replaced socket is dropped: the server answers the re-attach on the new
       // one with a targeted sync, and running both would apply it twice.
       scheduled.scheduled.connectionEpoch !== connection.epoch
@@ -473,6 +487,10 @@ export class RoomPlaybackBinding {
       return;
     }
     const serverNow = this.clocks.wallNowMs() + offset;
+    if (retargetRecovery && scheduled.executeAtServerMs > serverNow) {
+      this.scheduleExecution(scheduled);
+      return;
+    }
     this.pending = null;
     // A command may seek or change the rate: measure the advance afresh.
     this.advanceFromMs = null;
@@ -486,6 +504,12 @@ export class RoomPlaybackBinding {
     };
     // Late execution projects forward: the room kept playing meanwhile.
     const target = referencePositionAt(next, serverNow);
+    if (retargetRecovery) {
+      // This updates the pending start only. The new session gets its own sync after attaching.
+      this.player.seekTo(target);
+      this.answerPendingSeek(command);
+      return;
+    }
     const memberPlaying = obs.isPlaying && !obs.seekPending && !obs.suspended;
     const drift = target - this.localPositionNow(obs, now);
     const decision = decideCommand({
@@ -646,7 +670,7 @@ export class RoomPlaybackBinding {
     this.catchingUpNow = catchingUp;
     if (catchingUp && !this.readiness && self?.isReady !== true && executedLatest && playable && !obs.suspended && now - this.lastCatchUpAckMs >= this.timing.readyRetryMs) {
       this.lastCatchUpAckMs = now;
-      this.room.ready(sessionId, obs.sourcePositionSeconds, paused, this.lastSeenCommand?.id);
+      this.room.ready(sessionId, obs.sourcePositionSeconds, paused, this.lastSeenCommand?.command.commandId);
     }
 
     // Stalls under the grace stay local; a longer one is reported once.
