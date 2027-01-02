@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { elementAudioTrack } from "./playback";
 
-const dts = vi.hoisted(() => ({ on: false, truehd: false }));
-vi.mock("../platform/dtsAudio", async importOriginal => ({ ...await importOriginal<object>(), dtsDirectPlay: () => dts.on, truehdPassthrough: () => dts.truehd }));
+const dts = vi.hoisted(() => ({ on: false, truehd: false, assume: false }));
+vi.mock("../platform/dtsAudio", async importOriginal => ({ ...await importOriginal<object>(), dtsDirectPlay: () => dts.on, truehdPassthrough: () => dts.truehd, assumeTrueHdUnlisted: () => dts.assume }));
 
 /** A player list that gives no languages, as `count` tracks. */
 const unnamed = (count: number) => Array.from({ length: count }, () => ({ language: "", label: "" }));
@@ -158,56 +158,94 @@ describe("elementAudioTrack by language (#666)", () => {
   });
 });
 
-describe("elementAudioTrack with TrueHD passthrough on, and a player that doesn't list TrueHD (#761)", () => {
-  // Read from an LG C1 (webOS 6.5.3) playing a 4K Dolby Vision MKV as the original: the file has four
-  // audio tracks and video.audioTracks listed three (ids 1, 2 and 3, all "en", no labels, the first enabled).
+describe("elementAudioTrack when the player lists fewer tracks than the file, TrueHD among them (#761)", () => {
+  // Read from an LG C1 (webOS 6.5.3) playing a 4K Dolby Vision MKV as the original: four audio tracks
+  // (TrueHD 7.1, AC-3 5.1, two AC-3 stereo commentaries) and video.audioTracks listed three (ids 1, 2
+  // and 3, all "en", no labels, the first enabled). Which one it left out is not known: TrueHD, or the
+  // last commentary. So a normal build matches none of the picks; a test build (the flag) reads it as
+  // "TrueHD left out", which is inferred, not seen.
   const film = [
     { index: 0, codec: "truehd", language: "eng", title: "TrueHD" },
     { index: 1, codec: "ac3", language: "eng", title: "ATSC A/52A (AC-3)" },
-    { index: 2, codec: "ac3", language: "eng", title: "Commentary with a director and a writer", embedded_title: "Commentary with a director and a writer" },
-    { index: 3, codec: "ac3", language: "eng", title: "Commentary with two producers", embedded_title: "Commentary with two producers" }
+    { index: 2, codec: "ac3", language: "eng", title: "Commentary by the cast", embedded_title: "Commentary by the cast" },
+    { index: 3, codec: "ac3", language: "eng", title: "Commentary by the crew", embedded_title: "Commentary by the crew" }
   ];
   const c1 = [{ language: "en", label: "" }, { language: "en", label: "" }, { language: "en", label: "" }];
+  const picks = (tracks: typeof film, element: Array<{ language: string; label: string }>) => tracks.map(track => elementAudioTrack(tracks, element, track.index));
 
-  it("matches the AC-3 tracks by their order when the player lists three of the four", () => {
+  afterEach(() => { dts.truehd = false; dts.assume = false; });
+
+  it("matches nothing in a normal build when the count only fits without TrueHD", () => {
     dts.truehd = true;
-    expect(elementAudioTrack(film, c1, 1)).toBe(0);
-    expect(elementAudioTrack(film, c1, 2)).toBe(1);
-    expect(elementAudioTrack(film, c1, 3)).toBe(2);
+    expect(picks(film, c1)).toEqual([null, null, null, null]);
   });
 
-  it("matches the same with passthrough off", () => {
-    dts.truehd = false;
-    expect(elementAudioTrack(film, c1, 1)).toBe(0);
-    expect(elementAudioTrack(film, c1, 3)).toBe(2);
+  it("matches the AC-3 tracks by order in a test build that assumes TrueHD is left out, and not the TrueHD track", () => {
+    dts.truehd = true;
+    dts.assume = true;
+    expect(picks(film, c1)).toEqual([null, 0, 1, 2]);
   });
 
-  it("matches nothing for the TrueHD track the player doesn't list", () => {
-    dts.truehd = true;
-    expect(elementAudioTrack(film, c1, 0)).toBeNull();
+  it("matches the tracks the TV decodes by order with passthrough off, as before", () => {
+    expect(picks(film, c1)).toEqual([null, 0, 1, 2]);
   });
 
-  it("still matches every track when the player does list TrueHD", () => {
+  it("matches every track when the player lists all four", () => {
     dts.truehd = true;
-    const four = [...c1, { language: "en", label: "" }];
-    expect([0, 1, 2, 3].map(index => elementAudioTrack(film, four, index))).toEqual([0, 1, 2, 3]);
+    dts.assume = true;
+    expect(picks(film, [...c1, { language: "en", label: "" }])).toEqual([0, 1, 2, 3]);
   });
 
-  it("matches nothing when the player's count fits neither reading", () => {
+  it("matches nothing when the count fits no reading, flag or not", () => {
     dts.truehd = true;
-    expect(elementAudioTrack(film, c1.slice(0, 2), 1)).toBeNull();
-    expect(elementAudioTrack(film, [...c1, ...c1], 1)).toBeNull();
+    for (const assume of [false, true]) {
+      dts.assume = assume;
+      expect(elementAudioTrack(film, c1.slice(0, 2), 1)).toBeNull();
+      expect(elementAudioTrack(film, [...c1, ...c1], 1)).toBeNull();
+    }
   });
 
-  it("matches the lone listed track of a TrueHD plus AC-3 file to the AC-3, never to the TrueHD", () => {
+  it("matches by order with no languages only in a test build that assumes TrueHD is left out", () => {
     dts.truehd = true;
-    const pair = [{ index: 0, codec: "truehd", language: "eng" }, { index: 1, codec: "ac3", language: "eng" }];
-    expect(elementAudioTrack(pair, [{ language: "en", label: "" }], 1)).toBe(0);
-    expect(elementAudioTrack(pair, [{ language: "en", label: "" }], 0)).toBeNull();
+    const unnamed3 = [{ language: "", label: "" }, { language: "", label: "" }, { language: "", label: "" }];
+    expect(picks(film, unnamed3)).toEqual([null, null, null, null]);
+    dts.assume = true;
+    expect(picks(film, unnamed3)).toEqual([null, 0, 1, 2]);
+  });
+
+  it("does not let the assumed reading override a label that names another track", () => {
+    dts.truehd = true;
+    dts.assume = true;
+    const file = [
+      { index: 0, codec: "truehd", language: "eng", title: "Main" },
+      { index: 1, codec: "ac3", language: "eng", title: "Dub" },
+      { index: 2, codec: "ac3", language: "eng", title: "Commentary" }
+    ];
+    const labelled = [{ language: "en", label: "Main" }, { language: "en", label: "Dub" }];
+    expect(elementAudioTrack(file, labelled, 2)).toBeNull();
+    expect(elementAudioTrack(file, labelled, 1)).toBe(1);
+    // The same with no languages given.
+    const unnamedLabelled = [{ language: "", label: "Main" }, { language: "", label: "Dub" }];
+    expect(elementAudioTrack(file, unnamedLabelled, 2)).toBeNull();
+  });
+
+  it("tries the order of every track before the assumed reading", () => {
+    // The player lists all three in the file's order but gives no language for the second.
+    dts.truehd = true;
+    dts.assume = true;
+    const file = [{ codec: "truehd", language: "eng" }, { codec: "ac3", language: "eng" }, { codec: "ac3", language: "fra" }];
+    expect(elementAudioTrack(file, [{ language: "en", label: "" }, { language: "", label: "" }, { language: "fr", label: "" }], 1)).toBe(1);
+  });
+
+  it("stops an order match that a label contradicts, in a normal build too", () => {
+    const file = [{ index: 0, codec: "ac3", title: "Main" }, { index: 1, codec: "ac3", title: "Dub" }];
+    expect(elementAudioTrack(file, [{ language: "", label: "Main" }, { language: "", label: "Dub" }], 1)).toBe(1);
+    expect(elementAudioTrack(file, [{ language: "", label: "Dub" }, { language: "", label: "Main" }], 1)).toBeNull();
   });
 
   it("uses languages as before when the AC-3 tracks differ", () => {
     dts.truehd = true;
+    dts.assume = true;
     const file = [{ codec: "truehd", language: "eng" }, { codec: "ac3", language: "eng" }, { codec: "ac3", language: "fra" }];
     expect(elementAudioTrack(file, langs("fr", "en"), 1)).toBe(1);
     expect(elementAudioTrack(file, langs("fr", "en"), 2)).toBe(0);
@@ -216,7 +254,10 @@ describe("elementAudioTrack with TrueHD passthrough on, and a player that doesn'
 
   it("leaves a single-track TrueHD file alone (the #756 shape)", () => {
     dts.truehd = true;
-    expect(elementAudioTrack([{ index: 0, codec: "truehd", language: "eng" }], [{ language: "en", label: "" }], 0)).toBe(0);
-    expect(elementAudioTrack([{ index: 0, codec: "truehd", language: "eng" }], [{ language: "en", label: "" }, { language: "en", label: "" }], 0)).toBeNull();
+    for (const assume of [false, true]) {
+      dts.assume = assume;
+      expect(elementAudioTrack([{ index: 0, codec: "truehd", language: "eng" }], [{ language: "en", label: "" }], 0)).toBe(0);
+      expect(elementAudioTrack([{ index: 0, codec: "truehd", language: "eng" }], [{ language: "en", label: "" }, { language: "en", label: "" }], 0)).toBeNull();
+    }
   });
 });
