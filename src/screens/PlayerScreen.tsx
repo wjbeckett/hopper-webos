@@ -1032,11 +1032,14 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
 
   const sourcePosition = useCallback(() => {
     if (failedAt.current != null) return failedAt.current;
+    const active = stateRef.current?.plan;
+    const roomSeek = partyReanchor.current;
+    // The detached player's clock belongs to the stopped session. Keep the accepted seek for exit.
+    if (roomSeek && active && closedSessions.current.has(active.session_id)) return roomSeek.target;
     if (pendingSeekTarget.current != null) return pendingSeekTarget.current;
     // Until the stream first plays its clock reads 0: the requested start is the position.
     if (startingAt.current != null) return startingAt.current;
     const video = videoRef.current;
-    const active = stateRef.current?.plan;
     return Math.max(0, (video?.currentTime ?? 0) + (active?.timeline.timeline_offset_seconds ?? 0));
   }, []);
   // A book of several files (#285): its parts, the one playing, and the book's length. Null otherwise.
@@ -2469,12 +2472,13 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    * yet is part of the position it is asked from, so its answer no longer moves the stream; it is
    * kept in case the change fails.
    */
-  const beginReplacement = useCallback((holdAll = false) => {
+  const beginReplacement = useCallback((holdAll = false, roomSeek?: PartyReanchor) => {
     const replacement = replacementSeeks.current.begin(stateRef.current!.plan, holdAll);
     if (reanchoring.current) {
       seekGeneration.current += 1;
       reanchoring.current = 0;
-      partyReanchor.current = null;
+      // A failure recovery takes over the target but still invalidates the original replan.
+      if (partyReanchor.current !== roomSeek) partyReanchor.current = null;
       if (pendingSeekTimer.current) window.clearTimeout(pendingSeekTimer.current);
       pendingSeekTarget.current = reanchorTarget.current;
       replacementSeeks.current.carry(reanchorTarget.current);
@@ -4103,7 +4107,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   async function replanAfterFailure(active: PlaybackState, failure: PlaybackFailure, roomSeek?: PartyReanchor) {
     const id = ++restartIdCounter.current;
     restartId.current = id;
-    const replacement = beginReplacement(true);
+    const replacement = beginReplacement(true, roomSeek);
     recovery.current = { id, replacement };
     // Read after: a seek Silo hasn't answered is part of the position again only now.
     const at = roomSeek?.target ?? sourcePosition();
@@ -4133,7 +4137,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (held != null) clearPendingSeek();
       void resumeAfterOutage(held ?? at, roomSeek);
     } finally {
-      dropReplacement(replacement);
+      if (roomSeek && !currentReanchor(roomSeek)) replacementSeeks.current.drop(replacement);
+      else dropReplacement(replacement);
     }
   }
 

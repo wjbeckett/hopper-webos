@@ -18,7 +18,7 @@ import type { PartyPlayback } from "./playerWatchParty";
 
 const server = vi.hoisted(() => ({
   starts: [] as unknown[][],
-  replans: [] as Array<{ position: number; tracks: unknown; answer: () => void; fail: () => void }>,
+  replans: [] as Array<{ operation: string; position: number; tracks: unknown; answer: (id?: string) => void; fail: () => void }>,
   stops: [] as string[],
   refuseStop: false,
   /** The next start's failure. */
@@ -84,8 +84,8 @@ vi.mock("../api/playback", async original => ({
     if (!server.holdStarts) return Promise.resolve(answer);
     return new Promise(resolve => { server.answerStart = () => resolve(answer); });
   }),
-  replanPlaybackV3: vi.fn((_session: unknown, _state: unknown, _operation: string, position: number, _quality: string, tracks: unknown) => new Promise((resolve, reject) => {
-    server.replans.push({ position, tracks, fail: () => reject(new Error("refused")), answer: () => resolve({ plan: plan("moved", position), playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
+  replanPlaybackV3: vi.fn((_session: unknown, state: { plan: { session_id: string } }, operation: string, position: number, _quality: string, tracks: unknown) => new Promise((resolve, reject) => {
+    server.replans.push({ operation, position, tracks, fail: () => reject(new Error("refused")), answer: (id = "moved") => resolve({ plan: { ...plan(id, position), session_id: state.plan.session_id }, playbackAttemptId: "a1", planAttemptId: "pa2", attemptedKeys: [], capKbps: null }) });
   })),
   stopPlayback: vi.fn((_session: unknown, id: string) => { server.stops.push(id); return server.refuseStop ? Promise.reject(new Error("refused")) : Promise.resolve(); })
 }));
@@ -282,6 +282,45 @@ describe("a room-held native HLS reanchor (#624)", () => {
       room.binding.dispose();
       retry.wait.mockRestore();
     }
+  });
+
+  it("uses the latest room target when leaving a detached player", async () => {
+    const retry = holdReconnect();
+    const room = roomBinding();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      await run(() => room.seek(100));
+      await tick(6_500);
+      expect(partyHarness.port!.observe()).toMatchObject({ sessionId: null, sourcePositionSeconds: 0 });
+      await run(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "MediaStop", bubbles: true })));
+      expect(onBack).toHaveBeenCalledWith(100, expect.anything());
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    } finally {
+      room.binding.dispose();
+      retry.wait.mockRestore();
+    }
+  });
+
+  it.each([false, true])("hands a pending room reanchor to decoder recovery (selection changed: %s)", async selectionChanged => {
+    await tick(20_250);
+    expect(server.starts.map(args => args[6])).toEqual([0, 60]);
+    await settle();
+    expect(hls.parsed.length).toBeGreaterThan(0);
+    await run(() => partyHarness.port!.seekTo(100));
+    Object.defineProperty(video(), "error", { value: { code: 3, message: "decode failure" } });
+    await fire("error");
+    await settle();
+    expect(server.replans.map(({ operation, position }) => [operation, position])).toEqual([
+      ["seek_reanchor", 60], ["seek_reanchor", 100], ["failure_recovery", 100]
+    ]);
+    if (selectionChanged) partyHarness.room!.selectionRevision = 2;
+    hls.parsed.length = 0;
+    await run(() => server.replans[2].answer("recovered"));
+    await run(() => server.replans[1].answer("obsolete"));
+    expect(server.replans).toHaveLength(3);
+    expect(hls.parsed).toHaveLength(selectionChanged ? 0 : 2);
+    expect(partyHarness.port!.observe().sourcePositionSeconds).toBe(selectionChanged ? 60 : 100);
   });
 
   it.each(["lobby", "selection", "file", "another room"])("cancels a waiting restart if the room changes to %s", async change => {
