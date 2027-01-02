@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "../api/watchParty";
 import type { TransportCommand } from "../api/watchPartySocket";
-import { IDLE_OBSERVATION, preparationReady, titleFinished, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
+import { IDLE_OBSERVATION, preparationReady, seekRecoveryMarker, titleFinished, RoomPlaybackBinding, type RoomPlaybackNotice, type RoomPlayerObservation } from "./roomPlaybackBinding";
 import { roomReanchorLanded } from "./skipWatch";
 
 const SERVER_AHEAD_MS = 10_000;
@@ -154,6 +154,33 @@ describe("RoomPlaybackBinding", () => {
     h.advance(500);
     expect(h.seeks).toEqual([600, 600]);
     expect(h.sent).toContainEqual({ type: "ready", position: 600, isPaused: true, commandId: "seek1" });
+  });
+
+  it("keeps the recovery marker while a restart waits for the server and while its request is pending", () => {
+    expect(seekRecoveryMarker("s1", true, false, true)).toBe("s1");
+    expect(seekRecoveryMarker("s1", false, true, true)).toBe("s1");
+    expect(seekRecoveryMarker("s1", false, false, true)).toBeUndefined();
+    expect(seekRecoveryMarker("s1", true, true, false)).toBeUndefined();
+  });
+
+  it("carries a seek accepted before reconnect into the restart request that is pending at execute_at", () => {
+    const h = harness({ playbackState: "waiting" });
+    h.attach();
+    const closed = (waiting: boolean, restarting: boolean): RoomPlayerObservation =>
+      ({ ...h.state.obs, sessionId: null, seekRecoverySessionId: seekRecoveryMarker("s1", waiting, restarting, true) });
+    h.state.obs = closed(true, false);
+    h.binding.accept({
+      command: h.command({
+        commandId: "seek1", sessionId: "s1", action: "seek", positionSeconds: 600, playbackState: "waiting",
+        issuedAt: new Date(h.now() + SERVER_AHEAD_MS).toISOString()
+      }),
+      connectionEpoch: 1
+    });
+    // Reachability returns before the seek runs: the wait ends and the replacement request is pending.
+    h.advance(250);
+    h.state.obs = closed(false, true);
+    h.advance(300);
+    expect(h.seeks).toEqual([600]);
   });
 
   it("seeks to a waiting seek and acknowledges it with the command id", () => {

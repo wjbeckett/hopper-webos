@@ -66,6 +66,15 @@ export type RoomPlayerObservation = {
 };
 
 /**
+ * The closed session whose room seek a restart will still carry, or undefined. Kept while the restart
+ * waits for the server to answer again and while its request is pending: a seek accepted in either
+ * window reaches the replacement, and one dropped here would leave the new stream at the older target.
+ */
+export function seekRecoveryMarker(closedSessionId: string, waitingForServer: boolean, restartPending: boolean, seekIsCurrent: boolean): string | undefined {
+  return (waitingForServer || restartPending) && seekIsCurrent ? closedSessionId : undefined;
+}
+
+/**
  * Whether this player sits at the end of the title `room` is playing (Android's
  * `RoomPlayerObservation.finished`). A player that skips past the end while paused stops on the
  * last frame and never says it ended, so less than a second left counts.

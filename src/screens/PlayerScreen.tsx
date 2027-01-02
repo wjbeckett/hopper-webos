@@ -28,7 +28,7 @@ import { SkipArc, TransportGlyph } from "../components/player/TransportGlyph";
 import { channelKeyStep } from "../navigation/channelKeys";
 import { formatClock } from "../core/clock";
 import { remotePicker, remotePickerOpen, subscribeRemotePicker } from "../core/remotePicker";
-import { IDLE_OBSERVATION, roomTransportAuthorized, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
+import { IDLE_OBSERVATION, roomTransportAuthorized, seekRecoveryMarker, type RoomPlayerObservation } from "../core/roomPlaybackBinding";
 import { currentParty, leaveParty, requestSourceFallback } from "../core/watchParty";
 import type { ControlCommand, ControlReply } from "../api/playbackControlSocket";
 import { commandAction, transportNotice } from "../core/playbackCommands";
@@ -2565,7 +2565,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (!video || !active) return { ...IDLE_OBSERVATION, selectionRevision: revision };
     if (closedSessions.current.has(active.plan.session_id)) {
       const seek = partyReanchor.current;
-      const seekRecoverySessionId = outageWait.current && seek && currentReanchor(seek) ? active.plan.session_id : undefined;
+      const seekRecoverySessionId = seekRecoveryMarker(active.plan.session_id, !!outageWait.current, restartId.current !== 0, !!seek && currentReanchor(seek));
       return { ...IDLE_OBSERVATION, selectionRevision: revision, seekRecoverySessionId };
     }
     const playWhenReady = awaitingStart.current ? !pausedBeforeStart.current : !video.paused;
