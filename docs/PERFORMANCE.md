@@ -446,7 +446,7 @@ So in a party, the TV's own player (direct play and its HLS) is kept on the room
 | 5 s | 5.1 / 3.9 | 12 s / 17 s | 0 / 0 |
 | 10 s | 9.1 / 5.1 | 37 s / 33 s | 1 / 18 |
 
-With seeks taking 300 ms or 1.5 s, 4 to 5 s spacing was also slower without it. So corrections are still stepped. Silo Control groups turn it off, because they aim past a short landing themselves.
+With seeks taking 300 ms or 1.5 s, 4 to 5 s spacing was also slower without it. The figures move a lot with the exact spacing and seek time: in a second model, with a paused room seek first, 4.17 s spacing took 6 s with the step and 54 s without at 750 ms a seek, but at 300 ms the step left 18 of 250 runs never within 1 s, against none without. Neither model is in the repository; the "without" runs need a binding that marks corrections for the player. Most cases favoured the step, so corrections are still stepped until a TV says otherwise. Silo Control groups turn it off, because they aim past a short landing themselves.
 
 **Under hls.js the TV ignores the rate** (22 December 2026, same TV, a 1080p film converted to 720p, alone in a party). `playbackRate` read back as 1.03 to 1.04, but the position advanced at 1x: over 9 s the drift stayed at 0.80 s, where 1.03 should have closed about a quarter of a second. Hopper only gave up on the rate after that. So on a TV hls.js is corrected by seeks from the start too. After a quality change that left it 4.9 s behind, a few seeks brought it within the 1 s that seek-only correction allows in about 5 s. Off the TV, hls.js still uses the rate.
 
