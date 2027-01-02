@@ -984,7 +984,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   const skipWatch = useRef<{ watch: SkipWatch; target: number; metadataAt: number | null; inPlace?: { by: "buffered" | "seekable" | "plan"; from: number }; recovery?: boolean } | null>(null);
   /**
-   * recoverStream has started a new stream that hasn't played yet (#633). The replacement installed
+   * recoverStream, or Try Again (`resumeAfterOutage` with `watch`), has started a new stream that hasn't
+   * played yet (#633). Outage and renewed-session restarts don't set it. The replacement installed
    * for it, and any stream a skip opens or seeks in before it plays, is watched until it does; until
    * then failures keep counting (countStreamFailure). Cleared when a watch sees it move, when the
    * error is shown, and by a start that isn't a replacement (installPlan).
@@ -4228,7 +4229,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // (#633): hls.js, started part-way through a film, can sit on the spinner with no fatal error. That
   // can't loop: the TV's player is left once for hls.js, and failures under hls.js count towards
   // recoverStream's limit, which then shows the error with Try Again. Until a recovery's stream has
-  // played, the count isn't started over by time (countStreamFailure).
+  // played, the count isn't started over by time (countStreamFailure). The stream Try Again starts
+  // is watched the same way; it begins with a count of 0, so it gets one restart before the error
+  // (two with Dolby audio, the second without it).
   const checkSkip = useRef<() => void>(() => undefined);
   function reanchorLanded(seek: PartyReanchor, video: HTMLVideoElement) {
     const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
