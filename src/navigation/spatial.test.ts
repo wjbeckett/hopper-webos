@@ -310,9 +310,9 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
     expect(document.activeElement).toBe(layout === "side" ? sideBar() : by("now"));
   });
 
-  /** A screen's lone button, as on Watch Party's hub, and a screen with a text field. */
-  it("opens from a lone button but not from a text field, a select or an open dialog", () => {
-    show("side", `<main class="watch-party-screen"><div>${btn("host", "300,200,400,80")}<input id="name" data-tv-focusable="true" data-box="300,320,400,60"><select id="kind" data-tv-focusable="true" data-box="300,420,400,60"></select></div></main>`);
+  /** Requests' tab, search box and type select. */
+  it("opens from a button but not from a text field, a select or an open dialog", () => {
+    show("side", `<main class="content-screen requests-screen"><div>${btn("host", "300,200,400,80")}<input id="name" data-tv-focusable="true" data-box="300,320,400,60"><select id="kind" data-tv-focusable="true" data-box="300,420,400,60"></select></div></main>`);
     by("host").focus();
     press("ArrowLeft");
     expect(document.activeElement).toBe(sideBar());
@@ -328,6 +328,55 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
     by("ok").focus();
     press("ArrowLeft");
     expect(document.activeElement).not.toBe(sideBar());
+  });
+
+  /** My Requests: a row's title, far left, and its Cancel button, with a row above that has a nearer button up and to the left. */
+  const myRequests = `<main class="content-screen requests-screen">
+    <article>${btn("title1", "300,300,500,60")}${btn("cancel1", "1000,300,250,60")}${btn("remove1", "1270,300,250,60")}</article>
+    <article>${btn("title2", "300,400,500,60")}${btn("cancel2", "1300,400,250,60")}</article></main>`;
+
+  it("Left from a row's button goes to the row's own title, not to a nearer button on the row above", () => {
+    show("side", myRequests);
+    by("cancel2").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("title2"));
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+  });
+
+  it("keeps the top bar's Left as it was in My Requests", () => {
+    show("top", myRequests);
+    by("cancel2").focus();
+    press("ArrowLeft");
+    // The geometric nearest, as before: the nearer button up the page.
+    expect(document.activeElement).toBe(by("remove1"));
+  });
+
+  // Two controls are on one row when their heights overlap by more than a third of the shorter one.
+  it.each([
+    ["exactly a third", 140, false],
+    ["just over a third", 139, true],
+    ["level", 100, true],
+    ["a third from above", 60, false],
+    ["just over a third from above", 61, true],
+    ["none, below", 160, false]
+  ])("counts a control to the left as on the row when its height overlaps %s", (_name, top, beside) => {
+    show("side", `<main class="content-screen">${btn("left", `300,${top},100,60`)}${btn("here", "500,100,100,60")}</main>`);
+    by("here").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(beside ? by("left") : sideBar());
+  });
+
+  it("compares with the shorter control: a short one beside a tall one", () => {
+    // Overlap is 10 of the short control's 30: exactly a third, so not beside. A pixel more is.
+    show("side", `<main class="content-screen">${btn("tall", "300,100,100,300")}${btn("short", "500,390,100,30")}</main>`);
+    by("short").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(sideBar());
+    document.getElementById("short")!.dataset.box = "500,389,100,30";
+    by("short").focus();
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(by("tall"));
   });
 
   it("leaves the player's own controls alone", () => {

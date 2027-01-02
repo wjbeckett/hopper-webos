@@ -110,11 +110,8 @@ it("shares the profile avatar and restores focus through both sidebar flyout lev
 });
 
 // A fresh Left at the start of a row opens the side bar on Home, and Right or Back returns to the
-// control it came from, on any page (#623). The keys go through the real spatial handler.
-it.each([
-  ["a content screen", "content-screen requests-screen"],
-  ["a title's page, which is not one", "details-shell"]
-])("returns from the side bar to the control Left came from on %s", async (_name, page) => {
+// control it came from, (#623). The keys go through the real spatial handler.
+it("returns from the side bar to the control Left came from", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const removeSpatial = installSpatialNavigation();
@@ -134,7 +131,7 @@ it.each([
       onSelect: noop, onProfile: noop, onRequests: noop, onHistory: noop, onPickForUs: noop,
       onProfiles: noop, onAddProfile: noop, onSignOut: noop, onChangeAccount: noop
     }),
-    createElement("main", { className: page },
+    createElement("main", { className: "content-screen requests-screen" },
       tile("tab", "300,100,150,60"),
       createElement("div", { className: "request-grid" }, tile("first", "300,300,180,260"), tile("second", "500,300,180,260"))))));
   const key = (key: string, repeat = false) => act(async () => {
