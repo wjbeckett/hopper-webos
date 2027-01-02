@@ -515,6 +515,22 @@ export function focusTopNavigation(target?: HTMLElement | null) {
   if (navItem) focusElement(navItem);
 }
 
+/** Whether the page is showing the side bar layout (#623), not the top bar. */
+export function sideBarShown() {
+  return document.querySelector(".tv-nav-side") !== null;
+}
+
+/**
+ * Up from the top of a page to the top menu. Only the top bar lies above the page: the side bar
+ * opens with a fresh Left from the leftmost control, or with Back, never with Up (#623), so there
+ * this does nothing and focus stays where it is. Returns whether focus moved.
+ */
+export function focusTopMenuAbove(target?: HTMLElement | null) {
+  if (sideBarShown()) return false;
+  focusTopNavigation(target);
+  return true;
+}
+
 /**
  * Load more was pressed and its page is in: focus moves on to the first card it added, rather than
  * being lost with the button. Call it before the cards are drawn; focus on a card stays there.
@@ -761,7 +777,9 @@ function navigateTopNav(current: HTMLElement, direction: Direction) {
 }
 
 function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boolean) {
-  const navItems = focusables(".tv-nav .nav-item");
+  // The top menu's tabs, which Up reaches from a library's first control. The side bar is not
+  // above the page, so Up never lists it (#623): with no tab, Up at the top stays where it is.
+  const navItems = sideBarShown() ? [] : focusables(".tv-nav .nav-item");
   const filters = focusables(".library-filter-row [data-tv-focusable='true']");
   const toolbarItems = focusables(".browse-toolbar .browse-dropdown-trigger, .browse-toolbar .browse-shuffle");
   const currentGrid = current.closest<HTMLElement>(".library-grid, .collection-grid")
@@ -851,6 +869,7 @@ function navigateLibrary(current: HTMLElement, direction: Direction, repeat: boo
         focusElement(above);
         return true;
       }
+      if (sideBarShown()) return true;
     }
     if (direction === "down") {
       const below = gridItems[0] ?? focusables(".library-results .media-card, .library-results .library-grid [data-tv-focusable='true']")[0];
@@ -1166,11 +1185,14 @@ export function installSpatialNavigation() {
       ? ".browse-panel-scrim [data-tv-focusable='true']"
       : "[data-tv-focusable='true']");
     if (!allFocusables.length) return;
+    // Up or Down with focus lost never opens the side bar (#623): it comes back to the page, and
+    // to the bar only from a page with no control at all, where nothing else could take a key.
+    const notTheBar = direction === "up" || direction === "down" ? sideBarShown() : false;
     const current = document.activeElement instanceof HTMLElement && allFocusables.includes(document.activeElement)
       ? document.activeElement
       // With the sort or filter panel open, lost focus comes back into the panel, never to the grid behind it.
       : (browsePanelOpen ? undefined : focusables(".content-screen .media-card")[0]
-        ?? focusables(".tv-nav [data-nav-primary][aria-current='page']")[0])
+        ?? (notTheBar ? allFocusables.find(item => !item.closest(".tv-nav-side")) : focusables(".tv-nav [data-nav-primary][aria-current='page']")[0]))
         ?? allFocusables[0];
     if (document.activeElement !== current) {
       focusElement(current);
@@ -1462,7 +1484,7 @@ export function installSpatialNavigation() {
     if (current instanceof HTMLInputElement && current.closest(".profile-form") && (direction === "left" || direction === "right")) return;
     if (current instanceof HTMLInputElement && current.type !== "button" && !current.closest(".profile-form")) {
       if (direction === "left" || direction === "right") return;
-      // A search-style field: Down goes to the first result and Up to the top bar. On a form
+      // A search-style field: Down goes to the first result and Up to the top bar (not the side bar, #623). On a form
       // with neither (sign-in, sign-up, server address) the fields are reached by geometry
       // below; swallowing the key there left the D-pad stuck in the first field.
       if (direction === "down") {
@@ -1473,7 +1495,7 @@ export function installSpatialNavigation() {
           return;
         }
       }
-      if (direction === "up") {
+      if (direction === "up" && !sideBarShown()) {
         const activeNav = focusables(".tv-nav [data-nav-primary][aria-current='page']")[0];
         if (activeNav) {
           focusElement(activeNav);

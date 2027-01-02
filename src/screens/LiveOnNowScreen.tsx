@@ -10,7 +10,7 @@ import { cardSlots, ON_NOW_STALE_MS, onNowColumns, onNowRefreshAt, playingCard, 
 import { lineupItem, lineupRow, useTvLineup, type Lineup } from "../core/useTvLineup";
 import { subscribeTvChanges } from "../core/tvChanges";
 import { guideTime, topRowFor } from "../core/tvGuide";
-import { contentMayTakeFocus, focusSidebar, focusTopNavigation, PAGE_REENTERED } from "../navigation/spatial";
+import { contentMayTakeFocus, focusSidebar, focusTopMenuAbove, PAGE_REENTERED } from "../navigation/spatial";
 import type { Session } from "../types";
 
 const RETRY_MS = 30_000;
@@ -191,7 +191,7 @@ export function LiveOnNowScreen({ session, docked, onWatch }: {
     } else if (event.key.startsWith("Arrow")) {
       const next = stepCard(at, event.key, columns, total);
       const corner = next == null && event.key === "ArrowRight" ? document.querySelector<HTMLElement>("[data-live-corner='expand']") : null;
-      if (next === "menu") { if (!event.repeat) focusTopNavigation(); }
+      if (next === "menu") { if (!event.repeat) focusTopMenuAbove(); }
       else if (corner) { if (!event.repeat) corner.focus({ preventScroll: true }); }
       else if (next != null) goTo(next);
       else if (event.key === "ArrowLeft" && !event.repeat && at % columns === 0) focusSidebar();

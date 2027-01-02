@@ -288,7 +288,7 @@ textarea:hover:not(:focus) {
 .connection-lost-status { color: #ffd98a !important; }
 .connection-notice {
   position: fixed;
-  z-index: 80;
+  z-index: var(--notice-z, 80);
   top: 28px;
   left: 50%;
   transform: translateX(-50%);
@@ -4322,10 +4322,18 @@ button.player-dialogue-line:focus { color: #111; background: #fff; }
   padding: 0 var(--edge) 70px;
 }
 
+/* Dimming layers (#623): above the page, below the notices. The side bar is opaque and stacks at
+   100, so with one on the page TopNav sets data-nav-layout on <html> and the layers rise above it:
+   a menu or dialog dims the bar with the page, and its own box stays above the dimming. The top
+   bar keeps the 40 it always had. A dimming layer with its own z-index (phone approval, 950; the
+   Home sections pickers, 60) keeps it, and so does everything else between 100 and the notices:
+   the connection notice (80) stays above a dialog, below the channel list (120) and Devices (130). */
+html[data-nav-layout="side"] { --scrim-z: 110; --notice-z: 115; }
+
 .details-more-scrim {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: var(--scrim-z, 40);
   display: grid;
   place-items: center;
   background: rgba(0,0,0,.6);
@@ -4895,7 +4903,7 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 40;
+  z-index: var(--scrim-z, 40);
   display: grid;
   place-items: center;
   background: rgba(0,0,0,.6);

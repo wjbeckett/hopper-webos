@@ -221,6 +221,14 @@ export function TopNav({
     exitArmed.current = false;
   }, [active, page, session.profileId, session.userId, session.serverUrl]);
 
+  // Tells the stylesheet a side bar is on the page, so a dimming layer is drawn above it (#623).
+  useLayoutEffect(() => {
+    if (!side) return;
+    const root = document.documentElement;
+    root.dataset.navLayout = "side";
+    return () => { delete root.dataset.navLayout; };
+  }, [side]);
+
   useLayoutEffect(() => {
     if (!side) return;
     const header = headerRef.current;

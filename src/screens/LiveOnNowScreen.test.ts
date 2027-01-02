@@ -195,3 +195,37 @@ it("refreshes sooner when focus moves near an ending program without postponing 
     host.remove();
   }
 });
+
+// Up from On Now's first row reaches the top bar, and never the side bar: that opens with Left from
+// the first column, or with Back (#623).
+it.each([["side", true], ["top", false]])("Up from the first row of On Now, %s layout", async (_layout, side) => {
+  const session = makeSession("up");
+  vi.mocked(readTvOnNow).mockImplementation(async () => makePage(["0", "1", "2", "3"], Date.now(), 20 * 60_000));
+  vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+  Element.prototype.scrollIntoView ??= () => undefined;
+  vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+  const bar = document.body.appendChild(document.createElement("header"));
+  bar.className = side ? "tv-nav tv-nav-side" : "tv-nav";
+  bar.innerHTML = `<button class="nav-item" data-tv-focusable="true" data-nav-primary="home" aria-current="page">Home</button>`;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+
+  try {
+    await act(async () => { root.render(h(LiveOnNowScreen, { session, onWatch: vi.fn() })); });
+    const card = host.querySelector<HTMLElement>("[data-nav-primary]")!;
+    await act(async () => card.focus());
+    expect(document.activeElement).toBe(card);
+    await act(async () => press("ArrowUp"));
+    expect(document.activeElement).toBe(side ? card : bar.querySelector("button"));
+    if (side) {
+      // Left from the first column is still how the side bar opens.
+      await act(async () => press("ArrowLeft"));
+      expect(document.activeElement).toBe(bar.querySelector("button"));
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    bar.remove();
+    vi.restoreAllMocks();
+  }
+});

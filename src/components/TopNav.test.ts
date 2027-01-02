@@ -172,3 +172,30 @@ it("returns from the side bar to the control Left came from", async () => {
     host.remove();
   }
 });
+
+// The stylesheet lifts its dimming layers above the side bar while one is on the page (#623).
+it("marks the page while the side bar is shown, and only then", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const noop = () => undefined;
+  const session = { serverUrl: "https://silo.test", accessToken: "fixture", userId: "user", profileId: "profile", username: "Sam" };
+  const render = (side: boolean | null) => act(async () => root.render(side === null ? null : createElement(TopNav, {
+    side, active: "home", username: session.username, session, libraries: [],
+    onSelect: noop, onProfile: noop, onRequests: noop, onHistory: noop, onPickForUs: noop,
+    onProfiles: noop, onAddProfile: noop, onSignOut: noop, onChangeAccount: noop
+  })));
+  try {
+    await render(false);
+    expect(document.documentElement.dataset.navLayout).toBeUndefined();
+    await render(true);
+    expect(document.documentElement.dataset.navLayout).toBe("side");
+    await render(false);
+    expect(document.documentElement.dataset.navLayout).toBeUndefined();
+    await render(true);
+    await render(null);
+    expect(document.documentElement.dataset.navLayout).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
