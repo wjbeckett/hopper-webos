@@ -67,3 +67,33 @@ describe("theme music's capability check after a failure (#701)", () => {
     expect(capabilityReads()).toBe(1);
   });
 });
+
+it("requests the theme on return when capability becomes available while a trailer hides", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  try {
+    let finishCapability!: (result: { state: string }) => void;
+    const capability = new Promise(resolve => { finishCapability = resolve; });
+    requestV2.mockImplementation(async (_session, route) => {
+      if (route === "/catalog/themes/capabilities") return capability;
+      return {};
+    });
+    const themeRequests = () => requestV2.mock.calls.filter(([, route]) => route === "/catalog/items/title/themes/song/playback");
+
+    const music = await import("./themeMusic");
+    music.setThemeMusicSession(session);
+    music.setThemeMusicPreferences(true, false);
+    music.showThemeMusic({}, selection);
+    const resumeTheme = music.suspendThemeMusic();
+    hidden.mockReturnValue(true);
+    resumeTheme();
+    finishCapability({ state: "available" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(themeRequests()).toHaveLength(0);
+
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(themeRequests()).toHaveLength(1);
+  } finally {
+    hidden.mockRestore();
+  }
+});
