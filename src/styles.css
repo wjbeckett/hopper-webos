@@ -282,13 +282,14 @@ textarea:hover:not(:focus) {
   line-height: 1.35;
 }
 
-/* Browsing while the server cannot be reached: the dialog, then this notice once dismissed. */
-.connection-lost-scrim { z-index: 140; }
-.phone-approval-scrim { z-index: 950; }
+/* Browsing while the server cannot be reached: the dialog, then this notice once dismissed.
+   The dialog is above the channel list (120) and the Devices picker (130), as #526 set it. The
+   two-class selector is needed: the later .details-more-scrim rule would otherwise win. */
+.details-more-scrim.connection-lost-scrim { z-index: 140; }
 .connection-lost-status { color: #ffd98a !important; }
 .connection-notice {
   position: fixed;
-  z-index: 80;
+  z-index: 115;
   top: 28px;
   left: 50%;
   transform: translateX(-50%);
@@ -4322,10 +4323,15 @@ button.player-dialogue-line:focus { color: #111; background: #fff; }
   padding: 0 var(--edge) 70px;
 }
 
+/* Dimming layers (#623): above both menu bars (100), so a menu or dialog dims the top bar or the
+   side bar with the page, and its own box stays above the dimming. Below the connection notice
+   (115), the channel list (120) and the Devices picker (130). Layers with their own z-index keep
+   it: Connection lost (140), phone approval (950), the household PIN (960), the sort and filter
+   panels (1000), the screensaver (900) and the dialogs inside the Home sections editor (60). */
 .details-more-scrim {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 110;
   display: grid;
   place-items: center;
   background: rgba(0,0,0,.6);
@@ -4895,7 +4901,7 @@ html[data-high-contrast="true"] .episode-gap:not(:focus) .episode-gap-veil { bor
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 40;
+  z-index: 110;
   display: grid;
   place-items: center;
   background: rgba(0,0,0,.6);
@@ -6959,7 +6965,7 @@ html[data-reduce-motion="true"] body > :not(#boot-splash) .player-start-spinner 
 }
 
 /* Keep phone approval above both the trailer modal (880) and screensaver (900), overriding the
-   later .details-more-scrim rule (z-index: 40) (#772). */
+   later .details-more-scrim rule (z-index: 110) (#772). */
 .details-more-scrim.phone-approval-scrim {
   z-index: 950;
 }

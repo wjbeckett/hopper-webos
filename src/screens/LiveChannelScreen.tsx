@@ -16,7 +16,7 @@ import { cornerKey, failedPlayAfter, waitingBack, type CornerControl } from "../
 import { SleepCarryContext } from "../core/sleepCarry";
 import { channelKeyStep } from "../navigation/channelKeys";
 import { isBackKey, takeBackRepeats } from "../navigation/heldBack";
-import { focusTopNavigation } from "../navigation/spatial";
+import { focusTopMenuAbove } from "../navigation/spatial";
 import type { Session } from "../types";
 import { LiveStreamPicture } from "./LiveStreamPicture";
 import { PlayerScreen } from "./PlayerScreen";
@@ -364,7 +364,7 @@ function CornerDock({ view, line, title, paused, failed, onExpand, onClose }: {
     const next = cornerKey(event.key, on, view);
     if (event.repeat && (next === "content" || next === "menu")) return;
     if (next === "content") focusPage(view);
-    else if (next === "menu") focusTopNavigation();
+    else if (next === "menu") focusTopMenuAbove();
     else if (next) box.current?.querySelector<HTMLElement>(`[data-live-corner="${next}"]`)?.focus();
   }
   return (

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { candidateScore, installSpatialNavigation, navRowEntry, navRowInDirection } from "./spatial";
+import { installKeyboardTracking } from "../platform/keyboard";
+import { candidateScore, focusTopMenuAbove, installSpatialNavigation, navRowEntry, navRowInDirection } from "./spatial";
 
 const box = (x: number, y: number, width = 100, height = 100) => ({ left: x, top: y, width, height, right: x + width, bottom: y + height, x, y, toJSON() { return this; } }) as DOMRect;
 
@@ -183,11 +184,14 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
     });
     Element.prototype.scrollIntoView ??= () => undefined;
     Element.prototype.scrollBy ??= () => undefined;
+    Element.prototype.scrollTo ??= () => undefined;
+    vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   };
   const menu = (layout: Layout) => layout === "side"
-    ? `<header class="tv-nav tv-nav-side"><button data-tv-focusable="true" data-nav-primary="home" aria-current="page">Home</button></header>`
-    : `<header class="tv-nav"><button data-tv-focusable="true" data-nav-primary="home" aria-current="page" data-box="100,20,100,50">Home</button></header>`;
+    ? `<header class="tv-nav tv-nav-side"><button class="nav-item" data-tv-focusable="true" data-nav-primary="home" aria-current="page">Home</button></header>`
+    : `<header class="tv-nav"><button class="nav-item" data-tv-focusable="true" data-nav-primary="home" aria-current="page" data-box="100,20,100,50">Home</button></header>`;
   const show = (layout: Layout, screen: string) => {
+    uninstall();
     place();
     document.body.innerHTML = menu(layout) + screen;
     uninstall = installSpatialNavigation();
@@ -384,5 +388,165 @@ describe("Left at the start of a row opens the side bar, and only there (#623)",
     by("expand").focus();
     press("ArrowLeft");
     expect(document.activeElement).toBe(by("expand"));
+  });
+
+  // Up never opens the side bar (#623): it opens with Left from the leftmost control, or with Back.
+  // The top bar lies above the page, so there Up still reaches it.
+  describe("Up", () => {
+    const up = (id: string, layout: Layout, stays = id) => {
+      by(id).focus();
+      press("ArrowUp");
+      if (layout === "side") {
+        expect(document.activeElement).toBe(by(stays));
+        expect(inMenu()).toBe(false);
+      } else {
+        expect(inMenu()).toBe(true);
+      }
+    };
+
+    it.each(["side", "top"] as Layout[])("from a library's Sort, Filter and Shuffle, %s layout", layout => {
+      show(layout, library);
+      for (const id of ["sort", "filter", "shuffle"]) up(id, layout);
+    });
+
+    it.each(["side", "top"] as Layout[])("from a library's filter row with no toolbar, %s layout", layout => {
+      show(layout, library.replace(/<div class="browse-toolbar">.*?<\/div>/s, ""));
+      up("f0", layout);
+      up("f1", layout);
+    });
+
+    it.each(["side", "top"] as Layout[])("from a library's first grid row with no toolbar or filter row, %s layout", layout => {
+      show(layout, library.replace(/<div class="browse-toolbar">.*?<\/div>/s, "").replace(/<div class="library-filter-row">.*?<\/div>/s, ""));
+      up("g0", layout);
+      up("g1", layout);
+    });
+
+    it.each(["side", "top"] as Layout[])("still goes to the controls above in a library, %s layout", layout => {
+      show(layout, library);
+      by("g1").focus();
+      press("ArrowUp");
+      expect(document.activeElement).toBe(by("f1"));
+      press("ArrowUp");
+      expect(document.activeElement).toBe(by("shuffle"));
+      press("ArrowDown");
+      expect(document.activeElement).toBe(by("g0"));
+    });
+
+    it.each(["side", "top"] as Layout[])("from Calendar's first row of controls, %s layout", layout => {
+      show(layout, calendar);
+      up("all", layout);
+      by("mon").focus();
+      press("ArrowUp");
+      expect(document.activeElement).toBe(by("all"));
+    });
+
+    it.each(["side", "top"] as Layout[])("from a page's first control by distance, %s layout", layout => {
+      show(layout, requests);
+      up("discover", layout);
+      by("r0").focus();
+      press("ArrowUp");
+      expect(document.activeElement).toBe(by("discover"));
+    });
+
+    it.each(["side", "top"] as Layout[])("from a search field, %s layout", layout => {
+      show(layout, `<main class="content-screen search-screen"><input id="q" data-tv-focusable="true" data-box="300,100,600,60"><div class="library-grid">${btn("s0", "300,220,200,300", 'class="media-card"')}</div></main>`);
+      up("q", layout);
+    });
+
+    it.each(["side", "top"] as Layout[])("with focus lost on a page of controls and no cards, %s layout", layout => {
+      show(layout, `<main class="content-screen">${btn("only", "300,100,100,60")}</main>`);
+      (document.activeElement as HTMLElement).blur();
+      press("ArrowUp");
+      expect(document.activeElement).toBe(layout === "side" ? by("only") : sideBar());
+    });
+    // The Live TV corner and On Now's first row reach the menu through this, rather than by a key.
+    it.each(["side", "top"] as Layout[])("by focusTopMenuAbove (Live TV's corner and On Now), %s layout", layout => {
+      show(layout, `<main class="content-screen">${btn("corner", "1500,100,100,60")}</main>`);
+      by("corner").focus();
+      expect(focusTopMenuAbove()).toBe(layout === "top");
+      expect(document.activeElement).toBe(layout === "top" ? sideBar() : by("corner"));
+    });
+  });
+
+  describe("Left in a search field", () => {
+    const field = (attributes: string) => `<main class="content-screen search-screen"><input id="q" ${attributes} data-tv-focusable="true" data-box="300,100,600,60"><div class="library-grid">${btn("s0", "300,220,200,300", 'class="media-card"')}</div></main>`;
+    const inField = (value: string, caret: number) => {
+      const input = by("q") as HTMLInputElement;
+      input.focus();
+      input.value = value;
+      input.setSelectionRange(caret, caret);
+    };
+
+    it("opens the side bar from an empty field, or with the caret at the start, on a fresh press", () => {
+      show("side", field('type="search"'));
+      inField("", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(sideBar());
+      inField("alpha", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(sideBar());
+    });
+
+    it("leaves Left to the caret when there is text before it, and to a held press", () => {
+      show("side", field('type="search"'));
+      inField("alpha", 3);
+      const left = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true });
+      by("q").dispatchEvent(left);
+      expect(document.activeElement).toBe(by("q"));
+      expect(left.defaultPrevented).toBe(false);
+      inField("alpha", 0);
+      press("ArrowLeft", true);
+      expect(document.activeElement).toBe(by("q"));
+      // A selection is not a collapsed caret.
+      (by("q") as HTMLInputElement).setSelectionRange(0, 2);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+    });
+
+    it("stays out of the top bar layout, forms and fields with no caret position", () => {
+      show("top", field('type="search"'));
+      inField("", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+      show("side", field('type="text"'));
+      inField("", 0);
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+      show("side", field('type="email"'));
+      by("q").focus();
+      press("ArrowLeft");
+      expect(document.activeElement).toBe(by("q"));
+    });
+
+    it("keeps Left while the TV's keyboard is up", () => {
+      const stop = installKeyboardTracking();
+      try {
+        show("side", field('type="search"'));
+        inField("", 0);
+        document.dispatchEvent(new CustomEvent("keyboardStateChange", { detail: { visibility: true } }));
+        press("ArrowLeft");
+        expect(document.activeElement).toBe(by("q"));
+        document.dispatchEvent(new CustomEvent("keyboardStateChange", { detail: { visibility: false } }));
+        press("ArrowLeft");
+        expect(document.activeElement).toBe(sideBar());
+      } finally {
+        stop();
+      }
+    });
+  });
+
+  it("Up and Down inside the side bar still step through its entries", () => {
+    show("side", requests);
+    document.querySelector<HTMLElement>(".tv-nav")!.insertAdjacentHTML("beforeend", `<button id="movies" data-tv-focusable="true" data-nav-primary="movies">Movies</button><button id="search" data-tv-focusable="true" data-nav-primary="search">Search</button>`);
+    sideBar()!.dispatchEvent(new Event("focus"));
+    (sideBar() as HTMLElement).focus();
+    press("ArrowDown");
+    expect(document.activeElement).toBe(by("movies"));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(by("search"));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(by("search"));
+    press("ArrowUp");
+    expect(document.activeElement).toBe(by("movies"));
   });
 });

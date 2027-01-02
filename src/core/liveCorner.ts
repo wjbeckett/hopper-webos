@@ -46,7 +46,7 @@ export function cornerKept(section: string): boolean {
 /**
  * A key on one of the corner's controls. The picture and the close button sit side by side, the
  * close button at the screen's edge. Down goes back to the page, and so does Left from the picture
- * on On Now, whose cards lie to its left. Up goes to the top menu. OK is the button's own.
+ * on On Now, whose cards lie to its left. Up goes to the top menu, and stays where it is with the side bar (#623). OK is the button's own.
  */
 export function cornerKey(key: string, on: CornerControl, view: "guide" | "on_now"): CornerControl | "content" | "menu" | null {
   if (key === "ArrowRight") return on === "expand" ? "close" : null;

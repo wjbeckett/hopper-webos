@@ -86,3 +86,50 @@ it.each([["side"], ["top"]])("Left in the recent searches, %s layout", async lay
     host.remove();
   }
 });
+
+// With no results and no recent searches the field is all the page has: in the side bar layout a
+// fresh Left at the start of its text opens the bar, and Right and Back return to the field (#623).
+it.each([["side"], ["top"]])("Left in the search field, %s layout", async layout => {
+  const side = layout === "side";
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const removeSpatial = installSpatialNavigation();
+  vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockReturnValue(document.body);
+  Element.prototype.scrollIntoView ??= () => undefined;
+  const noop = () => undefined;
+  const session = { serverUrl: "https://silo.test", accessToken: "fixture", userId: "user", profileId: "profile", username: "Sam" };
+  const find = (selector: string) => host.querySelector<HTMLElement>(selector)!;
+  const key = (key: string, repeat = false) => act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }));
+  });
+
+  try {
+    await act(async () => root.render(createElement("div", null,
+      createElement(TopNav, {
+        side, active: "search", username: session.username, session, libraries: [],
+        onSelect: noop, onProfile: noop, onRequests: noop, onHistory: noop, onPickForUs: noop,
+        onProfiles: noop, onAddProfile: noop, onSignOut: noop, onChangeAccount: noop
+      }),
+      createElement(SearchScreen, { session, onOpen: noop }))));
+    const field = find(".search-input") as HTMLInputElement;
+    const entry = find("[data-nav-primary='search']");
+    await act(async () => field.focus());
+    expect(field.value).toBe("");
+
+    await key("ArrowLeft", true);
+    expect(document.activeElement).toBe(field);
+    await key("ArrowLeft");
+    expect(document.activeElement).toBe(side ? entry : field);
+    if (side) {
+      await key("ArrowRight");
+      expect(document.activeElement).toBe(field);
+      await key("ArrowLeft");
+      await act(async () => { window.dispatchEvent(new CustomEvent("silo:sidebar-back", { cancelable: true })); });
+      expect(document.activeElement).toBe(field);
+    }
+  } finally {
+    removeSpatial();
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
