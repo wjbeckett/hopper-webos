@@ -19,7 +19,7 @@ Hopper base `7ac8e6e`, Silo server `main` at `189807ced97a126e013d518b29c7524f2a
 
    | Variable | Cases and expected gate |
    | --- | --- |
-   | DV metadata | Profile 8, level 6, ID 1 passes the stated native DV bounds. Same source with level 7 or ID 6 fails those bounds. |
+   | DV metadata | Profile 8, level 6, ID 1 passes the stated native DV bounds, and so does ID 6 now that Hopper claims it. The same source with level 7 fails them. Before the #761 fix, ID 6 failed too (use that as the pre-fix control). |
    | DV toggle | With ID 1 and HDR10 output, removing profile 8 disables native DV. A separate server test with the scoped fallback claim and positive decode evidence can yield original HDR10. ID 6 cannot take that fallback. |
    | Audio | Replace AAC with the exact selected TrueHD track and matching output/delivery evidence, then remove only the TrueHD claim. Compare original-route blockers and keep selected track identity fixed. |
    | Estimate | Compare 70,000 and 50,000 kbps. With a confirmed 41,700 kbps source, those budget 56,000 and 40,000 respectively. |
