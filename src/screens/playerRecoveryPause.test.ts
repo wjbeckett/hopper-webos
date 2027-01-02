@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { watchServer, reportNetworkFailure } from "../api/connection";
 import { apiError, NetworkError } from "../api/errors";
 import { replanPlaybackV3, reportProgress, startPlaybackV3, stopPlayback } from "../api/playback";
 import type { RemotePlayer } from "../control/hub";
@@ -435,5 +436,201 @@ describe("a pause pressed after a skip in place that then fails to play (#632)",
     play.mockClear();
     await load();
     expect(play).not.toHaveBeenCalled();
+  });
+});
+
+describe("a stream started by Try Again that never plays (#633)", () => {
+  const hlsStream: Kind = { delivery: "server_transcode_hls", protocol: "hls" };
+  const again = () => Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Try Again");
+  const src = () => video().getAttribute("src")!;
+  /** Time passes with the video standing still and nothing buffered: what the log of #633 shows. */
+  const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /** A player that isn't the TV's own, so hls.js's rule (20 s and 25 s) watches a recovery's stream. */
+  const browserHls = () => vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+  const replans = () => vi.mocked(replanPlaybackV3).mock.calls.filter(call => call[2] === "failure_recovery").length;
+
+  /** The first stream fails, and the recovery's stream never plays: the error with Try Again. */
+  async function failedForGood(kind: Kind = hlsStream) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    browserHls();
+    await open(kind);
+    // As on the server: a start opens a session of its own, and a replan stays in the one it has.
+    vi.mocked(startPlaybackV3).mockImplementation(async () => ({ plan: { ...planFor(`p${++ids}`, kind), session_id: `S${ids}` }, playbackAttemptId: "a", planAttemptId: "pa", capKbps: null, quality: "auto" }) as never);
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor(`p${++ids}`, kind), session_id: state.plan.session_id } }) as never);
+    await tvError(3, false);
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    await later(30_000);
+    await vi.waitFor(() => expect(again()).toBeDefined());
+    expect(replans()).toBe(1);
+  }
+  afterEach(() => { vi.useRealTimers(); watchServer(""); });
+
+  it("is watched, and shows the error again after one more restart", async () => {
+    await failedForGood();
+    await act(async () => again()!.click());
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    expect(again()).toBeUndefined();
+    // Stuck for 25 s: the restart a failed stream gets, which Try Again's count starting over allows.
+    await later(30_000);
+    await vi.waitFor(() => expect(replans()).toBe(2));
+    await vi.waitFor(() => expect(src()).toContain("/s/p4."));
+    expect(again()).toBeUndefined();
+    // And stuck again: the error is back, not the spinner.
+    await later(30_000);
+    await vi.waitFor(() => expect(again()).toBeDefined());
+    expect(replans()).toBe(2);
+    expect(startPlaybackV3).toHaveBeenCalledTimes(2);
+  });
+
+  it("is given the error within 75 s, with a replan that takes 20 s of them", async () => {
+    await failedForGood();
+    // A replan that takes Silo 20 s, as a slow server would.
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => {
+      await new Promise(resolve => setTimeout(resolve, 20_000));
+      return { ...state, plan: { ...planFor(`p${++ids}`, hlsStream), session_id: state.plan.session_id } } as never;
+    });
+    await act(async () => again()!.click());
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    // 25 s stuck, 20 s for the replan, 25 s stuck.
+    await later(75_000);
+    await vi.waitFor(() => expect(again()).toBeDefined());
+  });
+
+  it("is not held against the viewer while the server is still down, and is watched once it answers", async () => {
+    await failedForGood();
+    // The server is away: its check fails until the test says it is back.
+    let up = false;
+    vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => String(url).includes("/system/setup")
+      ? (up ? Promise.resolve(new Response("{}", { headers: { "content-type": "application/json" } })) : Promise.reject(new TypeError("down")))
+      : new Promise(() => undefined)));
+    watchServer(session.serverUrl);
+    reportNetworkFailure(session.serverUrl);
+    vi.mocked(startPlaybackV3).mockRejectedValueOnce(new NetworkError());
+    await act(async () => again()!.click());
+    await later(120_000);
+    // Waiting for the server is not a stuck stream: no error, and nothing restarted on its own.
+    expect(again()).toBeUndefined();
+    expect(replans()).toBe(1);
+    expect(startPlaybackV3).toHaveBeenCalledTimes(2);
+    up = true;
+    await later(20_000);
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    // The stream it started never plays: the same watch as after any other recovery.
+    await later(30_000);
+    await vi.waitFor(() => expect(replans()).toBe(2));
+  });
+
+  it("is a recovery only until it plays: a quality pick after it is not watched", async () => {
+    await failedForGood();
+    await act(async () => again()!.click());
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    // The stream plays: the position moves with something buffered.
+    let clock = 0;
+    const ranges = { length: 1, start: () => 0, end: () => 900 } as TimeRanges;
+    Object.defineProperty(video(), "buffered", { configurable: true, get: () => ranges });
+    Object.defineProperty(video(), "currentTime", { configurable: true, get: () => clock, set: () => undefined });
+    for (let i = 0; i < 8; i += 1) { clock += 0.5; await later(500); }
+    // A pick of a quality is no recovery: its stream stands still and nothing restarts it.
+    const picked = vi.mocked(replanPlaybackV3).mock.calls.length;
+    await act(async () => { (vi.mocked(registerRemotePlayer).mock.calls.slice(-1)[0][1] as RemotePlayer).command({ name: "set_quality", value: "720p" } as never); });
+    await vi.waitFor(() => expect(src()).toContain("/s/p4."));
+    await later(120_000);
+    expect(vi.mocked(replanPlaybackV3).mock.calls.length).toBe(picked + 1);
+    expect(again()).toBeUndefined();
+  });
+
+  it("is not watched for direct play", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await open({ delivery: "original_http" });
+    // The file fails and the start over HLS is refused: the error, then Try Again, which plays the file.
+    vi.mocked(startPlaybackV3).mockRejectedValueOnce(new Error("refused"));
+    await tvError(4, false);
+    await vi.waitFor(() => expect(again()).toBeDefined());
+    const before = vi.mocked(replanPlaybackV3).mock.calls.length;
+    await act(async () => again()!.click());
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    await later(120_000);
+    expect(again()).toBeUndefined();
+    expect(vi.mocked(replanPlaybackV3).mock.calls.length).toBe(before);
+    expect(startPlaybackV3).toHaveBeenCalledTimes(3);
+  });
+
+  it("is watched by the TV's own player first, which is quicker to call a stream stuck", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    tvHls();
+    await open(hlsStream);
+    vi.mocked(startPlaybackV3).mockImplementation(async () => ({ plan: { ...planFor(`p${++ids}`, hlsStream), session_id: `S${ids}` }, playbackAttemptId: "a", planAttemptId: "pa", capKbps: null, quality: "auto" }) as never);
+    vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor(`p${++ids}`, hlsStream), session_id: state.plan.session_id } }) as never);
+    // A restart for a lost session is refused: the error, with the TV's player still the one to use.
+    vi.mocked(reportProgress).mockRejectedValue(apiError("/playback/S/progress", 404, JSON.stringify({ type: "https://siloserver.org/docs/api/v2/problems/not_found" })));
+    vi.mocked(startPlaybackV3).mockRejectedValueOnce(new Error("refused"));
+    await tvError(2, false);
+    await vi.waitFor(() => expect(again()).toBeDefined());
+    vi.mocked(reportProgress).mockResolvedValue(undefined);
+    await act(async () => again()!.click());
+    await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+    // Nothing buffered: 20 s for the TV's player, not the 25 s of hls.js.
+    await later(15_000);
+    expect(startPlaybackV3).toHaveBeenCalledTimes(3);
+    await later(10_000);
+    await vi.waitFor(() => expect(startPlaybackV3).toHaveBeenCalledTimes(4));
+    // Then hls.js, watched as any recovery's, then one restart, then the error.
+    await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+    await later(30_000);
+    await vi.waitFor(() => expect(replans()).toBe(1));
+    await later(30_000);
+    await vi.waitFor(() => expect(again()).toBeDefined());
+  });
+
+  describe("leaves restarts that aren't Try Again as they were", () => {
+    /** A recovery that played, and then a restart much later whose stream fails: a first failure again. */
+    async function failsAfterARestart(restart: () => Promise<void>) {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      browserHls();
+      await open(hlsStream);
+      vi.mocked(startPlaybackV3).mockImplementation(async () => ({ plan: { ...planFor(`p${++ids}`, hlsStream), session_id: `S${ids}` }, playbackAttemptId: "a", planAttemptId: "pa", capKbps: null, quality: "auto" }) as never);
+      vi.mocked(replanPlaybackV3).mockImplementation(async (_session, state) => ({ ...state, plan: { ...planFor(`p${++ids}`, hlsStream), session_id: state.plan.session_id } }) as never);
+      await tvError(3, false);
+      await vi.waitFor(() => expect(src()).toContain("/s/p2."));
+      expect(replans()).toBe(1);
+      // The recovery's stream plays.
+      let clock = 0;
+      const ranges = { length: 1, start: () => 0, end: () => 900 } as TimeRanges;
+      Object.defineProperty(video(), "buffered", { configurable: true, get: () => ranges });
+      Object.defineProperty(video(), "currentTime", { configurable: true, get: () => clock, set: () => undefined });
+      for (let i = 0; i < 8; i += 1) { clock += 0.5; await later(500); }
+      await later(90_000);
+      await restart();
+      await vi.waitFor(() => expect(src()).toContain("/s/p3."));
+      // Its stream fails: one restart, as a first failure gets, not the error.
+      await tvError(3, false);
+      await vi.waitFor(() => expect(replans()).toBe(2));
+      await wait(50);
+      expect(again()).toBeUndefined();
+    }
+
+    it("a renewed session whose stream fails is replanned once, long after an earlier failure", async () => {
+      await failsAfterARestart(async () => {
+        vi.mocked(reportProgress).mockRejectedValue(apiError("/playback/S/progress", 404, JSON.stringify({ type: "https://siloserver.org/docs/api/v2/problems/not_found" })));
+        await tvError(2, false);
+        vi.mocked(reportProgress).mockResolvedValue(undefined);
+      });
+    });
+
+    it("an outage's restart whose stream fails is replanned once, long after an earlier failure", async () => {
+      let up = false;
+      await failsAfterARestart(async () => {
+        vi.stubGlobal("fetch", vi.fn((url: RequestInfo | URL) => String(url).includes("/system/setup")
+          ? (up ? Promise.resolve(new Response("{}", { headers: { "content-type": "application/json" } })) : Promise.reject(new TypeError("down")))
+          : new Promise(() => undefined)));
+        watchServer(session.serverUrl);
+        vi.mocked(reportProgress).mockRejectedValue(new NetworkError());
+        await tvError(2, false);
+        await later(20_000);
+        up = true;
+        vi.mocked(reportProgress).mockResolvedValue(undefined);
+        await later(20_000);
+      });
+    });
   });
 });

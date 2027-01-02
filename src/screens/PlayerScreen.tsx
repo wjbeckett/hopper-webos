@@ -984,7 +984,8 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
    */
   const skipWatch = useRef<{ watch: SkipWatch; target: number; metadataAt: number | null; inPlace?: { by: "buffered" | "seekable" | "plan"; from: number }; recovery?: boolean } | null>(null);
   /**
-   * recoverStream has started a new stream that hasn't played yet (#633). The replacement installed
+   * recoverStream, or Try Again (`resumeAfterOutage` with `watch`), has started a new stream that hasn't
+   * played yet (#633). Outage and renewed-session restarts don't set it. The replacement installed
    * for it, and any stream a skip opens or seeks in before it plays, is watched until it does; until
    * then failures keep counting (countStreamFailure). Cleared when a watch sees it move, when the
    * error is shown, and by a start that isn't a replacement (installPlan).
@@ -3982,8 +3983,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return true;
   };
 
-  /** Starts the stream again where it stopped, once the server answers. */
-  async function resumeAfterOutage(at: number, roomSeek?: PartyReanchor) {
+  /**
+   * Starts the stream again where it stopped, once the server answers. `watch`: the stream it
+   * installs is watched until it plays, as a recovery's is (only Try Again asks for this, #633).
+   */
+  async function resumeAfterOutage(at: number, roomSeek?: PartyReanchor, watch = false) {
     if (filmEndingRef.current.hasEnded()) return;
     // A restart before the first frame is another attempt than another device asked for (#526).
     remotePort.failed("restarted");
@@ -4037,6 +4041,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (file !== version) setVersion(file);
       if (channelFiles.current) channelFiles.current.requested = file;
       qualityRef.current = started.quality;
+      // Try Again's stream is watched like any recovery's (#633). Set here and not at the top, so a
+      // restart that fails, waits or is overtaken leaves no mark behind; installPlan clears it. Other
+      // restarts (an outage, a renewed session) aren't marked: the mark keeps an old failure count from
+      // expiring, which those would need first.
+      if (watch) recoveryInstall.current = true;
       installReplacement(replacement, { ...started, attemptedKeys: [] }, false, roomSeek);
       setOutage(false);
     } catch (reason) {
@@ -4047,7 +4056,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         const from = resumeAt();
         outageWait.current = onceReachable(() => {
           outageWait.current = null;
-          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(roomSeek?.target ?? from, roomSeek);
+          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(roomSeek?.target ?? from, roomSeek, watch);
         });
         return;
       }
@@ -4080,7 +4089,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const instead = retryInstead.current;
     retryInstead.current = null;
     if (instead) instead();
-    else void resumeAfterOutage(failedAt.current ?? sourcePosition());
+    else void resumeAfterOutage(failedAt.current ?? sourcePosition(), undefined, true);
   }
   tryAgainRef.current = tryAgain;
 
@@ -4220,7 +4229,9 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
   // (#633): hls.js, started part-way through a film, can sit on the spinner with no fatal error. That
   // can't loop: the TV's player is left once for hls.js, and failures under hls.js count towards
   // recoverStream's limit, which then shows the error with Try Again. Until a recovery's stream has
-  // played, the count isn't started over by time (countStreamFailure).
+  // played, the count isn't started over by time (countStreamFailure). The stream Try Again starts
+  // is watched the same way; it begins with a count of 0, so it gets one restart before the error
+  // (two with Dolby audio, the second without it).
   const checkSkip = useRef<() => void>(() => undefined);
   function reanchorLanded(seek: PartyReanchor, video: HTMLVideoElement) {
     const offset = stateRef.current?.plan.timeline.timeline_offset_seconds ?? 0;
