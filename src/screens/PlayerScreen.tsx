@@ -3982,8 +3982,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     return true;
   };
 
-  /** Starts the stream again where it stopped, once the server answers. */
-  async function resumeAfterOutage(at: number, roomSeek?: PartyReanchor) {
+  /**
+   * Starts the stream again where it stopped, once the server answers. `watch`: the stream it
+   * installs is watched until it plays, as a recovery's is (only Try Again asks for this, #633).
+   */
+  async function resumeAfterOutage(at: number, roomSeek?: PartyReanchor, watch = false) {
     if (filmEndingRef.current.hasEnded()) return;
     // A restart before the first frame is another attempt than another device asked for (#526).
     remotePort.failed("restarted");
@@ -4037,10 +4040,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
       if (file !== version) setVersion(file);
       if (channelFiles.current) channelFiles.current.requested = file;
       qualityRef.current = started.quality;
-      // Every restart's stream is a recovery's, whoever asked for it (Try Again, an outage, a renewed
-      // session), so an HLS stream that never plays is caught like the rest (#633). Set here and not
-      // at the top so a restart that fails or waits leaves no mark behind; installPlan clears it.
-      recoveryInstall.current = true;
+      // Try Again's stream is watched like any recovery's (#633). Set here and not at the top, so a
+      // restart that fails, waits or is overtaken leaves no mark behind; installPlan clears it. Other
+      // restarts (an outage, a renewed session) aren't marked: the mark keeps an old failure count from
+      // expiring, which those would need first.
+      if (watch) recoveryInstall.current = true;
       installReplacement(replacement, { ...started, attemptedKeys: [] }, false, roomSeek);
       setOutage(false);
     } catch (reason) {
@@ -4051,7 +4055,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         const from = resumeAt();
         outageWait.current = onceReachable(() => {
           outageWait.current = null;
-          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(roomSeek?.target ?? from, roomSeek);
+          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(roomSeek?.target ?? from, roomSeek, watch);
         });
         return;
       }
@@ -4084,7 +4088,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const instead = retryInstead.current;
     retryInstead.current = null;
     if (instead) instead();
-    else void resumeAfterOutage(failedAt.current ?? sourcePosition());
+    else void resumeAfterOutage(failedAt.current ?? sourcePosition(), undefined, true);
   }
   tryAgainRef.current = tryAgain;
 
