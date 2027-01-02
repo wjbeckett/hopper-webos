@@ -2740,7 +2740,10 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     if (held) seekItem(held.preview);
   }, [seekItem, stopCleanSeek]);
 
-  /** A quick skip: seek by the interval and surface the delta chip for 1.2s. */
+  /**
+   * A quick skip: seek by the interval and surface the delta chip for 1.2s. Returns where it went,
+   * or null when a party's room wasn't asked (#785).
+   */
   const performRelativeSeek = useCallback((deltaSeconds: number, reveal: boolean) => {
     noteViewerActivity();
     cancelScrub();
@@ -2750,7 +2753,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const origin = binding ? binding.relativeSeekOrigin(sourcePosition()) : seekFrom();
     const target = clampSeek(origin + deltaSeconds, ui.current.duration);
     if (partyRef.current) {
-      if (binding?.requestSeek(target) !== "sent") return;
+      if (binding?.requestSeek(target) !== "sent") return null;
     } else seekItem(target);
     nonceRef.current += 1;
     setSkipFeedback({ delta: Math.round(deltaSeconds), target, nonce: nonceRef.current });
@@ -2760,6 +2763,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     // skips again (Android TV: TvIdleOverlayFocusTarget.Scrubber). Without it the next press
     // moved along the buttons instead.
     if (reveal) revealHud(ui.current.hud ? undefined : "scrubber");
+    return target;
   }, [revealHud, seekItem, cancelScrub, stopCleanSeek]);
 
   // A pill's countdown creeps only while playback runs; a pause holds the fill where it is
@@ -4797,11 +4801,11 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
           event.preventDefault(); event.stopPropagation();
           if (event.repeat) return;
           const delta = direction < 0 ? -skipRef.current.back : skipRef.current.forward;
-          const target = clampSeek(seekFrom() + delta, ui.current.duration);
+          const target = performRelativeSeek(delta, false);
+          if (target == null) return;
           setTapPreview(target);
           if (tapPreviewTimer.current) window.clearTimeout(tapPreviewTimer.current);
           tapPreviewTimer.current = window.setTimeout(() => setTapPreview(null), 1500);
-          performRelativeSeek(delta, false);
           // A seek out of the pill's range takes the pill away: the timeline takes focus, so the
           // next Left or Right seeks again.
           const pillNow = ui.current.pill;
@@ -4947,11 +4951,12 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
               setScrubPreview(current => clampSeek((current ?? 0) + step, ui.current.duration));
             } else {
               const delta = direction < 0 ? -skipRef.current.back : skipRef.current.forward;
-              const target = clampSeek(seekFrom() + delta, ui.current.duration);
-              setTapPreview(target);
-              if (tapPreviewTimer.current) window.clearTimeout(tapPreviewTimer.current);
-              tapPreviewTimer.current = window.setTimeout(() => setTapPreview(null), 1500);
-              performRelativeSeek(delta, false);
+              const target = performRelativeSeek(delta, false);
+              if (target != null) {
+                setTapPreview(target);
+                if (tapPreviewTimer.current) window.clearTimeout(tapPreviewTimer.current);
+                tapPreviewTimer.current = window.setTimeout(() => setTapPreview(null), 1500);
+              }
             }
           }
           return;

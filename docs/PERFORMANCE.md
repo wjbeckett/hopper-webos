@@ -436,6 +436,18 @@ How the TV's own player takes a playback-rate change and a seek, on the LG 50UQ9
 
 So in a party, the TV's own player (direct play and its HLS) is kept on the room by seeks alone (`rateCorrects` on the player port), with the binding's seek fallback aiming ahead by the last keyframe shortfall. After a 10 s skip back, two corrections brought it inside the room's 0.4 s band within 5 s, and 40 s of play needed none.
 
+**Direct play also steps a short correction forward** (#351, `core/seekLanding.ts`), on top of the binding's lead. Turning that off for corrections was tried in a model, not on a TV (#785): the real binding and `nextSeekStep` against a player that lands on the keyframe at or before the target, takes 750 ms and then plays at 1x, with everything buffered; 250 runs per spacing, each 120 s.
+
+| Keyframes every | Seeks, with / without | Mean time to within 1 s, with / without | Never within 1 s in the last minute, with / without |
+| --- | --- | --- | --- |
+| 2 s | 2.8 / 2.5 | 4 s / 5 s | 0 / 0 |
+| 4 s | 3.7 / 4.1 | 5 s / 21 s | 0 / 0 |
+| 4.5 s | 4.2 / 4.0 | 7 s / 19 s | 0 / 0 |
+| 5 s | 5.1 / 3.9 | 12 s / 17 s | 0 / 0 |
+| 10 s | 9.1 / 5.1 | 37 s / 33 s | 1 / 18 |
+
+With seeks taking 300 ms or 1.5 s, 4 to 5 s spacing was also slower without it. The figures move a lot with the exact spacing and seek time: in a second model, with a paused room seek first, 4.17 s spacing took 6 s with the step and 54 s without at 750 ms a seek, but at 300 ms the step left 18 of 250 runs never within 1 s, against none without. Neither model is in the repository; the "without" runs need a binding that marks corrections for the player. Most cases favoured the step, so corrections are still stepped until a TV says otherwise. Silo Control groups turn it off, because they aim past a short landing themselves.
+
 **Under hls.js the TV ignores the rate** (22 December 2026, same TV, a 1080p film converted to 720p, alone in a party). `playbackRate` read back as 1.03 to 1.04, but the position advanced at 1x: over 9 s the drift stayed at 0.80 s, where 1.03 should have closed about a quarter of a second. Hopper only gave up on the rate after that. So on a TV hls.js is corrected by seeks from the start too. After a quality change that left it 4.9 s behind, a few seeks brought it within the 1 s that seek-only correction allows in about 5 s. Off the TV, hls.js still uses the rate.
 
 **A stalled TV says it is ready too early.** With the connection limited to 250 kbps, hls.js ran out of video with readyState still 4, and a second buffered wasn't enough to play. The room paused, heard "ready" half a second later, resumed, and stalled again, every 4 s for as long as the link was slow. A stalled player now stays buffering until 5 s is there (`RebufferWatch`, Android's `REBUFFER_MS`): the same test gave one pause per stall.

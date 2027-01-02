@@ -418,6 +418,40 @@ describe("RoomPlaybackBinding", () => {
     expect(h.binding.pendingSeekSeconds).toBeNull();
   });
 
+  it("lets a guest who may seek send another seek while the first is unanswered", () => {
+    const h = harness({ playbackState: "playing", isPaused: false, selfRole: "guest", selfCanControlTransport: true, selfCanSeek: true });
+    h.attach();
+    expect(h.binding.requestSeek(300)).toBe("sent");
+    expect(h.binding.requestSeek(h.binding.relativeSeekOrigin(10) + 30)).toBe("sent");
+    expect(h.sent.filter(s => s.type === "transport_request").map(s => s.position)).toEqual([300, 330]);
+    expect(h.binding.pendingSeekSeconds).toBe(330);
+    // The room's seek for the first request doesn't answer the newer one.
+    h.binding.accept({ command: h.command({ commandId: "a", action: "seek", positionSeconds: 300, playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(600);
+    expect(h.binding.pendingSeekSeconds).toBe(330);
+    h.binding.accept({ command: h.command({ commandId: "b", action: "seek", positionSeconds: 330, playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(600);
+    expect(h.binding.pendingSeekSeconds).toBeNull();
+  });
+
+  it("reports a paused room without is_ready after a restart, and still acknowledges a waiting command", () => {
+    const h = harness();
+    h.attach();
+    h.state.obs = { ...h.state.obs, sessionId: "s2", sourcePositionSeconds: 542 };
+    h.advance(500);
+    h.state.echo = { epoch: 1, sessionId: "s2" };
+    h.sent.length = 0;
+    h.advance(4_000);
+    const reports = h.sent.filter(s => s.type === "state_report");
+    expect(reports.length).toBeGreaterThan(1);
+    expect(reports.every(s => s.isPaused === true && s.isReady === false)).toBe(true);
+    expect(h.sent.some(s => s.type === "ready")).toBe(false);
+    h.state.snapshot = room({ playbackState: "waiting" });
+    h.binding.accept({ command: h.command({ commandId: "w", action: "seek", positionSeconds: 542, playbackState: "waiting" }), connectionEpoch: 1 });
+    h.advance(750);
+    expect(h.sent).toContainEqual({ type: "ready", position: 542, isPaused: true, commandId: "w" });
+  });
+
   it("stays paused and says so while there's no server clock", () => {
     const h = harness();
     h.state.offset = null;
