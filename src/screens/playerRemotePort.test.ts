@@ -7,6 +7,7 @@ import { HOLD_LIMIT_MS, remotePlayerPort, type PlayerSample, type RemoteStartOut
 import { PlayerScreen } from "./PlayerScreen";
 import { registerRemotePlayer } from "../control/hub";
 import { NetworkError } from "../api/connection";
+import * as connection from "../api/connection";
 import { invalidateWatchDetail, PlaybackRefused } from "../api/playback";
 import { createGroupControls, registerGroupControls } from "../core/remoteGroupControl";
 import type { RemoteOperationRequest, RemoteSnapshot } from "../api/remotePlayback";
@@ -204,6 +205,53 @@ describe("a room-held native HLS reanchor (#624)", () => {
     expect(server.starts).toHaveLength(1);
     expect(media.paused).toBe(true);
     expect(partyHarness.port!.observe()).toMatchObject({ seekPending: false, sourcePositionSeconds: 60 });
+  });
+
+  function holdReconnect() {
+    let reconnect: (() => void) | undefined;
+    const wait = vi.spyOn(connection, "onceReachable").mockImplementation(callback => {
+      reconnect = callback;
+      return () => { reconnect = undefined; };
+    });
+    server.startError = new NetworkError();
+    return { wait, reconnect: () => reconnect?.() };
+  }
+
+  it("restarts at the latest room seek after a failed restart waits for reconnect", async () => {
+    const retry = holdReconnect();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      expect(partyHarness.port!.observe().sessionId).toBeNull();
+      await run(() => {
+        partyHarness.port!.seekTo(80);
+        partyHarness.port!.seekTo(100);
+      });
+      await run(retry.reconnect);
+      expect(server.starts.map(args => args[6])).toEqual([0, 60, 100]);
+      expect(server.starts[2][2]).toMatchObject({ file_id: 1 });
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+      expect(partyHarness.port!.observe()).toMatchObject({ sessionId: "S3", seekPending: true });
+      expect(media.paused).toBe(true);
+    } finally {
+      retry.wait.mockRestore();
+    }
+  });
+
+  it.each(["lobby", "selection"])("cancels a waiting restart if the room changes to %s", async change => {
+    const retry = holdReconnect();
+    try {
+      await tick(20_250);
+      expect(retry.wait).toHaveBeenCalledOnce();
+      await run(() => partyHarness.port!.seekTo(100));
+      if (change === "lobby") partyHarness.room!.phase = "lobby";
+      else partyHarness.room!.selectionRevision = 2;
+      await run(retry.reconnect);
+      expect(server.starts.map(args => args[6])).toEqual([0, 60]);
+      expect(server.replans.map(replan => replan.position)).toEqual([60]);
+    } finally {
+      retry.wait.mockRestore();
+    }
   });
 
   it.each(["lobby", "selection", "new seek"])("abandons the old watchdog after %s", async change => {

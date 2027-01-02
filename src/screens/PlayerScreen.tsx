@@ -2339,6 +2339,15 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const video = videoRef.current;
     const active = stateRef.current;
     if (!video || !active || filmEndingRef.current.hasEnded() || partStart.current) return;
+    const priorRoomSeek = partyReanchor.current;
+    if (partyRef.current && closedSessions.current.has(active.plan.session_id) && (!restartId.current || !priorRoomSeek)) {
+      // Between restart attempts there is no session to seek. The reconnect callback reads this target.
+      if (outageWait.current && priorRoomSeek && currentReanchor(priorRoomSeek)) {
+        priorRoomSeek.target = target;
+        setPosition(target);
+      }
+      return;
+    }
     // Trying the same skip again isn't another one.
     // Another device's correction is not the viewer skipping back (#526).
     if (!afterInPlace) { if (portSeek.current) skipBackSubtitles.end(); else skipBackSubtitles.onSeek(sourcePosition(), target); }
@@ -2377,7 +2386,6 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
     const localTarget = decision.kind === "native" ? decision.playerSeconds : target - offset;
     // With a new stream on its way, a seek in place still happens now and is carried over; one that
     // needs Silo waits for that stream. During a room seek's recovery, keep the room's latest target.
-    const priorRoomSeek = partyReanchor.current;
     const held = (!partyRef.current || priorRoomSeek != null && restartId.current !== 0)
       && replacementSeeks.current.seek(target, decision.kind === "reanchor");
     if (held && priorRoomSeek) priorRoomSeek.target = target;
@@ -4026,7 +4034,7 @@ export function PlayerScreen({ session, item, startPosition, choices: routeChoic
         const from = resumeAt();
         outageWait.current = onceReachable(() => {
           outageWait.current = null;
-          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(from, roomSeek);
+          if (!roomSeek || currentReanchor(roomSeek)) void resumeAfterOutage(roomSeek?.target ?? from, roomSeek);
         });
         return;
       }
